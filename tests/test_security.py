@@ -824,6 +824,113 @@ class TestServiceUnitValues(unittest.TestCase):
             finally:
                 os.environ.pop("ARVE_X")
 
+
+# ====================================================================== folder tambahan (gaya Hermes)
+class TestExtraPaths(Base):
+    """ARVE_WORKSPACES (baca+tulis) & ARVE_WORKSPACES_RO (baca-saja) untuk folder di luar home agent."""
+
+    def setUp(self):
+        super().setUp()
+        self.prod = (TMP / "srv-prod" / "toko").resolve()
+        self.prod.mkdir(parents=True, exist_ok=True)
+        (self.prod / "index.php").write_text("<?php echo 1;")
+        (self.prod / ".env").write_text("DB_PASSWORD=x")
+        self.logs = (TMP / "srv-prod" / "logs").resolve()
+        self.logs.mkdir(exist_ok=True)
+        (self.logs / "error.log").write_text("ERR 500")
+        os.environ["ARVE_WORKSPACES"] = str(self.prod)
+        os.environ["ARVE_WORKSPACES_RO"] = str(self.logs)
+
+    def tearDown(self):
+        os.environ.pop("ARVE_WORKSPACES", None)
+        os.environ.pop("ARVE_WORKSPACES_RO", None)
+        super().tearDown()
+
+    def test_read_write_project(self):
+        self.assertIn("echo 1", self.call("read_file", path=str(self.prod / "index.php")))
+        self.assertIn("OK", self.call("write_file", path=str(self.prod / "baru.php"), content="x"))
+        self.assertTrue(any("DI LUAR HOME AGENT" in a for a in self.ui.asked))      # ditandai jelas
+
+    def test_readonly_root(self):
+        self.assertIn("ERR 500", self.call("read_file", path=str(self.logs / "error.log")))
+        self.assertIn("baca-saja", self.call("write_file", path=str(self.logs / "x.log"), content="x"))
+        self.assertIn("baca-saja", self.call("edit_file", path=str(self.logs / "error.log"), old="ERR", new="OK"))
+        self.assertEqual((self.logs / "error.log").read_text(), "ERR 500")
+
+    def test_secrets_still_blocked(self):
+        self.assertIn("rahasia", self.call("read_file", path=str(self.prod / ".env")))
+
+    def test_siblings_not_allowed(self):
+        other = self.prod.parent / "lain"
+        other.mkdir(exist_ok=True)
+        (other / "a.txt").write_text("x")
+        self.assertIn("Di luar workspace", self.call("read_file", path=str(other / "a.txt")))
+
+    def test_system_dirs_never_allowed(self):
+        for bad in ("/", "/etc", "/etc/nginx", "/usr/local", "/root", "/var/lib/mysql", "/var/www", "/srv", "/home",
+                    "/boot", "/run/secrets"):
+            self.assertIsNotNone(A.extra_root_problem(pathlib.Path(bad)), bad)
+        os.environ["ARVE_WORKSPACES"] = "/etc/nginx:/:/var/www"
+        os.environ.pop("ARVE_WORKSPACES_RO")
+        self.assertEqual(A.allowed_roots(), [A.WORKSPACE])
+        self.assertIn("ERROR", self.call("read_file", path="/etc/nginx/nginx.conf"))
+        for ok in ("/var/www/projects", "/var/www/projects/toko", "/srv/app", "/opt/app", "/data/x"):
+            self.assertIsNone(A.extra_root_problem(pathlib.Path(ok)), ok)
+
+    def test_grant_does_not_cover_production(self):
+        A.grant_files()
+        self.ui.answer = False
+        self.assertIn("Ditolak", self.call("write_file", path=str(self.prod / "g.php"), content="x"))
+        self.assertIn("OK", self.call("write_file", path="lokal.txt", content="x"))          # workspace: tetap otomatis
+
+    def test_jobs_never_auto_approve_production(self):
+        job = {"id": 99, "prompt": "x", "perms": ["write", "shell"]}
+        ui = A.JobUI(job)
+        saved_ui, A.UI = A.UI, ui
+        saved_ap, saved_n = A.approval_create, A.NOTIFY_APPROVAL
+        A.approval_create = lambda *a, **k: 1
+        A.NOTIFY_APPROVAL = lambda aid: None
+        try:
+            A.CURRENT_CALL = ("write_file", "{}")
+            with self.assertRaises(A.NeedsApproval):
+                A.t_write_file(str(self.prod / "job.php"), "x")
+            self.assertFalse((self.prod / "job.php").exists())
+            self.assertTrue(A.t_write_file("job-lokal.txt", "x").startswith("OK"))     # workspace: izin tugas berlaku
+        finally:
+            A.UI, A.approval_create, A.NOTIFY_APPROVAL = saved_ui, saved_ap, saved_n
+
+    def test_unit_paths_validated(self):
+        home = TMP / "home"
+        link = TMP / "srv-prod" / "link"
+        if not link.exists():
+            link.symlink_to(self.prod)
+        os.environ["ARVE_WORKSPACES"] = f"{self.prod}:/etc/nginx:{link}:{TMP / 'tidak-ada'}:/var/www"
+        os.environ["ARVE_WORKSPACES_RO"] = f"{self.logs}:{self.prod}"
+        rw, ro = A.unit_extra_paths(home)
+        self.assertEqual(rw, [self.prod])
+        self.assertEqual(ro, [self.logs])
+
+    def test_sandbox_binds_extra_roots(self):
+        if not A.sandbox_ok():
+            if os.environ.get("ARVE_REQUIRE_SANDBOX") == "1":
+                self.fail("ARVE_REQUIRE_SANDBOX=1 tetapi bubblewrap tidak bisa dipakai")
+            self.skipTest("bubblewrap tidak tersedia (diuji di CI job sandbox)")
+        w = f"open({str(self.prod / 'dari-sandbox.txt')!r},'w').write('ok')"
+        A.LAST_AUTO = False
+        A.run_argv(["python3", "-c", w], False, 30)
+        self.assertTrue((self.prod / "dari-sandbox.txt").exists())
+        (self.prod / "dari-sandbox.txt").unlink()
+        A.LAST_AUTO = True                                   # izin otomatis: produksi hanya bisa dibaca
+        try:
+            out = A.run_argv(["python3", "-c", w], False, 30)
+        finally:
+            A.LAST_AUTO = False
+        self.assertFalse((self.prod / "dari-sandbox.txt").exists(), out)
+        out = A.run_argv(["python3", "-c", f"open({str(self.logs / 'x')!r},'w').write('x')"], False, 30)
+        self.assertFalse((self.logs / "x").exists(), out)
+        out = A.run_argv(["python3", "-c", f"print(open({str(self.logs / 'error.log')!r}).read())"], False, 30)
+        self.assertIn("ERR 500", out)
+
 # ====================================================================== crash & pemulihan
 class TestCrashRecovery(unittest.TestCase):
     def setUp(self):

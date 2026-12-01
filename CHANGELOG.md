@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 — Akses proyek di luar home (gaya Hermes, opt-in)
+
+- `ARVE_WORKSPACES` kini bisa berisi proyek produksi (mis. `/var/www/projects/toko`), dan `ARVE_WORKSPACES_RO` baru untuk akses baca-saja (log, proyek lain). Default tidak berubah: tanpa pengaturan, `/var/www` tetap tak terlihat.
+- Systemd membuka hanya folder yang didaftarkan (`TemporaryFileSystem=/var/www:ro` + `BindPaths`/`BindReadOnlyPaths`); proyek lain tetap tersembunyi. Path divalidasi ketat karena unit ditulis root.
+- Sandbox bubblewrap mem-bind folder tambahan (sebelumnya folder `ARVE_WORKSPACES` di bawah `/home` tidak terlihat di sandbox).
+- Pengaman tetap: direktori sistem & folder terlalu luas ditolak; file rahasia tetap diblokir; tulis/edit/shell di luar home agent selalu minta izin manusia, ditandai `⚠ DI LUAR HOME AGENT`; izin 10 menit, tugas terjadwal, dan mode perusahaan tidak pernah menyetujuinya otomatis; perintah yang disetujui otomatis hanya melihat folder itu baca-saja.
+- Tes: 9 tes baru (`TestExtraPaths`), CI installer menguji akses sungguhan lewat systemd (proyek terpilih bisa ditulis, proyek lain, `/var/www/html`, dan `/etc` tidak; akses hilang setelah dicabut).
+- Beda dengan Hermes: Hermes (backend lokal) bisa menyentuh semua yang bisa diakses user OS-nya; ARVE hanya folder yang kamu daftarkan, dan tidak ada mode YOLO.
+
 ## 1.4.1 — Security fix & final review (installer, race, resource)
 
 ### Keamanan

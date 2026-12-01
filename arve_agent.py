@@ -13,7 +13,7 @@ Pakai:
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -57,13 +57,44 @@ DENY_ROOTS = ("/etc", "/root", "/var/www", "/srv", "/var/lib", "/var/backups", "
 def _under(p, root):
     return p == root or root in p.parents
 
-def allowed_roots():
-    """Workspace yang boleh disentuh: folder kerja utama + ARVE_WORKSPACES (dipisah ':')."""
-    roots = [WORKSPACE]
-    for x in os.environ.get("ARVE_WORKSPACES", "").split(":"):
+# Folder tambahan (gaya Hermes): ARVE_WORKSPACES (baca+tulis) dan ARVE_WORKSPACES_RO (baca-saja), dipisah ':'.
+# Boleh di /var/www/<proyek>, /srv/<x>, /opt/<x>, /data/<x>, /home/<user>/<x> dst. TIDAK PERNAH direktori sistem.
+NEVER_EXTRA = ("/etc", "/usr", "/boot", "/proc", "/sys", "/dev", "/root", "/run", "/bin", "/sbin", "/lib",
+               "/lib32", "/lib64", "/libx32", "/snap", "/var/lib", "/var/backups", "/var/spool", "/var/cache")
+TOO_BROAD = {"/", "/var", "/var/www", "/srv", "/home", "/opt", "/mnt", "/media", "/tmp", "/var/tmp", "/data"}
+
+def extra_root_problem(p):
+    """None bila folder tambahan boleh dipakai, atau alasan penolakan."""
+    p = pathlib.Path(p)
+    if not p.is_absolute():
+        return "harus path absolut"
+    if str(p) in TOO_BROAD:
+        return "terlalu luas; sebutkan folder proyeknya (mis. /var/www/projects/toko)"
+    if any(_under(p, pathlib.Path(d)) for d in NEVER_EXTRA):
+        return "direktori sistem tidak boleh diberikan ke agent"
+    return None
+
+def _roots_from(var):
+    out = []
+    for x in os.environ.get(var, "").split(":"):
         if x.strip():
-            roots.append(pathlib.Path(x.strip()).expanduser().resolve())
-    return roots
+            r = pathlib.Path(x.strip()).expanduser().resolve()
+            if extra_root_problem(r) is None:
+                out.append(r)
+    return out
+
+def allowed_roots():
+    """Workspace yang boleh disentuh: folder kerja utama + ARVE_WORKSPACES + ARVE_WORKSPACES_RO."""
+    return [WORKSPACE] + _roots_from("ARVE_WORKSPACES") + _roots_from("ARVE_WORKSPACES_RO")
+
+def readonly_roots():
+    rw = [WORKSPACE] + _roots_from("ARVE_WORKSPACES")
+    return [r for r in _roots_from("ARVE_WORKSPACES_RO") if not any(_under(r, w) for w in rw)]
+
+def outside_home(full):
+    """Path di luar home agent (mis. proyek produksi) — ditandai jelas di permintaan izin."""
+    full = pathlib.Path(full)
+    return not (_under(full, pathlib.Path.home().resolve()) or _under(full, WORKSPACE))
 
 def _is_secret(full):
     if os.environ.get("ARVE_ALLOW_SECRET_READ") == "1":
@@ -79,7 +110,7 @@ def check_path(p, write=False):
     """SATU-SATUNYA validator path untuk semua tool (baca, tulis, edit, cari, daftar, argumen shell).
     - harus di dalam workspace yang diizinkan (symlink di-resolve dulu, jadi symlink keluar ditolak)
     - data agent (~/.arve) & folder program selalu diblokir
-    - direktori sistem/produksi selalu diblokir kecuali tercantum eksplisit di ARVE_WORKSPACES
+    - direktori produksi diblokir kecuali tercantum eksplisit di ARVE_WORKSPACES(_RO); direktori sistem selalu
     - file rahasia (.env, kunci, kredensial) diblokir; folder .git tidak boleh ditulis (hook = kode)"""
     raw = pathlib.Path(os.path.expanduser(str(p)))
     full = (raw if raw.is_absolute() else ROOT / raw).resolve()
@@ -95,6 +126,8 @@ def check_path(p, write=False):
             raise PermissionError(f"Direktori sistem/produksi diblokir: {full}")
     if _is_secret(full):
         raise PermissionError(f"File rahasia diblokir: {full.name}. Minta pengguna bila benar-benar perlu.")
+    if write and any(_under(full, r) for r in readonly_roots()):
+        raise PermissionError(f"Folder ini baca-saja untuk agent (ARVE_WORKSPACES_RO): {full}")
     if write and ".git" in full.relative_to(next(r for r in roots if _under(full, r))).parts:
         raise PermissionError("Folder .git tidak boleh ditulis langsung (pakai perintah git).")
     return full
@@ -213,13 +246,30 @@ def grant_files(minutes=10):
 def grant_active():
     return GRANT["until"] > time.time() and GRANT["root"] == ROOT
 
+PROD_MARK = "⚠ DI LUAR HOME AGENT"
+LAST_AUTO = False     # True bila izin terakhir diberikan otomatis (jadwal/perusahaan), bukan oleh manusia
+
+def risky(what=""):
+    """Aksi menyentuh folder di luar home agent (mis. /var/www/projects): tidak pernah disetujui otomatis."""
+    return PROD_MARK in what or outside_home(ROOT)
+
+def mark_auto():
+    global LAST_AUTO
+    LAST_AUTO = True
+    return True
+
 def _confirm(what):
+    global LAST_AUTO
+    LAST_AUTO = False
     if AUTO_YES:
         return True
     name = (CURRENT_CALL or ("", ""))[0]
-    if name in GRANT_TOOLS and grant_active():
+    if name in GRANT_TOOLS and grant_active() and not risky(what):
         return True
     return UI.confirm(f"{what}\n📁 {ROOT}")
+
+def _where(full):
+    return f"\n   {PROD_MARK}: {full}" if outside_home(full) else ""
 
 class ConsoleUI:
     """Tampilan terminal. Mode Telegram memakai kelas TelegramUI dengan method yang sama."""
@@ -256,28 +306,28 @@ def t_read_file(path, start=1, end=None):
     return _clip((body or "(file kosong)") + note)
 
 def t_write_file(path, content):
-    check_path(path, write=True)
-    if not _confirm(f"✏️ tulis {path} ({len(content)} karakter)"):
+    full = check_path(path, write=True)
+    if not _confirm(f"✏️ tulis {path} ({len(content)} karakter)" + _where(full)):
         return "Ditolak oleh pengguna."
     safe_write_text(path, content)
     return f"OK: {path} ditulis ({len(content.splitlines())} baris)."
 
 def t_edit_file(path, old, new, replace_all=False):
-    check_path(path, write=True)
+    full = check_path(path, write=True)
     text = safe_read_text(path)
     n = text.count(old)
     if n == 0:
         return "GAGAL: teks 'old' tidak ditemukan. Baca ulang file lalu salin persis."
     if n > 1 and not replace_all:
         return f"GAGAL: 'old' muncul {n} kali. Tambah konteks agar unik, atau pakai replace_all."
-    if not _confirm(f"✏️ edit {path} ({n} tempat)"):
+    if not _confirm(f"✏️ edit {path} ({n} tempat)" + _where(full)):
         return "Ditolak oleh pengguna."
     safe_write_text(path, text.replace(old, new) if replace_all else text.replace(old, new, 1))
     return f"OK: {path} diedit ({n if replace_all else 1} penggantian)."
 
 def t_multi_edit(path, edits):
     """edits: daftar {old, new} diterapkan berurutan; semua harus cocok atau tidak ada yang diubah."""
-    check_path(path, write=True)
+    full = check_path(path, write=True)
     text = orig = safe_read_text(path)
     if isinstance(edits, str):
         edits = json.loads(edits)
@@ -286,7 +336,7 @@ def t_multi_edit(path, edits):
         if n != 1:
             return f"GAGAL di edit #{i}: 'old' ditemukan {n} kali (harus tepat 1). Tidak ada yang diubah."
         text = text.replace(e["old"], e["new"], 1)
-    if not _confirm(f"✏️ edit {path} ({len(edits)} perubahan)"):
+    if not _confirm(f"✏️ edit {path} ({len(edits)} perubahan)" + _where(full)):
         return "Ditolak oleh pengguna."
     safe_write_text(path, text)
     return f"OK: {path} diedit ({len(edits)} perubahan, {len(orig.splitlines())}→{len(text.splitlines())} baris)."
@@ -431,7 +481,13 @@ def run_argv(argv, net, timeout=120):
             if os.path.isdir(d) and not _under(pd, ROOT) and not any(_under(pd, h) for h in hidden):
                 hidden.append(pd)
                 hide += ["--tmpfs", d]
-        cmd = (["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide +
+        binds = []          # folder tambahan yang diizinkan pemilik dibuka lagi di dalam sandbox
+        ro = readonly_roots()
+        for r in allowed_roots():
+            if r.is_dir() and not _under(r, ROOT) and any(_under(r, h) for h in hidden):
+                rw = r not in ro and not (LAST_AUTO and outside_home(r))   # otomatis: produksi baca-saja
+                binds += ["--bind" if rw else "--ro-bind", str(r), str(r)]
+        cmd = (["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide + binds +
                ["--bind", str(ROOT), str(ROOT), "--chdir", str(ROOT), "--unshare-pid", "--unshare-ipc",
                 "--unshare-uts", "--die-with-parent", "--new-session"] + ([] if net else ["--unshare-net"]) +
                ["--"] + cmd)
@@ -460,7 +516,9 @@ def t_run_shell(command, timeout=120):
     except PermissionError as e:
         return f"DITOLAK: {e}"
     box = "sandbox ✓" if sandbox_ok() else "TANPA sandbox ⚠"
-    if not _confirm(f"⚙️ jalankan: {shlex.join(argv)}\n   {box} · jaringan: {'ya' if net else 'tidak'} · timeout {timeout}s"):
+    prod = [str(r) for r in allowed_roots() if outside_home(r) and r not in readonly_roots()]
+    where = f"\n   {PROD_MARK}: perintah bisa mengubah {', '.join(prod)}" if prod and (outside_home(ROOT) or not sandbox_ok()) else ""
+    if not _confirm(f"⚙️ jalankan: {shlex.join(argv)}\n   {box} · jaringan: {'ya' if net else 'tidak'} · timeout {timeout}s" + where):
         return "Ditolak oleh pengguna."
     return run_argv(argv, net, timeout)
 
@@ -1142,10 +1200,11 @@ class JobUI:
     def info(self, text): pass
     def confirm(self, what):
         name, raw = CURRENT_CALL or ("?", "{}")
-        if name in GRANT_TOOLS and "write" in self.perms:
-            return True
-        if name == "run_shell" and "shell" in self.perms and sandbox_ok():
-            return True
+        if not risky(what):
+            if name in GRANT_TOOLS and "write" in self.perms:
+                return mark_auto()
+            if name == "run_shell" and "shell" in self.perms and sandbox_ok():
+                return mark_auto()
         aid = approval_create(f"tugas#{self.job['id']}", name, raw, what)
         self.created.append(aid)
         NOTIFY_APPROVAL(aid)
@@ -1915,15 +1974,15 @@ class CompanyUI:
     def confirm(self, what):
         name, raw = CURRENT_CALL or ("?", "{}")
         st = co_settings()
-        if name in st["auto_allow"] and name not in NEVER_AUTO:
-            return True
-        if name == "run_shell":
+        if name in st["auto_allow"] and name not in NEVER_AUTO and not risky(what):
+            return mark_auto()
+        if name == "run_shell" and not risky(what):
             try:
                 cmd = json.loads(raw or "{}").get("command", "")
             except ValueError:
                 cmd = ""
             if shell_auto_ok(cmd):           # hanya di sandbox & perintah daftar aman (tes/lint/git status…)
-                return True
+                return mark_auto()
         aid = approval_create(CURRENT_ROLE or "?", name, raw, what)
         self.created.append(aid)
         if st.get("notify", True):
@@ -3183,6 +3242,28 @@ def _unit_val(name, default, pattern=r"\d+(\.\d+)?[KMGT%]?|infinity"):
         return default
     return v
 
+def unit_extra_paths(home):
+    """Folder tambahan untuk unit systemd (ditulis root dari .env milik agent → divalidasi ketat):
+    path absolut kanonik (bukan symlink), folder yang ada, bukan direktori sistem, bukan di home agent."""
+    out = []
+    for var in ("ARVE_WORKSPACES", "ARVE_WORKSPACES_RO"):
+        keep = []
+        for x in os.environ.get(var, "").split(":"):
+            x = x.strip()
+            if not x:
+                continue
+            p = pathlib.Path(x)
+            why = extra_root_problem(p)
+            if why is None and (not p.is_dir() or pathlib.Path(os.path.realpath(x)) != p or re.search(r"\s|\\", x)):
+                why = "harus folder yang ada, path kanonik tanpa symlink/spasi"
+            if why:
+                print(red(f"  ⚠ {var}: {x} diabaikan ({why})"))
+            elif not _under(p, pathlib.Path(home)):
+                keep.append(p)
+        out.append(keep)
+    rw, ro = out
+    return rw, [p for p in ro if not any(_under(p, w) for w in rw)]
+
 def install_service(args):
     """Tulis file service systemd. Root -> service sistem; user biasa -> service user."""
     root = hasattr(os, "geteuid") and os.geteuid() == 0
@@ -3201,11 +3282,20 @@ def install_service(args):
         unit = pathlib.Path("/etc/systemd/system/arve-agent.service")
         svc_user = os.environ.get("ARVE_SERVICE_USER") or os.environ.get("USER", "root")
         home = pathlib.Path.home()
-        hide = " ".join(f"-{d}" for d in ("/var/www", "/srv", "/root") if not _under(home, pathlib.Path(d)))
+        rw_x, ro_x = unit_extra_paths(home)
+        hidden = [d for d in ("/var/www", "/srv", "/root") if not _under(home, pathlib.Path(d))]
+        # direktori produksi tidak terlihat; bila pemilik memberi akses ke proyek di dalamnya, direktori induk
+        # diganti tmpfs kosong lalu HANYA proyek itu yang di-bind masuk (proyek lain tetap tak terlihat)
+        tmpfs = [d for d in hidden if any(_under(x, pathlib.Path(d)) for x in rw_x + ro_x)]
+        hide = " ".join(f"-{d}" for d in hidden if d not in tmpfs)
+        access = "".join(f"TemporaryFileSystem={d}:ro\n" for d in tmpfs)
+        access += "".join(f"BindPaths={x}\n" for x in rw_x if any(_under(x, pathlib.Path(d)) for d in tmpfs))
+        access += "".join(f"BindReadOnlyPaths={x}\n" for x in ro_x if any(_under(x, pathlib.Path(d)) for d in tmpfs))
+        access += "".join(f"ReadWritePaths={x}\n" for x in rw_x)
         user_line = (f"User={svc_user}\nGroup={svc_user}\nEnvironment=HOME={home}\n"
                      # hardening: seluruh sistem read-only kecuali home agent; direktori produksi tidak terlihat
                      f"NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nReadWritePaths={home}\n"
-                     + (f"InaccessiblePaths={hide}\n" if hide else "") +
+                     + (f"InaccessiblePaths={hide}\n" if hide else "") + access +
                      "ProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n"
                      "RestrictSUIDSGID=yes\nLockPersonality=yes\nUMask=0077\n"
                      # batas sumber daya untuk VPS kecil (diukur: agent idle ~35 MB; anak 13–275 MB).

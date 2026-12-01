@@ -524,7 +524,30 @@ Untuk `git push`, buat SSH key khusus untuk user `arve` (`sudo -u arve ssh-keyge
   - Pemasang memvalidasi semua path (folder kerja, home agent, folder program) sebelum mengubah apa pun. Path sistem/produksi (`/`, `/var/www`, `/home`, `/root`, `/etc` …), symlink, atau file di `~/.arve` yang bukan milik agent membuat instalasi **berhenti** tanpa mengubah, memindah, atau menghapus file.
   - Pemasang tidak memakai `chown -R`. File milik agent ditulis sebagai user agent, sehingga symlink yang ditanam di `~/.arve` tidak bisa dipakai untuk menulis file sistem saat `arve update`.
 - Gunakan bot Telegram **baru**; jangan memakai token bot yang sudah dipakai agent lain.
-- Jangan masukkan direktori produksi ke `ARVE_WORKSPACES`.
+- Direktori produksi hanya diberikan lewat langkah "Akses proyek produksi" di bawah, per proyek.
+
+**Akses proyek produksi (gaya Hermes, opt-in)** — mis. proyek di `/var/www/projects`:
+1. Beri izin OS ke user agent, hanya untuk proyek yang dipilih:
+   ```bash
+   sudo setfacl -R -m u:arve:rwX -m d:u:arve:rwX /var/www/projects/toko   # baca + tulis
+   sudo setfacl -R -m u:arve:rX  -m d:u:arve:rX  /var/www/projects/blog   # baca-saja
+   ```
+   (paket `acl`; pemilik file asli tidak berubah, web server tetap bisa membaca)
+2. Tambahkan ke `/home/arve/.arve/.env`:
+   ```
+   ARVE_WORKSPACES=/var/www/projects/toko
+   ARVE_WORKSPACES_RO=/var/www/projects/blog
+   ```
+3. Jalankan `sudo arve update`. Systemd membuka **hanya** folder itu; proyek lain di `/var/www` tetap tak terlihat.
+
+Yang tetap berlaku di folder produksi:
+- Setiap tulis/edit **dan** perintah shell selalu minta izin, ditandai `⚠ DI LUAR HOME AGENT`. Izin sementara 10 menit tidak berlaku di sana.
+- Tugas terjadwal dan mode perusahaan tidak pernah menulis ke sana otomatis; aksi masuk antrean persetujuan, dan perintah otomatis hanya melihat folder itu baca-saja.
+- `.env`, kunci, dan kredensial di dalam proyek tetap diblokir.
+- Direktori sistem (`/`, `/etc`, `/usr`, `/root`, `/var/lib` …) dan folder terlalu luas (`/var/www`, `/srv`, `/home`) selalu ditolak; sebutkan folder proyeknya.
+- Mencabut akses: hapus barisnya dari `.env`, lalu `sudo arve update`.
+
+Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke Git, lalu deploy sendiri. Akses langsung paling cocok untuk membaca log/kode dan perbaikan kecil yang kamu awasi.
 - Cek setelah pasang:
   - `sudo -u arve ls /var/www` harus gagal.
   - `systemctl show arve-agent -p MemoryMax,MemoryHigh,TasksMax,CPUQuotaPerSecUSec,OOMScoreAdjust` harus menampilkan batasnya.
