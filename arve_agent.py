@@ -13,7 +13,7 @@ Pakai:
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -29,7 +29,12 @@ PROVIDERS = {
     "groq":       ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
     "deepseek":   ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
     "ollama":     ("http://localhost:11434/v1", None, "qwen2.5-coder:7b"),
+    # URL sendiri: endpoint apa pun yang kompatibel OpenAI (9Router, LiteLLM, vLLM, LM Studio, proxy kantor…)
+    "custom":     ("", "ARVE_API_KEY", ""),
 }
+
+def custom_base():
+    return os.environ.get("ARVE_BASE_URL", "").strip().rstrip("/")
 
 # ---------------------------------------------------------------- tampilan
 TTY = sys.stdout.isatty() and os.name != "nt" or os.environ.get("FORCE_COLOR")
@@ -1501,7 +1506,11 @@ class LLM:
     def switch_provider(self, prov):
         base, env, default_model = PROVIDERS[prov]
         key = os.environ.get(env) if env else None
-        if env and not key:
+        if prov == "custom":
+            if not custom_base():
+                raise RuntimeError("ARVE_BASE_URL belum diset (mis. http://127.0.0.1:20128/v1), jadi tidak bisa pindah ke custom.")
+            base, default_model = custom_base(), os.environ.get("ARVE_MODEL", "") or self.model
+        elif env and not key:
             raise RuntimeError(f"{env} belum diset di .env, jadi tidak bisa pindah ke {prov}.")
         self.base, self.key, self.provider, self.model = base, key, prov, default_model
 
@@ -2616,7 +2625,7 @@ def _bg(fn, *args):
 
 ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
 ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
-            "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "TELEGRAM_BOT_TOKEN",
+            "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
             "ARVE_DAILY_TOKENS", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT"]
 
@@ -3439,17 +3448,29 @@ def main():
 
     # urutan prioritas: flag CLI > pilihan terakhir (/models) > .env/env > tebakan
     st = load_state()
-    prov = a.provider or (None if a.base_url else st.get("provider")) or os.environ.get("ARVE_PROVIDER")
+    prov = (a.provider or (None if a.base_url else st.get("provider")) or os.environ.get("ARVE_PROVIDER")
+            or ("custom" if custom_base() else None))
+    if prov == "custom" and not (a.base_url or custom_base()):
+        prov = None
     if prov not in PROVIDERS:
-        prov = next((p for p, (_, env, _) in PROVIDERS.items() if env and os.environ.get(env)), "ollama")
+        prov = next((p for p, (_, env, _) in PROVIDERS.items() if env and p != "custom" and os.environ.get(env)), "ollama")
     base, env, default_model = PROVIDERS[prov]
+    if prov == "custom":
+        base = custom_base()
     key = os.environ.get("ARVE_API_KEY") or (os.environ.get(env) if env else None)
-    if env and not key and not a.base_url and not a.doctor:
+    if env and not key and not a.base_url and not a.doctor and prov != "custom":
         sys.exit(red(f"API key belum diset. Isi {env}=... di {HOME/'.env'} (atau ARVE_API_KEY)"))
     model = a.model or (st.get("model") if st.get("provider") == prov and not a.provider else None) \
         or os.environ.get("ARVE_MODEL") or default_model
-    base_url = a.base_url or os.environ.get("ARVE_BASE_URL") or base
+    base_url = a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
     llm = LLM(base_url, key, model, prov)
+    if not llm.model:          # URL sendiri tanpa ARVE_MODEL: pakai model pertama yang dilaporkan endpoint
+        try:
+            llm.model = (llm.models() or [""])[0]
+        except RuntimeError:
+            pass
+        if not llm.model and not a.doctor:
+            sys.exit(red(f"Model belum diset. Isi ARVE_MODEL=... di {HOME/'.env'} (nama model persis di {base_url})"))
     install_default_skills()
     if a.doctor:
         return doctor(llm, env, key)

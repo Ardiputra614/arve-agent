@@ -159,6 +159,9 @@ echo "${c_b}ARVE AGENT — instalasi${c_0}"
 # ---------------------------------------------------------------- validasi lokasi (SEBELUM operasi filesystem apa pun)
 unsafe() { die "Tidak aman: $1
   Instalasi dihentikan. Tidak ada file yang diubah, dipindah, atau dihapus."; }
+if [ -n "${ARVE_BASE_URL:-}" ] && ! [[ "$ARVE_BASE_URL" =~ ^https?://[^[:space:]]+$ ]]; then
+  die "ARVE_BASE_URL harus diawali http:// atau https:// (tanpa spasi). Tidak ada yang diubah."
+fi
 msg="$(check_home "$RUN_HOME" "$SEP_USER" "$IS_ROOT" "${ARVE_RUN_AS_ROOT:-0}")" || unsafe "$msg (user: $RUN_USER)"
 msg="$(check_appdir "$APP_DIR" "$RUN_HOME" "$IS_ROOT")" || unsafe "$msg"
 if [ "$IS_ROOT" = "1" ] && [ -e "$APP_DIR" ] && { [ -L "$APP_DIR" ] || [ "$(stat -c %U "$APP_DIR")" != "root" ]; }; then
@@ -302,6 +305,15 @@ as_user chmod 600 "$ENV_FILE"
 if [ "${ARVE_FULL_ACCESS:-}" = "1" ] || [ "${ARVE_FULL_ACCESS:-}" = "0" ]; then
   set_env ARVE_FULL_ACCESS "$ARVE_FULL_ACCESS"
 fi
+# pemasangan tanpa tanya: konfigurasi AI bisa diberikan lewat variabel lingkungan
+# mis. ARVE_PROVIDER=custom ARVE_BASE_URL=http://127.0.0.1:20128/v1 ARVE_MODEL=... bash install.sh
+if [ -n "${ARVE_BASE_URL:-}" ]; then
+  [[ "$ARVE_BASE_URL" =~ ^https?://[^[:space:]]+$ ]] || die "ARVE_BASE_URL harus diawali http:// atau https://"
+  set_env ARVE_BASE_URL "${ARVE_BASE_URL%/}"
+fi
+for k in ARVE_PROVIDER ARVE_MODEL ARVE_API_KEY; do
+  if [ -n "${!k:-}" ]; then set_env "$k" "${!k}"; fi
+done
 if [ "$(get_env ARVE_FULL_ACCESS)" = "1" ]; then
   if [ "$RUN_USER" = "root" ]; then
     warn "ARVE_FULL_ACCESS diabaikan: agent berjalan sebagai root (akses penuh hanya untuk user biasa)"
@@ -316,8 +328,9 @@ elif [ "$INTERACTIVE" = "1" ]; then
   echo "Pilih penyedia AI:"
   echo "  1) OpenRouter  (disarankan: satu key untuk Claude, GPT, Gemini, DeepSeek, dll.)"
   echo "  2) OpenAI   3) Anthropic   4) Gemini   5) DeepSeek   6) Groq   7) Ollama (lokal, tanpa key)"
+  echo "  8) URL sendiri / custom  (endpoint kompatibel OpenAI: 9Router, LiteLLM, vLLM, LM Studio, proxy)"
   case "$(get_env ARVE_PROVIDER)" in
-    openai) dn=2;; anthropic) dn=3;; gemini) dn=4;; deepseek) dn=5;; groq) dn=6;; ollama) dn=7;; *) dn=1;;
+    openai) dn=2;; anthropic) dn=3;; gemini) dn=4;; deepseek) dn=5;; groq) dn=6;; ollama) dn=7;; custom) dn=8;; *) dn=1;;
   esac
   case "$(ask "Nomor" "$dn")" in
     2) PROV=openai; KEYVAR=OPENAI_API_KEY;;
@@ -326,6 +339,13 @@ elif [ "$INTERACTIVE" = "1" ]; then
     5) PROV=deepseek; KEYVAR=DEEPSEEK_API_KEY;;
     6) PROV=groq; KEYVAR=GROQ_API_KEY;;
     7) PROV=ollama; KEYVAR="";;
+    8) PROV=custom; KEYVAR=""
+       while :; do
+         v="$(ask "URL endpoint (mis. http://127.0.0.1:20128/v1 — lihat dashboard 9Router)" "$(get_env ARVE_BASE_URL)")"
+         if [[ "$v" =~ ^https?://[^[:space:]]+$ ]]; then set_env ARVE_BASE_URL "${v%/}"; break; fi
+         warn "URL harus diawali http:// atau https://"
+       done
+       v="$(ask "API key endpoint (kosongkan bila tidak perlu)" "$(get_env ARVE_API_KEY)" secret)"; [ -n "$v" ] && set_env ARVE_API_KEY "$v";;
     *) PROV=openrouter; KEYVAR=OPENROUTER_API_KEY;;
   esac
   set_env ARVE_PROVIDER "$PROV"
@@ -333,7 +353,12 @@ elif [ "$INTERACTIVE" = "1" ]; then
     v="$(ask "API key $PROV" "$(get_env "$KEYVAR")" secret)"; [ -n "$v" ] && set_env "$KEYVAR" "$v"
   fi
   defm="$(get_env ARVE_MODEL)"; [ -z "$defm" ] && [ "$PROV" = "openrouter" ] && defm="anthropic/claude-sonnet-4.5"
-  v="$(ask "Model awal (Enter = bawaan; bisa diganti nanti dengan /models)" "${defm}")"; [ -n "$v" ] && set_env ARVE_MODEL "$v"
+  if [ "$PROV" = "custom" ]; then
+    v="$(ask "Nama model persis di endpoint itu (kosong = model pertama dari daftar endpoint)" "${defm}")"
+  else
+    v="$(ask "Model awal (Enter = bawaan; bisa diganti nanti dengan /models)" "${defm}")"
+  fi
+  [ -n "$v" ] && set_env ARVE_MODEL "$v"
 
   echo
   if yes_no "Pakai bot Telegram (chat dari HP, laporan, tombol persetujuan)?" "Y"; then

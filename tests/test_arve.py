@@ -278,6 +278,93 @@ class TestMCP(unittest.TestCase):
             srv.close()
 
 
+
+class TestCustomProvider(unittest.TestCase):
+    """Penyedia 'custom': URL sendiri yang kompatibel OpenAI (mis. 9Router), key opsional."""
+
+    def make(self, need_key=None):
+        seen = {}
+
+        def h(method, path, headers, body):
+            if need_key and headers.get("Authorization") != f"Bearer {need_key}":
+                return 401, {}, {"error": "unauthorized"}
+            if method == "GET":
+                return 200, {}, {"data": [{"id": "kr/claude-sonnet"}, {"id": "gh/gpt-5"}]}
+            seen["model"], seen["auth"] = body["model"], headers.get("Authorization")
+            return chat_reply({"role": "assistant", "content": "HALO DARI 9ROUTER"})
+        return Mock(h), seen
+
+    def env(self, name, **kw):
+        home = TMP / f"home-custom-{name}"
+        (home / ".arve").mkdir(parents=True, exist_ok=True)
+        (home / ".arve" / ".env").write_text("".join(f"{k}={v}\n" for k, v in kw.items()))
+        e = {k: v for k, v in os.environ.items() if not k.startswith("ARVE_") and not k.endswith("_API_KEY")}
+        e["HOME"] = str(home)
+        return e
+
+    def run_env(self, env, args):
+        return subprocess.run([sys.executable, str(SCRIPT)] + args, cwd=workdir("custom"), env=env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_base_url_only_no_key_no_model(self):
+        srv, seen = self.make()
+        try:
+            r = self.run_env(self.env("a", ARVE_BASE_URL=srv.url + "/v1/"), ["halo"])
+            self.assertIn("HALO DARI 9ROUTER", r.stdout, r.stderr)
+            self.assertEqual(seen["model"], "gh/gpt-5")                  # model pertama (urut) dari endpoint
+            self.assertIsNone(seen["auth"])
+        finally:
+            srv.close()
+
+    def test_custom_with_key_and_model(self):
+        srv, seen = self.make(need_key="sk-9r")
+        try:
+            r = self.run_env(self.env("b", ARVE_PROVIDER="custom", ARVE_BASE_URL=srv.url + "/v1",
+                                      ARVE_API_KEY="sk-9r", ARVE_MODEL="gh/gpt-5"), ["halo"])
+            self.assertIn("HALO DARI 9ROUTER", r.stdout, r.stderr)
+            self.assertEqual(seen["model"], "gh/gpt-5")
+            self.assertEqual(seen["auth"], "Bearer sk-9r")
+        finally:
+            srv.close()
+
+    def test_provider_key_not_sent_to_custom_url(self):
+        """Key OpenRouter tidak boleh ikut terkirim ke URL custom."""
+        srv, seen = self.make()
+        try:
+            e = self.env("c", ARVE_PROVIDER="custom", ARVE_BASE_URL=srv.url + "/v1", ARVE_MODEL="gh/gpt-5")
+            e["OPENROUTER_API_KEY"] = "sk-or-RAHASIA"
+            r = self.run_env(e, ["halo"])
+            self.assertIn("HALO DARI 9ROUTER", r.stdout, r.stderr)
+            self.assertIsNone(seen["auth"])
+        finally:
+            srv.close()
+
+    def test_custom_without_url_rejected(self):
+        llm = A.LLM("https://openrouter.ai/api/v1", "k", "m", "openrouter")
+        os.environ.pop("ARVE_BASE_URL", None)
+        with self.assertRaises(RuntimeError):
+            llm.switch_provider("custom")
+        os.environ["ARVE_BASE_URL"] = "http://127.0.0.1:20128/v1/"
+        os.environ["ARVE_MODEL"] = "kr/claude-sonnet"
+        try:
+            llm.switch_provider("custom")
+            self.assertEqual((llm.base, llm.provider, llm.model), ("http://127.0.0.1:20128/v1", "custom", "kr/claude-sonnet"))
+        finally:
+            os.environ.pop("ARVE_BASE_URL")
+            os.environ.pop("ARVE_MODEL")
+
+    def test_models_command_lists_custom(self):
+        srv, _ = self.make()
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "x", "custom")
+            text, listed = A.cmd_models(llm, "")
+            self.assertIn("kr/claude-sonnet", text)
+            self.assertIn("custom", text)                                 # tersedia di daftar provider
+            A.cmd_models(llm, "2")
+            self.assertEqual(llm.model, "kr/claude-sonnet")
+        finally:
+            srv.close()
+
 def importlib_reload_presets():
     A.MCP_PRESETS["buffer"][1]["url"] = os.environ.get("ARVE_BUFFER_URL", "https://mcp.buffer.com/mcp")
 

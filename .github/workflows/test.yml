@@ -175,3 +175,14 @@ jobs:
           must_fail $AS_SVC touch /usr/local/bin/arve-pwn
           must_fail $AS_SVC touch /var/www/projects/lain/pwn.php                         # milik root: izin OS berlaku
           test ! -e /etc/arve-pwn
+      - name: Penyedia AI custom (URL sendiri, mis. 9Router) lewat installer tanpa tanya
+        run: |
+          sudo env SUDO_USER=budi ARVE_FULL_ACCESS=1 ARVE_NONINTERACTIVE=1 ARVE_PROVIDER=custom \
+            ARVE_BASE_URL=http://127.0.0.1:20128/v1/ ARVE_MODEL=kr/claude-sonnet bash install.sh
+          sudo grep -qx 'ARVE_PROVIDER=custom' /home/budi/.arve/.env
+          sudo grep -qx 'ARVE_BASE_URL=http://127.0.0.1:20128/v1' /home/budi/.arve/.env
+          sudo grep -qx 'ARVE_MODEL=kr/claude-sonnet' /home/budi/.arve/.env
+          sudo systemctl is-active arve-agent
+          if sudo env SUDO_USER=budi ARVE_NONINTERACTIVE=1 ARVE_BASE_URL='ftp://x y' bash install.sh; then
+            echo "URL tidak valid seharusnya ditolak"; exit 1
+          fi

@@ -66,7 +66,16 @@ Integrasi (Buffer, Composio, Tavily, Jina) **tidak ditanyakan**. Aktifkan kapan 
 | Pencarian web *(nanti)* | tavily.com (tanpa key pakai DuckDuckGo) | perintah `/tavily <key>` |
 | Baca halaman JS *(nanti)* | jina.ai/reader (tanpa key ±20/menit) | perintah `/jina <key>` |
 
-> Selain OpenRouter, bisa juga pakai OpenAI, Anthropic, Gemini, DeepSeek, Groq, atau **Ollama** (lokal, gratis, tanpa key).
+> Selain OpenRouter, bisa juga pakai OpenAI, Anthropic, Gemini, DeepSeek, Groq, **Ollama** (lokal, gratis, tanpa key), atau **URL sendiri** — endpoint apa pun yang kompatibel OpenAI, mis. **9Router**, LiteLLM, vLLM, LM Studio.
+>
+> **URL sendiri / 9Router:** pilih nomor 8 saat instalasi, atau isi `.env`:
+> ```
+> ARVE_PROVIDER=custom
+> ARVE_BASE_URL=http://127.0.0.1:20128/v1   # alamat dari dashboard 9Router
+> ARVE_API_KEY=...                          # bila endpoint butuh key
+> ARVE_MODEL=...                            # nama model persis; kosong = model pertama
+> ```
+> Lalu restart service. `/models` menampilkan model dari endpoint itu, `/models custom` memindahkan ke sana. Key penyedia lain (mis. OpenRouter) tidak pernah dikirim ke URL custom.
 
 ---
 
