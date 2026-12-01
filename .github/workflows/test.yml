@@ -1,0 +1,45 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit:
+    name: tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Kompilasi (tanpa dependency)
+        run: python -m py_compile arve_agent.py
+      - name: Test suite
+        run: python -m unittest discover -s tests -v
+        timeout-minutes: 5
+
+  installer:
+    name: installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sintaks bash & shellcheck
+        run: |
+          bash -n install.sh
+          shellcheck -S error install.sh
+      - name: Pasang sebagai root (non-interaktif, user khusus 'arve')
+        run: |
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh
+          id arve
+          sudo test "$(stat -c '%U %a' /home/arve/.arve/.env)" = "arve 600"
+          arve --version
+          sudo arve --version
+      - name: Pasang sebagai user biasa
+        run: |
+          ARVE_NONINTERACTIVE=1 ARVE_APP_DIR=$HOME/app bash install.sh
+          $HOME/.local/bin/arve --version

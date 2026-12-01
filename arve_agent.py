@@ -1,0 +1,2855 @@
+#!/usr/bin/env python3
+"""
+ARVE AGENT — agent AI ringan untuk coding, riset, dan marketing (terinspirasi Hermes Agent).
+Satu file, hanya standard library Python 3.9+. Konek ke API apa pun yang
+kompatibel OpenAI: OpenAI, OpenRouter, Ollama, Groq, DeepSeek, Gemini, Anthropic.
+
+Pakai:
+  python arve_agent.py                      # mode chat interaktif
+  python arve_agent.py "buat tes untuk utils.py"   # sekali jalan
+  python arve_agent.py -p ollama -m qwen2.5-coder:7b
+  python arve_agent.py --yes                # auto-setujui tulis file & shell
+"""
+import argparse, fnmatch, json, os, pathlib, re, subprocess, sys, time
+import html as htmlmod, urllib.error, urllib.parse, urllib.request
+
+VERSION = "1.3.1"
+HOME = pathlib.Path.home() / ".arve"
+MEMORY_FILE = HOME / "memory.md"
+MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
+MAX_STEPS = 40            # batas langkah tool per giliran
+CTX_CHARS = int(os.environ.get("ARVE_CTX_CHARS", 80_000))  # batas konteks sebelum hasil lama dipangkas
+
+# provider: (base_url, env api key, model default)
+PROVIDERS = {
+    "openai":     ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-4o-mini"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "anthropic/claude-sonnet-4.5"),
+    "anthropic":  ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "claude-sonnet-4-5"),
+    "gemini":     ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-2.5-flash"),
+    "groq":       ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
+    "deepseek":   ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
+    "ollama":     ("http://localhost:11434/v1", None, "qwen2.5-coder:7b"),
+}
+
+# ---------------------------------------------------------------- tampilan
+TTY = sys.stdout.isatty() and os.name != "nt" or os.environ.get("FORCE_COLOR")
+def c(code, s): return f"\033[{code}m{s}\033[0m" if TTY else s
+dim, cyan, green, yellow, red, bold = (lambda s, k=k: c(k, s) for k in ("2", "36", "32", "33", "31", "1"))
+
+# ---------------------------------------------------------------- tools
+ROOT = pathlib.Path.cwd().resolve()
+AUTO_YES = False
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".next", ".idea"}
+
+# ---- perlindungan rahasia: file kunci tidak boleh dibaca agent, env rahasia tidak diwariskan ke shell
+SECRET_NAMES = re.compile(r"^(\.env(\..+)?|\.netrc|\.git-credentials|\.pgpass|id_(rsa|ed25519|ecdsa|dsa)|.*\.(pem|key|p12|pfx))$")
+SAFE_NAMES = re.compile(r"^\.env\.(example|sample|template|dist)$")
+SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".docker", ".kube")
+SECRET_ENV = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|SESSION)S?(_|$)|^(ARVE|TELEGRAM)_", re.I)
+
+def _is_secret(full):
+    if os.environ.get("ARVE_ALLOW_SECRET_READ") == "1":
+        return False
+    name = full.name
+    if SAFE_NAMES.match(name):
+        return False
+    if SECRET_NAMES.match(name):
+        return True
+    home = pathlib.Path.home().resolve()
+    for d in SECRET_DIRS:
+        if (home / d) in full.parents or full == home / d:
+            return True
+    return False
+
+def _clean_env():
+    env = {k: v for k, v in os.environ.items() if not SECRET_ENV.search(k)}
+    env["ARVE_AGENT"] = "1"
+    return env
+
+def _path(p, write=False):
+    full = (ROOT / p).resolve()
+    if write and ROOT not in full.parents and full != ROOT:
+        raise PermissionError(f"Menolak menulis di luar folder kerja: {full}")
+    if not write and _is_secret(full):
+        raise PermissionError(f"File rahasia diblokir: {full.name}. Minta pengguna bila benar-benar perlu.")
+    return full
+
+class NeedsApproval(Exception):
+    pass
+
+CURRENT_CALL = None   # (nama tool, argumen mentah) yang sedang dijalankan
+
+def _confirm(what):
+    return True if AUTO_YES else UI.confirm(what)
+
+class ConsoleUI:
+    """Tampilan terminal. Mode Telegram memakai kelas TelegramUI dengan method yang sama."""
+    def busy(self): pass
+    def say(self, text): print("\n" + text.strip() + "\n")
+    def tool(self, name, args, result):
+        short = args if len(args) < 120 else args[:117] + "..."
+        first = result.splitlines()[0] if result else ""
+        print(cyan(f"  ▸ {name}") + dim(f" {short}") + "\n" + dim(f"    {first[:150]}"))
+    def info(self, text): print(dim(f"  {text}"))
+    def confirm(self, what):
+        global AUTO_YES
+        try:
+            ans = input(yellow(f"  ? {what} — izinkan? [y/N/a=selalu] ")).strip().lower()
+        except EOFError:
+            return False
+        if ans == "a":
+            AUTO_YES = True
+            return True
+        return ans in ("y", "ya", "yes")
+
+UI = ConsoleUI()
+
+def _clip(s):
+    return s if len(s) <= MAX_OUT else s[:MAX_OUT] + f"\n…[dipotong, total {len(s)} karakter]"
+
+def t_read_file(path, start=1, end=None):
+    lines = _path(path).read_text(errors="replace").splitlines()
+    note = ""
+    if end is None and len(lines) - start + 1 > 400:     # hemat token: file besar dibaca per bagian
+        end = start + 399
+        note = f"\n…[file {len(lines)} baris; ini baris {start}-{end}. Pakai start/end, atau grep dulu]"
+    end = end or len(lines)
+    body = "\n".join(f"{i:>5}| {l}" for i, l in enumerate(lines[start-1:end], start))
+    return _clip((body or "(file kosong)") + note)
+
+def t_write_file(path, content):
+    f = _path(path, write=True)
+    if not _confirm(f"tulis {path} ({len(content)} karakter)"):
+        return "Ditolak oleh pengguna."
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(content)
+    return f"OK: {path} ditulis ({len(content.splitlines())} baris)."
+
+def t_edit_file(path, old, new, replace_all=False):
+    f = _path(path, write=True)
+    text = f.read_text()
+    n = text.count(old)
+    if n == 0:
+        return "GAGAL: teks 'old' tidak ditemukan. Baca ulang file lalu salin persis."
+    if n > 1 and not replace_all:
+        return f"GAGAL: 'old' muncul {n} kali. Tambah konteks agar unik, atau pakai replace_all."
+    if not _confirm(f"edit {path} ({n} tempat)"):
+        return "Ditolak oleh pengguna."
+    f.write_text(text.replace(old, new) if replace_all else text.replace(old, new, 1))
+    return f"OK: {path} diedit ({n if replace_all else 1} penggantian)."
+
+def t_multi_edit(path, edits):
+    """edits: daftar {old, new} diterapkan berurutan; semua harus cocok atau tidak ada yang diubah."""
+    f = _path(path, write=True)
+    text = orig = f.read_text()
+    if isinstance(edits, str):
+        edits = json.loads(edits)
+    for i, e in enumerate(edits, 1):
+        n = text.count(e["old"])
+        if n != 1:
+            return f"GAGAL di edit #{i}: 'old' ditemukan {n} kali (harus tepat 1). Tidak ada yang diubah."
+        text = text.replace(e["old"], e["new"], 1)
+    if not _confirm(f"edit {path} ({len(edits)} perubahan)"):
+        return "Ditolak oleh pengguna."
+    f.write_text(text)
+    return f"OK: {path} diedit ({len(edits)} perubahan, {len(orig.splitlines())}→{len(text.splitlines())} baris)."
+
+def _walk(base):
+    for dp, dns, fns in os.walk(base):
+        dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith(".")]
+        for fn in fns:
+            yield pathlib.Path(dp) / fn
+
+def t_list_files(path=".", pattern="*"):
+    base = _path(path)
+    out = [str(p.relative_to(ROOT)) for p in _walk(base) if fnmatch.fnmatch(p.name, pattern)]
+    out.sort()
+    return _clip("\n".join(out[:500]) + (f"\n…(+{len(out)-500} lagi)" if len(out) > 500 else "")) or "(kosong)"
+
+def t_grep(pattern, path=".", glob="*"):
+    rx = re.compile(pattern)
+    hits = []
+    for p in _walk(_path(path)):
+        if not fnmatch.fnmatch(p.name, glob) or _is_secret(p.resolve()):
+            continue
+        try:
+            for i, line in enumerate(p.read_text(errors="ignore").splitlines(), 1):
+                if rx.search(line):
+                    hits.append(f"{p.relative_to(ROOT)}:{i}: {line.strip()[:200]}")
+                    if len(hits) >= 80:
+                        return "\n".join(hits) + "\n…(dibatasi 80 hasil, persempit pola/glob)"
+        except (OSError, UnicodeError):
+            pass
+    return "\n".join(hits) or "Tidak ada yang cocok."
+
+def t_run_shell(command, timeout=120):
+    if not _confirm(f"jalankan: {command}"):
+        return "Ditolak oleh pengguna."
+    try:
+        r = subprocess.run(command, shell=True, cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+                           env=_clean_env())     # API key & token tidak ikut ke perintah
+        return _clip(f"exit={r.returncode}\n{r.stdout}{r.stderr}")
+    except subprocess.TimeoutExpired:
+        return f"Timeout setelah {timeout} detik."
+
+# ---------------------------------------------------------------- skills
+# Skill = folder berisi SKILL.md dengan frontmatter:
+#   ---
+#   name: nama-skill
+#   description: kapan skill ini dipakai
+#   ---
+#   (instruksi lengkap)
+def skill_dirs():
+    return [HOME / "skills", ROOT / ".arve" / "skills", ROOT / ".claude" / "skills"]
+
+def _parse_skill(f):
+    text = f.read_text(errors="replace")
+    meta, body = {}, text
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text, re.S)
+    if m:
+        for line in m.group(1).splitlines():
+            k, _, v = line.partition(":")
+            if v:
+                meta[k.strip()] = v.strip().strip("\"'")
+        body = m.group(2)
+    return meta.get("name") or f.parent.name, meta.get("description", ""), body
+
+def find_skills():
+    skills = {}
+    for d in skill_dirs():           # yang belakangan (proyek) menimpa global
+        if d.is_dir():
+            for f in sorted(d.glob("*/SKILL.md")):
+                name, desc, _ = _parse_skill(f)
+                skills[name] = (desc, f)
+    return skills
+
+def t_load_skill(name):
+    s = find_skills().get(name)
+    if not s:
+        return f"Skill '{name}' tidak ada. Tersedia: {', '.join(find_skills()) or '(kosong)'}"
+    f = s[1]
+    extra = [p.name for p in f.parent.iterdir() if p.name != "SKILL.md"]
+    note = f"\n\n[Folder skill: {f.parent} | file lain: {', '.join(extra)}]" if extra else ""
+    body = _parse_skill(f)[2]
+    on = [n for n, cl in MCP_CLIENTS.items() if f"{n}__" in body and not cl.error and n not in ENABLED_MCP]
+    ENABLED_MCP.update(on)           # skill yang menyebut buffer__/composio__ otomatis mengaktifkan integrasinya
+    if on:
+        note += f"\n\n[Integrasi diaktifkan: {', '.join(on)}]"
+    off = [n for n in MCP_PRESETS if f"{n}__" in body and (n not in MCP_CLIENTS or MCP_CLIENTS[n].error)]
+    if off:   # integrasi tidak diset/gagal: jangan mencoba, cukup buat draf
+        note += (f"\n\n[TIDAK TERSAMBUNG: {', '.join(off)}. Lewati semua langkah yang memakai tool itu; "
+                 "buat draf/rencana saja dan berikan ke pengguna untuk dikerjakan manual. Pengguna bisa mengaktifkannya "
+                 f"dengan perintah {' / '.join('/' + n + ' <key>' for n in off)}.]")
+    return _clip(body + note)
+
+ENABLED_MCP = set()
+COMPANY_TOOLS = {"delegate", "task_add", "task_update", "task_list"}
+
+def t_use_integration(name):
+    cl = MCP_CLIENTS.get(name)
+    if not cl:
+        return f"Integrasi '{name}' tidak ada. Tersedia: {', '.join(MCP_CLIENTS) or '(kosong)'}"
+    if cl.error:
+        return f"Integrasi '{name}' tidak tersambung: {cl.error}"
+    ENABLED_MCP.add(name)
+    tools = "\n".join(f"- {name}__{t['name']}: {(t.get('description') or '').splitlines()[0][:120] if t.get('description') else ''}"
+                      for t in cl.tools)
+    return f"OK, tool {name} aktif:\n{tools}" + (f"\n\nPetunjuk server:\n{cl.instructions[:3000]}" if cl.instructions else "")
+
+def t_save_skill(name, description, instructions, scope="global"):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name):
+        return "GAGAL: nama skill harus huruf kecil/angka/strip, mis. 'deploy-vps'."
+    base = HOME / "skills" if scope == "global" else ROOT / ".arve" / "skills"
+    f = base / name / "SKILL.md"
+    if not _confirm(f"simpan skill '{name}' ({scope}) ke {f}"):
+        return "Ditolak oleh pengguna."
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(f"---\nname: {name}\ndescription: {description.strip()}\n---\n\n{instructions.strip()}\n")
+    return f"OK: skill '{name}' disimpan di {f}."
+
+# ---------------------------------------------------------------- web
+JS_HINTS = ("enable javascript", "aktifkan javascript", "javascript is required", "requires javascript",
+            "<div id=\"root\"></div>", "<div id=\"app\"></div>", "<div id=\"__next\"></div>")
+
+import ipaddress, socket
+
+def _check_public(url):
+    """Tolak alamat internal (localhost, jaringan privat, metadata cloud) — cegah SSRF."""
+    if os.environ.get("ARVE_ALLOW_PRIVATE_FETCH") == "1":
+        return
+    host = urllib.parse.urlparse(url).hostname or ""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        raise ValueError(f"host tidak ditemukan: {host}")
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise PermissionError(f"alamat internal diblokir ({host} → {ip})")
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_public(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirect)
+
+def _fetch_direct(url):
+    _check_public(url)
+    req = urllib.request.Request(url, headers={"User-Agent": f"Mozilla/5.0 arve-agent/{VERSION}",
+                                               "Accept": "text/html,application/json,text/plain,*/*"})
+    with _SAFE_OPENER.open(req, timeout=30) as r:
+        raw = r.read(3_000_000).decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+        ctype = r.headers.get("Content-Type", "")
+    if "html" not in ctype:
+        return raw.strip(), False
+    lower = raw.lower()
+    text = re.sub(r"(?is)<(script|style|noscript|svg|template).*?</\1>", " ", raw)
+    text = re.sub(r"(?is)<a\s[^>]*href=\"(http[^\"]+)\"[^>]*>(.*?)</a>", r"\2 [\1]", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = htmlmod.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    # halaman berbasis JavaScript: HTML besar tapi teksnya hampir kosong
+    needs_js = len(text) < 400 or (len(raw) > 20_000 and len(text) < len(raw) // 60) \
+        or any(h in lower for h in JS_HINTS) and len(text) < 2000
+    return text, needs_js
+
+def _fetch_reader(url):
+    """Jina Reader: membuka halaman dengan browser di server mereka, kembalikan Markdown.
+    Gratis tanpa kunci (dibatasi); JINA_API_KEY untuk batas lebih longgar."""
+    base = os.environ.get("ARVE_READER_URL", "https://r.jina.ai/")
+    h = {"User-Agent": f"arve-agent/{VERSION}", "X-Return-Format": "markdown"}
+    if os.environ.get("JINA_API_KEY"):
+        h["Authorization"] = f"Bearer {os.environ['JINA_API_KEY']}"
+    req = urllib.request.Request(base + url, headers=h)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read(3_000_000).decode("utf-8", errors="replace").strip()
+
+def t_fetch_url(url, mode="auto"):
+    """mode: auto (langsung; pakai Reader bila halaman butuh JavaScript/diblokir) | direct | reader"""
+    if not re.match(r"https?://", url):
+        return "GAGAL: URL harus diawali http:// atau https://"
+    if mode != "reader":
+        try:
+            text, needs_js = _fetch_direct(url)
+            if mode == "direct" or not needs_js:
+                return _clip(text or "(halaman kosong)")
+            why = "halaman butuh JavaScript"
+        except urllib.error.HTTPError as e:
+            if mode == "direct" or e.code == 404:
+                return f"GAGAL: HTTP {e.code} untuk {url}"
+            why = f"akses langsung ditolak (HTTP {e.code})"
+        except PermissionError as e:
+            return f"GAGAL: {e}"
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if mode == "direct":
+                return f"GAGAL: {getattr(e, 'reason', e)}"
+            why = "akses langsung gagal"
+    else:
+        why = "diminta"
+    try:
+        return _clip(f"[dibaca lewat Jina Reader: {why}]\n\n" + _fetch_reader(url))
+    except urllib.error.HTTPError as e:
+        hint = " (batas gratis habis; set JINA_API_KEY)" if e.code in (402, 429) else ""
+        return f"GAGAL membaca lewat Reader: HTTP {e.code}{hint}"
+    except (urllib.error.URLError, OSError) as e:
+        return f"GAGAL membaca lewat Reader: {getattr(e, 'reason', e)}"
+
+def t_web_search(query, max_results=6):
+    key = os.environ.get("TAVILY_API_KEY")
+    if key:   # lebih andal, gratis 1000 pencarian/bulan di tavily.com
+        req = urllib.request.Request("https://api.tavily.com/search",
+            data=json.dumps({"query": query, "max_results": max_results, "api_key": key}).encode(),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=40) as r:
+            res = json.loads(r.read()).get("results", [])
+        items = [(x.get("title", ""), x.get("url", ""), x.get("content", "")) for x in res]
+    else:     # tanpa kunci: DuckDuckGo versi HTML
+        req = urllib.request.Request("https://html.duckduckgo.com/html/",
+            data=urllib.parse.urlencode({"q": query}).encode(),
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) arve-agent",
+                     "Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            items = _parse_ddg(r.read().decode("utf-8", "replace"))
+    items = items[:max_results]
+    if not items:
+        return "Tidak ada hasil (coba kata kunci lain)."
+    return "\n\n".join(f"{i}. {t}\n   {u}\n   {c.strip()[:350]}" for i, (t, u, c) in enumerate(items, 1))
+
+def _parse_ddg(page):
+    clean = lambda x: htmlmod.unescape(re.sub(r"<[^>]+>", "", x)).strip()
+    out = []
+    for block in re.split(r'<div[^>]+class="[^"]*result[ _]', page)[1:]:
+        a = re.search(r'<a[^>]*class="result__a"[^>]*>(.*?)</a>', block, re.S)
+        if not a:
+            continue
+        href = re.search(r'href="([^"]+)"', a.group(0))
+        url = htmlmod.unescape(href.group(1)) if href else ""
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("uddg")
+        url = q[0] if q else url
+        if "duckduckgo.com/y.js" in url or not url:   # iklan
+            continue
+        sn = re.search(r'class="result__snippet"[^>]*>(.*?)</(?:a|div)>', block, re.S)
+        out.append((clean(a.group(1)), url, clean(sn.group(1)) if sn else ""))
+    return out
+
+# ---------------------------------------------------------------- MCP (Composio, Buffer, dll.)
+# Server preset aktif otomatis bila env var-nya ada. Server lain: ~/.arve/mcp.json
+#   {"servers": {"nama": {"url": "https://...", "headers": {"Authorization": "Bearer ${ENV}"}}}}
+MCP_FILE = HOME / "mcp.json"
+MCP_PRESETS = {
+    "buffer":   ("BUFFER_API_KEY", {"url": os.environ.get("ARVE_BUFFER_URL", "https://mcp.buffer.com/mcp"),
+                                    "headers": {"Authorization": "Bearer ${BUFFER_API_KEY}"}}),
+    "composio": ("COMPOSIO_API_KEY", {"url": os.environ.get("ARVE_COMPOSIO_URL", "https://connect.composio.dev/mcp"),
+                                      "headers": {"x-consumer-api-key": "${COMPOSIO_API_KEY}"}}),
+}
+MCP_CLIENTS, MCP_TOOLS = {}, {}   # nama server -> client ; nama tool -> (client, nama asli, definisi)
+
+class MCPClient:
+    """Klien MCP 'Streamable HTTP' minimal (JSON-RPC lewat POST, balasan JSON atau SSE)."""
+    def __init__(self, name, url, headers=None, timeout=180):
+        self.name, self.url, self.timeout = name, url, timeout
+        self.headers = {k: re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), ""), v)
+                        for k, v in (headers or {}).items()}
+        self.sid = self.proto = None
+        self.n, self.tools, self.instructions, self.error = 0, [], "", None
+
+    def _post(self, payload, want_id=None):
+        h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+             "User-Agent": f"arve-agent/{VERSION}", **self.headers}
+        if self.sid:
+            h["Mcp-Session-Id"] = self.sid
+        if self.proto:
+            h["MCP-Protocol-Version"] = self.proto
+        req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), headers=h)
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            self.sid = r.headers.get("Mcp-Session-Id") or self.sid
+            if want_id is None:
+                r.read()
+                return None
+            if "text/event-stream" in r.headers.get("Content-Type", ""):
+                data = []
+                for raw in r:
+                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                    if line.startswith("data:"):
+                        data.append(line[5:].lstrip())
+                    elif not line and data:
+                        msg, data = json.loads("\n".join(data)), []
+                        if isinstance(msg, dict) and msg.get("id") == want_id:
+                            return msg
+                if data:
+                    return json.loads("\n".join(data))
+                raise RuntimeError("stream SSE berakhir tanpa jawaban")
+            body = r.read()
+            msg = json.loads(body) if body.strip() else {}
+            if isinstance(msg, list):
+                msg = next((m for m in msg if m.get("id") == want_id), {})
+            return msg
+
+    def rpc(self, method, params=None):
+        self.n += 1
+        msg = self._post({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}}, self.n)
+        if msg.get("error"):
+            raise RuntimeError(f"{method}: {msg['error'].get('message', msg['error'])}")
+        return msg.get("result", {})
+
+    def connect(self):
+        self.sid = self.proto = None
+        res = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                      "clientInfo": {"name": "arve-agent", "version": VERSION}})
+        self.proto = res.get("protocolVersion", "2025-06-18")
+        self.instructions = (res.get("instructions") or "").strip()
+        self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        tools, cursor = [], None
+        while True:
+            r = self.rpc("tools/list", {"cursor": cursor} if cursor else {})
+            tools += r.get("tools", [])
+            cursor = r.get("nextCursor")
+            if not cursor:
+                break
+        self.tools = tools
+
+    def call(self, tool, args):
+        try:
+            res = self.rpc("tools/call", {"name": tool, "arguments": args})
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 404) and self.sid:     # sesi kedaluwarsa -> sambung ulang sekali
+                self.connect()
+                res = self.rpc("tools/call", {"name": tool, "arguments": args})
+            else:
+                raise RuntimeError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:300]}")
+        parts = []
+        for c in res.get("content", []):
+            if c.get("type") == "text":
+                parts.append(c.get("text", ""))
+            elif c.get("type") == "resource":
+                parts.append(json.dumps(c.get("resource"), ensure_ascii=False)[:3000])
+            else:
+                parts.append(f"[{c.get('type')}]")
+        if not parts and res.get("structuredContent") is not None:
+            parts.append(json.dumps(res["structuredContent"], ensure_ascii=False))
+        return ("ERROR: " if res.get("isError") else "") + ("\n".join(parts) or "(kosong)")
+
+def mcp_connect_all(verbose=True):
+    servers = {n: cfg for n, (env, cfg) in MCP_PRESETS.items() if os.environ.get(env)}
+    try:
+        servers.update(json.loads(MCP_FILE.read_text()).get("servers", {}))
+    except FileNotFoundError:
+        pass
+    except ValueError as e:
+        print(red(f"  mcp.json tidak valid: {e}"))
+    MCP_CLIENTS.clear(); MCP_TOOLS.clear()
+    for name, cfg in servers.items():
+        if cfg.get("enabled") is False:
+            continue
+        cl = MCPClient(name, cfg["url"], cfg.get("headers"))
+        MCP_CLIENTS[name] = cl
+        try:
+            cl.connect()
+        except urllib.error.HTTPError as e:
+            cl.error = f"HTTP {e.code}" + (" (API key salah/kedaluwarsa?)" if e.code in (401, 403) else "")
+        except Exception as e:
+            cl.error = f"{type(e).__name__}: {e}"
+        for t in cl.tools:
+            tname = re.sub(r"[^A-Za-z0-9_-]", "_", f"{name}__{t['name']}")[:64]
+            MCP_TOOLS[tname] = (cl, t["name"], t)
+        if verbose:
+            print(dim(f"  MCP {name}: ") + (red(cl.error) if cl.error else green(f"{len(cl.tools)} tools")))
+
+INTEGRATION_KEYS = {   # perintah -> (variabel .env, nama, link ambil key)
+    "buffer":   ("BUFFER_API_KEY", "Buffer", "publish.buffer.com/settings/api"),
+    "composio": ("COMPOSIO_API_KEY", "Composio", "dashboard Composio → Install/MCP (key ck_…)"),
+    "tavily":   ("TAVILY_API_KEY", "Tavily (pencarian web)", "tavily.com"),
+    "jina":     ("JINA_API_KEY", "Jina Reader (baca halaman JS)", "jina.ai/reader"),
+}
+
+def integration_key_command(name, arg):
+    """/buffer <key> · /buffer off · /buffer  (status). Langsung aktif tanpa restart."""
+    var, label, where = INTEGRATION_KEYS[name]
+    arg = arg.strip()
+    is_mcp = name in MCP_PRESETS
+    if not arg:
+        st = "terisi" if os.environ.get(var) else "kosong"
+        if is_mcp and name in MCP_CLIENTS:
+            c = MCP_CLIENTS[name]
+            st += " · " + (f"GAGAL: {c.error}" if c.error else f"tersambung ({len(c.tools)} tools)")
+        return (f"{label}: {st}\nAktifkan: /{name} <API key>   (ambil di {where})\nMatikan: /{name} off")
+    if arg.lower() in ("off", "hapus", "matikan"):
+        env_write(var, "")
+        os.environ.pop(var, None)
+        if is_mcp:
+            mcp_connect_all(verbose=False)
+            ENABLED_MCP.discard(name)
+        return f"⏹ {label} dimatikan."
+    if re.search(r"\s", arg) or len(arg) < 8:
+        return "Key tidak valid (tanpa spasi, minimal 8 karakter)."
+    env_write(var, arg)
+    os.environ[var] = arg
+    if not is_mcp:
+        return f"✅ {label} aktif."
+    mcp_connect_all(verbose=False)
+    c = MCP_CLIENTS.get(name)
+    if c and not c.error:
+        return f"✅ {label} tersambung: {len(c.tools)} tools siap dipakai."
+    return f"⚠️ Key tersimpan, tapi {label} gagal tersambung: {c.error if c else '?'}. Cek key-nya lalu kirim ulang."
+
+def mcp_status():
+    if not MCP_CLIENTS:
+        return "Belum ada integrasi. Aktifkan dengan /buffer <key> atau /composio <key> (server lain: ~/.arve/mcp.json)."
+    return "\n".join(f"• {n}: " + (f"GAGAL — {c.error}" if c.error else f"{len(c.tools)} tools") for n, c in MCP_CLIENTS.items())
+
+# ---------------------------------------------------------------- skill bawaan
+DEFAULT_SKILLS = {
+"riset": """---
+name: riset
+description: Riset topik dari web (pasar, kompetitor, teknologi, tren, harga, dokumentasi, berita) lalu buat ringkasan bersumber. Pakai saat pengguna minta riset, cari tahu, bandingkan, atau cek fakta terbaru.
+---
+# Riset
+
+1. Pecah pertanyaan jadi 2–5 sub-pertanyaan.
+2. web_search tiap sub-pertanyaan dengan kata kunci pendek (3–6 kata). Coba bahasa Indonesia DAN Inggris.
+3. Buka 3–6 sumber terbaik dengan fetch_url (halaman JavaScript otomatis dibaca lewat Reader;
+   kalau hasilnya aneh/kosong, ulangi dengan mode "reader"). Utamakan sumber primer (situs resmi, dokumentasi,
+   laporan, data pemerintah) di atas blog/agregator. Perhatikan tanggal; untuk hal yang cepat
+   berubah (harga, versi, siapa menjabat) pakai sumber terbaru.
+4. Silang-cek angka/klaim penting di minimal 2 sumber. Kalau bertentangan, sebutkan keduanya.
+5. Format hasil:
+   - Jawaban singkat (2–3 kalimat) di awal
+   - Temuan utama: poin-poin, tiap poin diberi nomor sumber [1], [2]
+   - Yang belum pasti / perlu dicek manual
+   - Sumber: [n] judul — URL
+6. Jangan mengarang URL, angka, atau kutipan. Kalau tidak ketemu, katakan tidak ketemu.
+7. Kalau diminta disimpan: write_file ke riset/<topik>-<YYYY-MM-DD>.md
+8. Untuk riset berulang (pantau kompetitor, tren mingguan) tawarkan schedule_task mode baca-saja.
+""",
+"coding": """---
+name: coding
+description: Alur kerja coding yang rapi — memahami codebase, memperbaiki bug, menambah fitur, refactor, menulis tes, review, dan commit git. Pakai untuk tugas pemrograman yang lebih dari satu langkah.
+---
+# Coding
+
+1. Pahami dulu: list_files, baca README/AGENTS.md dan konfigurasi (package.json, pyproject.toml,
+   go.mod, composer.json…), grep simbol terkait. Jangan edit file yang belum dibaca.
+2. Tugas yang menyentuh >3 file: tulis rencana singkat dulu ke pengguna.
+3. Bug: reproduksi dulu (jalankan perintah/tes yang gagal), cari akar masalah, baru perbaiki.
+4. Ubah sekecil mungkin dengan edit_file, ikuti gaya kode yang sudah ada, jangan menyentuh hal
+   di luar permintaan.
+5. Verifikasi: jalankan tes/lint/build yang tersedia (npm test, pytest, go test ./..., cargo test,
+   php artisan test…). Bila ada suite tes, tambahkan tes untuk bug yang diperbaiki.
+6. Review: jalankan `git diff`; buang print debug, pastikan tidak ada secret atau file nyasar.
+7. Commit hanya bila diminta. Pesan gaya conventional: feat:, fix:, refactor:, docs:, test:, chore:.
+8. Laporan akhir: file yang diubah, cara verifikasi, hal yang perlu diperhatikan.
+
+Larangan tanpa izin eksplisit: rm -rf, git push --force, git reset --hard, drop/truncate database,
+mengubah .env, commit kunci/API key.
+""",
+"marketing": """---
+name: marketing
+description: Riset audiens, strategi & kalender konten, menulis caption/postingan/email/iklan, lalu menjadwalkannya ke media sosial lewat Buffer atau aplikasi lain lewat Composio. Pakai untuk semua urusan konten, sosmed, kampanye, dan copywriting.
+---
+# Marketing
+
+## Persiapan
+Cek suara brand di AGENTS.md / memori. Kalau belum ada, tanyakan SEKALI: nama brand & produk,
+target audiens, nada (santai/formal), bahasa, CTA utama, akun sosmed. Simpan dengan `remember`.
+
+## Alur
+1. Riset singkat bila perlu (load_skill riset): tren, kompetitor, pertanyaan yang sering muncul.
+2. Strategi: tujuan → 3–5 pilar konten → format per platform → kalender (hari & jam).
+3. Tulis draf per platform:
+   - X 280 karakter · Threads 500 · LinkedIn 3.000 · Instagram 2.200 (hook di 125 karakter awal)
+   - Kalimat pertama = hook kuat; satu ide per postingan; CTA jelas
+   - Hashtag 3–5 yang relevan (Instagram maksimal 10)
+4. TAMPILKAN DRAF DAN TUNGGU PERSETUJUAN sebelum memposting atau menjadwalkan apa pun.
+
+## Buffer (tool berawalan buffer__)
+- Mulai dengan buffer__get_account (ambil organizationId), lalu buffer__list_channels untuk
+  channelId. Jangan pernah menebak ID.
+- Jadwalkan dengan buffer__create_post. Default masukkan ke antrean (addToQueue) kecuali
+  pengguna minta waktu tertentu. Waktu harus di masa depan, dengan offset zona waktu akun.
+- Ide yang belum siap → buffer__create_idea. Cek performa → buffer__get_aggregated_post_metrics.
+- Instagram wajib gambar/video: minta URL media publik; jangan posting IG tanpa media.
+- Nama tool pasti bisa berbeda; lihat daftar tool yang berawalan buffer__.
+
+## Composio (tool berawalan composio__)
+- Untuk aplikasi lain: Gmail, Google Sheets/Docs, Notion, Slack, HubSpot, LinkedIn, dll.
+- Cari tool yang tepat dulu memakai tool pencarian Composio, baru jalankan.
+- Bila aplikasi belum terhubung, Composio memberi link otorisasi: kirimkan ke pengguna.
+
+## Tugas otomatis
+Laporan rutin (mis. performa mingguan Buffer) → schedule_task mode baca-saja.
+Jangan membuat tugas yang memposting otomatis tanpa persetujuan isi tiap postingan:
+buat draf/ide, lalu kirim ke pengguna untuk disetujui.
+
+## Laporan akhir
+Daftar yang dijadwalkan: platform, waktu, ringkasan isi, link bila ada.
+""",
+}
+
+def install_default_skills():
+    for name, text in DEFAULT_SKILLS.items():
+        f = HOME / "skills" / name / "SKILL.md"
+        if not f.exists():           # tidak pernah menimpa skill yang sudah kamu ubah
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+
+# ---------------------------------------------------------------- jadwal (cron)
+# Format jadwal:  "every 30m" | "every 2h" | "every 1d" | "daily 07:00" | "weekdays 09:00"
+#                 "once 2026-12-24 08:00" | cron 5 kolom "0 7 * * 1-5" (waktu lokal server)
+import datetime as dt
+JOBS_FILE = HOME / "jobs.json"
+CURRENT_CHAT = None      # chat Telegram yang sedang aktif (untuk tujuan laporan tugas)
+
+def _cron_field(spec, lo, hi):
+    vals = set()
+    for part in spec.split(","):
+        step = 1
+        if "/" in part:
+            part, s = part.split("/")
+            step = int(s)
+        if part in ("*", ""):
+            a, b = lo, hi
+        elif "-" in part:
+            a, b = map(int, part.split("-"))
+        else:
+            a = b = int(part)
+        vals.update(range(a, b + 1, step))
+    return vals
+
+def _cron_next(expr, after):
+    f = expr.split()
+    if len(f) != 5:
+        raise ValueError("cron harus 5 kolom: menit jam tanggal bulan hari")
+    M, H = _cron_field(f[0], 0, 59), _cron_field(f[1], 0, 23)
+    D, MO = _cron_field(f[2], 1, 31), _cron_field(f[3], 1, 12)
+    W = {d % 7 for d in _cron_field(f[4], 0, 7)}
+    t = after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+    end = t + dt.timedelta(days=370)
+    while t < end:
+        if t.month not in MO or t.day not in D or t.isoweekday() % 7 not in W:
+            t = (t + dt.timedelta(days=1)).replace(hour=0, minute=0)
+        elif t.hour not in H:
+            t = (t + dt.timedelta(hours=1)).replace(minute=0)
+        elif t.minute not in M:
+            t += dt.timedelta(minutes=1)
+        else:
+            return t
+    raise ValueError("jadwal cron tidak pernah terjadi")
+
+def next_run(schedule, after_ts):
+    """Kembalikan timestamp eksekusi berikutnya, atau None jika sudah tidak ada (once)."""
+    s = schedule.strip().lower()
+    after = dt.datetime.fromtimestamp(after_ts)
+    m = re.fullmatch(r"every\s+(\d+)\s*([mhd])", s)
+    if m:
+        n = int(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)]
+        if n < 60:
+            raise ValueError("interval minimal 1 menit")
+        return after_ts + n
+    m = re.fullmatch(r"(daily|weekdays)\s+(\d{1,2}):(\d{2})", s)
+    if m:
+        dow = "*" if m.group(1) == "daily" else "1-5"
+        return _cron_next(f"{int(m.group(3))} {int(m.group(2))} * * {dow}", after).timestamp()
+    m = re.fullmatch(r"once\s+(\d{4}-\d{2}-\d{2})\s+(\d{1,2}:\d{2})", s)
+    if m:
+        t = dt.datetime.strptime(f"{m.group(1)} {m.group(2)}", "%Y-%m-%d %H:%M").timestamp()
+        return t if t > after_ts else None
+    return _cron_next(s, after).timestamp()
+
+def load_jobs():
+    try:
+        return json.loads(JOBS_FILE.read_text())
+    except (OSError, ValueError):
+        return []
+
+def save_jobs(jobs):
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = JOBS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(jobs, indent=2, ensure_ascii=False))
+    tmp.replace(JOBS_FILE)
+
+def _fmt(ts):
+    return dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "-"
+
+def t_schedule_task(schedule, prompt, allow_actions=False):
+    now = time.time()
+    try:
+        nxt = next_run(schedule, now)
+    except (ValueError, IndexError) as e:
+        return f"GAGAL: jadwal tidak valid ({e}). Contoh: 'daily 07:00', 'every 30m', '0 9 * * 1-5'."
+    if nxt is None:
+        return "GAGAL: waktu 'once' sudah lewat."
+    if allow_actions and not _confirm(f"buat tugas otomatis yang BOLEH menulis file & menjalankan shell tanpa tanya: «{prompt[:100]}»"):
+        return "Ditolak oleh pengguna (coba lagi dengan allow_actions=false untuk tugas baca-saja)."
+    jobs = load_jobs()
+    jid = max([j["id"] for j in jobs] + [0]) + 1
+    jobs.append({"id": jid, "schedule": schedule, "prompt": prompt, "allow_actions": bool(allow_actions),
+                 "chat": CURRENT_CHAT, "cwd": str(ROOT), "enabled": True,
+                 "next": nxt, "last": None, "runs": 0, "created": now})
+    save_jobs(jobs)
+    return f"OK: tugas #{jid} dijadwalkan ({schedule}), pertama jalan {_fmt(nxt)}."
+
+def t_list_tasks():
+    jobs = load_jobs()
+    if not jobs:
+        return "Belum ada tugas terjadwal."
+    return "\n".join(f"#{j['id']} [{'aktif' if j['enabled'] else 'mati'}] {j['schedule']} · berikut {_fmt(j['next'])}"
+                     f" · {'aksi' if j['allow_actions'] else 'baca-saja'} · {j['prompt'][:80]}" for j in jobs)
+
+def t_delete_task(id):
+    jobs = load_jobs()
+    rest = [j for j in jobs if j["id"] != int(id)]
+    if len(rest) == len(jobs):
+        return f"Tugas #{id} tidak ada."
+    save_jobs(rest)
+    return f"OK: tugas #{id} dihapus."
+
+class JobUI:
+    """UI untuk tugas otomatis: tidak ada orang yang bisa ditanya."""
+    def __init__(self, allow):
+        self.allow, self.text, self.steps = allow, "", []
+    def busy(self): pass
+    def say(self, text): self.text = text.strip()
+    def tool(self, name, args, result): self.steps.append(name)
+    def info(self, text): pass
+    def confirm(self, what): return self.allow
+
+def run_job(llm, job, deliver):
+    global UI, AUTO_YES, ROOT, CURRENT_CHAT
+    saved = (UI, AUTO_YES, ROOT, CURRENT_CHAT)
+    ui = JobUI(job["allow_actions"])
+    UI, AUTO_YES, CURRENT_CHAT = ui, False, job.get("chat")
+    if job.get("cwd") and pathlib.Path(job["cwd"]).is_dir():
+        ROOT = pathlib.Path(job["cwd"])
+    note = ("[TUGAS TERJADWAL OTOMATIS — tidak ada pengguna yang bisa ditanya. "
+            + ("Kamu boleh menulis file & menjalankan shell. " if job["allow_actions"]
+               else "Mode baca-saja: tulis file & shell akan ditolak, jadi jangan dicoba. ")
+            + "Kerjakan, lalu akhiri dengan laporan ringkas untuk pengguna.]\n\n")
+    msgs = [{"role": "system", "content": ""}]
+    t0 = time.time()
+    try:
+        turn(llm, msgs, note + job["prompt"])
+        report = ui.text or "(tanpa laporan)"
+    except Exception as e:
+        report = f"⚠️ Gagal: {e}"
+    finally:
+        UI, AUTO_YES, ROOT, CURRENT_CHAT = saved
+    tools = f" · tools: {', '.join(ui.steps)}" if ui.steps else ""
+    head = f"⏰ Tugas #{job['id']} ({job['schedule']}) · {int(time.time()-t0)}s{tools}"
+    (HOME / "logs").mkdir(parents=True, exist_ok=True)
+    with (HOME / "logs" / f"job-{job['id']}.log").open("a") as f:
+        f.write(f"\n=== {_fmt(t0)} ===\n{report}\n")
+    deliver(job.get("chat"), f"{head}\n\n{report}")
+
+NOTIFY_APPROVAL = lambda aid: print(yellow(f"  ⏸ persetujuan #{aid} menunggu — /approvals"))
+
+BUDGET_WARNED = {"day": None}
+
+def scheduler_tick(llm, deliver):
+    now = time.time()
+    for job in load_jobs():
+        if not job.get("enabled") or job["next"] > now:
+            continue
+        if over_budget():      # hemat: tugas otomatis dilewati bila batas token harian habis
+            if BUDGET_WARNED["day"] != dt.date.today():
+                BUDGET_WARNED["day"] = dt.date.today()
+                deliver(None, "💸 Batas token harian (ARVE_DAILY_TOKENS) tercapai; tugas otomatis hari ini dilewati.")
+            jobs = load_jobs()
+            for j in jobs:
+                if j["id"] == job["id"]:
+                    j["next"] = next_run(j["schedule"], now) or now + 86400
+            save_jobs(jobs)
+            continue
+        print(dim(f"  ⏰ menjalankan tugas #{job['id']}: {job['prompt'][:60]}"))
+        if job.get("kind") == "company" and not company_on():
+            jobs = load_jobs()            # mode perusahaan dimatikan: lewati, jadwalkan berikutnya
+            for j in jobs:
+                if j["id"] == job["id"]:
+                    j["next"] = next_run(j["schedule"], now) or now + 86400
+            save_jobs(jobs)
+            continue
+        if job.get("kind") == "company":
+            company_cycle(llm, deliver, NOTIFY_APPROVAL)
+        else:
+            run_job(llm, job, deliver)
+        jobs = load_jobs()          # muat ulang: tugas bisa saja mengubah daftar
+        for j in jobs:
+            if j["id"] == job["id"]:
+                j["last"], j["runs"] = time.time(), j["runs"] + 1
+                try:
+                    j["next"] = next_run(j["schedule"], max(time.time(), j["next"]))
+                except ValueError:
+                    j["next"] = None
+                if j["next"] is None:
+                    j["enabled"] = False
+        save_jobs(jobs)
+
+def t_remember(note):
+    HOME.mkdir(parents=True, exist_ok=True)
+    with MEMORY_FILE.open("a") as f:
+        f.write(f"- {note.strip()}\n")
+    return "Tersimpan ke memori jangka panjang."
+
+TOOLS = {
+    "read_file": (t_read_file, "Baca file teks (dengan nomor baris).",
+        {"path": "string", "start": "integer?", "end": "integer?"}),
+    "write_file": (t_write_file, "Buat/timpa file dengan isi lengkap.",
+        {"path": "string", "content": "string"}),
+    "edit_file": (t_edit_file, "Ganti teks persis 'old' dengan 'new' di file. Lebih hemat daripada write_file.",
+        {"path": "string", "old": "string", "new": "string", "replace_all": "boolean?"}),
+    "multi_edit": (t_multi_edit, "Beberapa edit sekaligus di satu file (atomik). edits = [{\"old\": ..., \"new\": ...}, ...]; tiap old harus unik.",
+        {"path": "string", "edits": "array"}),
+    "list_files": (t_list_files, "Daftar file secara rekursif (pola glob nama file).",
+        {"path": "string?", "pattern": "string?"}),
+    "grep": (t_grep, "Cari regex di isi file.",
+        {"pattern": "string", "path": "string?", "glob": "string?"}),
+    "run_shell": (t_run_shell, "Jalankan perintah shell di folder kerja (tes, build, git, dll).",
+        {"command": "string", "timeout": "integer?"}),
+    "remember": (t_remember, "Simpan fakta penting tentang pengguna/proyek untuk sesi berikutnya.",
+        {"note": "string"}),
+    "web_search": (t_web_search, "Cari di web. Kembalikan judul, URL, dan cuplikan. Lanjutkan dengan fetch_url untuk membaca isi.",
+        {"query": "string", "max_results": "integer?"}),
+    "fetch_url": (t_fetch_url, "Baca isi halaman web/API sebagai teks. mode 'auto' (bawaan) otomatis memakai Reader "
+        "untuk halaman JavaScript/terblokir; 'reader' paksa lewat Reader; 'direct' tanpa Reader.",
+        {"url": "string", "mode": "string?"}),
+    "schedule_task": (t_schedule_task, "Jadwalkan tugas otomatis berulang. Format schedule: 'every 30m', 'every 2h', "
+        "'daily 07:00', 'weekdays 09:00', 'once 2026-12-24 08:00', atau cron 5 kolom ('0 7 * * 1-5'). "
+        "prompt = instruksi lengkap & mandiri (tugas berjalan tanpa riwayat chat). "
+        "allow_actions=true hanya jika tugas perlu menulis file/menjalankan shell.",
+        {"schedule": "string", "prompt": "string", "allow_actions": "boolean?"}),
+    "list_tasks": (t_list_tasks, "Daftar tugas terjadwal.", {}),
+    "delete_task": (t_delete_task, "Hapus tugas terjadwal berdasarkan id.", {"id": "integer"}),
+    "use_integration": (t_use_integration, "Aktifkan tool integrasi (mis. 'buffer', 'composio') untuk percakapan ini.",
+        {"name": "string"}),
+    "load_skill": (t_load_skill, "Muat instruksi lengkap sebuah skill. Panggil SEBELUM mengerjakan tugas yang cocok dengan deskripsi skill.",
+        {"name": "string"}),
+    "save_skill": (t_save_skill, "Simpan alur kerja yang berulang sebagai skill baru (scope: 'global' atau 'project'). Pakai bila pengguna minta, atau setelah menyelesaikan tugas rumit yang kemungkinan terulang (tawarkan dulu).",
+        {"name": "string", "description": "string", "instructions": "string", "scope": "string?"}),
+}
+
+def tool_schemas(exclude=()):
+    out = []
+    for name, (_, desc, params) in TOOLS.items():
+        props = {k: ({"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"},
+                      "new": {"type": "string"}}, "required": ["old", "new"]}} if v.rstrip("?") == "array"
+                     else {"type": v.rstrip("?")}) for k, v in params.items()}
+        req = [k for k, v in params.items() if not v.endswith("?")]
+        out.append({"type": "function", "function": {"name": name, "description": desc,
+                    "parameters": {"type": "object", "properties": props, "required": req}}})
+    out = [t for t in out if t["function"]["name"] not in COMPANY_TOOLS or CURRENT_ROLE]
+    for name, (cl, _, t) in MCP_TOOLS.items():
+        if cl.name not in ENABLED_MCP and not os.environ.get("ARVE_MCP_EAGER"):
+            continue     # hemat token: tool integrasi baru dikirim setelah diaktifkan
+        schema = dict(t.get("inputSchema") or {})
+        schema.setdefault("type", "object")
+        schema.setdefault("properties", {})
+        out.append({"type": "function", "function": {"name": name, "parameters": schema,
+                    "description": f"[{cl.name}] " + (t.get("description") or "")[:1000]}})
+    return out
+
+def run_tool(name, raw_args):
+    try:
+        args = json.loads(raw_args or "{}")
+        if name in MCP_TOOLS:
+            cl, orig, t = MCP_TOOLS[name]
+            readonly = (t.get("annotations") or {}).get("readOnlyHint")
+            preview = json.dumps(args, ensure_ascii=False)
+            preview = preview if len(preview) < 700 else preview[:700] + "…"
+            if not readonly and not _confirm(f"{cl.name}: {orig}\n{preview}"):
+                return "Ditolak oleh pengguna."
+            return _clip(cl.call(orig, args))
+        if name in COMPANY_TOOLS and not CURRENT_ROLE:
+            return "ERROR: tool perusahaan hanya tersedia di mode perusahaan (/ceo atau /company)."
+        fn = TOOLS[name][0]
+        return str(fn(**args))
+    except NeedsApproval as e:
+        return (f"⏸ MENUNGGU PERSETUJUAN PEMILIK (#{e.args[0]}). Aksi ini BELUM dijalankan; pemilik akan "
+                "menyetujui atau menolak, dan bila disetujui sistem akan menjalankannya persis seperti ini. "
+                "Jangan mengulang permintaan yang sama. Lanjutkan pekerjaan lain dan sebutkan di laporan.")
+    except KeyError:
+        return f"ERROR: tool '{name}' tidak ada."
+    except Exception as e:
+        return f"ERROR: {type(e).__name__}: {e}"
+
+# ---------------------------------------------------------------- LLM
+STATE_FILE = HOME / "state.json"
+USAGE = {"in": 0, "out": 0, "cached": 0}
+USAGE_FILE = HOME / "usage.json"
+
+def add_usage(i, o, cached=0):
+    USAGE["in"] += i; USAGE["out"] += o; USAGE["cached"] += cached
+    try:
+        data = json.loads(USAGE_FILE.read_text())
+    except (OSError, ValueError):
+        data = {}
+    d = data.setdefault(dt.date.today().isoformat(), {"in": 0, "out": 0, "cached": 0, "calls": 0})
+    d["in"] += i; d["out"] += o; d["cached"] = d.get("cached", 0) + cached; d["calls"] += 1
+    for k in sorted(data)[:-31]:            # simpan 31 hari terakhir
+        data.pop(k)
+    HOME.mkdir(parents=True, exist_ok=True)
+    USAGE_FILE.write_text(json.dumps(data))
+
+def usage_today():
+    try:
+        return json.loads(USAGE_FILE.read_text()).get(dt.date.today().isoformat(), {})
+    except (OSError, ValueError):
+        return {}
+
+def usage_text():
+    try:
+        data = json.loads(USAGE_FILE.read_text())
+    except (OSError, ValueError):
+        data = {}
+    lim = int(os.environ.get("ARVE_DAILY_TOKENS") or 0)
+    rows = [f"{k}: {v['in']//1000}k in ({v.get('cached',0)//1000}k cache) / {v['out']//1000}k out · {v['calls']} panggilan"
+            for k, v in sorted(data.items())[-7:]]
+    head = f"Sesi ini: {USAGE['in']//1000}k in / {USAGE['out']//1000}k out"
+    t = usage_today()
+    budget = (f"\nBatas harian tugas otomatis: {(t.get('in',0)+t.get('out',0))//1000}k / {lim//1000}k" if lim
+              else "\nBatas harian belum diset (ARVE_DAILY_TOKENS di .env)")
+    return head + budget + "\n\n7 hari terakhir:\n" + ("\n".join(rows) or "-")
+
+def over_budget():
+    lim = int(os.environ.get("ARVE_DAILY_TOKENS") or 0)
+    t = usage_today()
+    return lim and (t.get("in", 0) + t.get("out", 0)) >= lim
+
+def load_state():
+    try:
+        return json.loads(STATE_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+class LLM:
+    def __init__(self, base, key, model, provider="custom"):
+        self.base, self.key, self.model, self.provider = base.rstrip("/"), key, model, provider
+        self.listed = []          # hasil /models terakhir (untuk memilih pakai nomor)
+        self.exclude = set()      # tool yang tidak boleh dipakai (mis. delegate untuk staf)
+
+    def clone(self, model=None):
+        c = LLM(self.base, self.key, model or self.model, self.provider)
+        return c
+
+    @property
+    def label(self):
+        return f"{self.provider}/{self.model}"
+
+    def save(self):
+        HOME.mkdir(parents=True, exist_ok=True)
+        STATE_FILE.write_text(json.dumps({"provider": self.provider, "model": self.model, "base": self.base}))
+
+    def switch_provider(self, prov):
+        base, env, default_model = PROVIDERS[prov]
+        key = os.environ.get(env) if env else None
+        if env and not key:
+            raise RuntimeError(f"{env} belum diset di .env, jadi tidak bisa pindah ke {prov}.")
+        self.base, self.key, self.provider, self.model = base, key, prov, default_model
+
+    def models(self):
+        h = {"User-Agent": f"arve-agent/{VERSION}"}
+        if self.key:
+            h["Authorization"] = f"Bearer {self.key}"
+            if self.provider == "anthropic":
+                h.update({"x-api-key": self.key, "anthropic-version": "2023-06-01"})
+        req = urllib.request.Request(self.base + "/models", headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                data = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"Gagal ambil daftar model: HTTP {e.code}")
+        except (urllib.error.URLError, OSError) as e:
+            raise RuntimeError(f"Gagal ambil daftar model: {e}")
+        items = data.get("data") or data.get("models") or [] if isinstance(data, dict) else data
+        ids = [(x.get("id") or x.get("name") or "") if isinstance(x, dict) else str(x) for x in items]
+        return sorted({i.removeprefix("models/") for i in ids if i})
+
+    def chat(self, messages):
+        tools = [t for t in tool_schemas() if t["function"]["name"] not in self.exclude]
+        msgs = [{k: v for k, v in m.items() if k != "_c"} for m in messages]
+        if "claude" in self.model.lower() and self.provider in ("openrouter", "anthropic"):
+            # prompt caching Anthropic: tools + system dibaca ulang ±10% harga
+            msgs[0] = {"role": "system", "content": [{"type": "text", "text": msgs[0]["content"],
+                                                      "cache_control": {"type": "ephemeral"}}]}
+        body = json.dumps({"model": self.model, "messages": msgs,
+                           "tools": tools, "tool_choice": "auto"}).encode()
+        headers = {"Content-Type": "application/json", "User-Agent": f"arve-agent/{VERSION}"}
+        if self.key:
+            headers["Authorization"] = f"Bearer {self.key}"
+        for attempt in range(5):
+            req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    data = json.loads(r.read())
+                if not isinstance(data, dict) or not data.get("choices"):
+                    err = data.get("error") if isinstance(data, dict) else None
+                    msg = (err.get("message") if isinstance(err, dict) else err) or str(data)[:300]
+                    if attempt < 4 and any(w in str(msg).lower() for w in ("overloaded", "rate", "timeout", "temporar", "unavailable")):
+                        time.sleep(2 ** attempt)
+                        continue
+                    raise RuntimeError(f"API mengembalikan error: {str(msg)[:300]}")
+                u = data.get("usage") or {}
+                add_usage(u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0,
+                          ((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0))
+                return data["choices"][0]["message"], u
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode(errors="replace")[:500]
+                if e.code in (429, 500, 502, 503, 504) and attempt < 4:
+                    wait = 2 ** attempt
+                    print(dim(f"  (HTTP {e.code}, coba lagi {wait}s)"))
+                    time.sleep(wait)
+                    continue
+                raise RuntimeError(f"HTTP {e.code}: {msg}")
+            except (urllib.error.URLError, OSError, ValueError) as e:   # termasuk koneksi putus/timeout
+                if attempt < 4:
+                    time.sleep(2 ** attempt)
+                    continue
+                raise RuntimeError(f"Tidak bisa konek ke {self.base}: {getattr(e, 'reason', e)}")
+
+def cmd_models(llm, arg):
+    """/models            -> daftar model provider aktif
+       /models 3          -> pilih nomor dari daftar terakhir
+       /models claude     -> cari; kalau cuma satu yang cocok langsung dipakai
+       /models openrouter -> pindah provider lalu tampilkan modelnya
+       /models set nama   -> pakai nama model persis (tanpa cek daftar)
+    Kembalikan (teks, daftar_model_yang_ditampilkan)."""
+    arg = arg.strip()
+    if arg.isdigit():
+        i = int(arg) - 1
+        if not 0 <= i < len(llm.listed):
+            return "Nomor tidak ada di daftar terakhir. Ketik /models dulu.", []
+        llm.model = llm.listed[i]
+        llm.save()
+        return f"✅ Model diganti: {llm.label}", []
+    if arg.startswith("set "):
+        llm.model = arg[4:].strip()
+        llm.save()
+        return f"✅ Model diganti: {llm.label}", []
+    note = ""
+    if arg.lower() in PROVIDERS:
+        llm.switch_provider(arg.lower())
+        llm.save()
+        note, arg = f"✅ Provider: {llm.provider} (model default {llm.model})\n\n", ""
+    allm = llm.models()
+    if arg in allm:
+        llm.model = arg
+        llm.save()
+        return f"✅ Model diganti: {llm.label}", []
+    found = [m for m in allm if arg.lower() in m.lower()] if arg else allm
+    if arg and len(found) == 1:
+        llm.model = found[0]
+        llm.save()
+        return f"✅ Model diganti: {llm.label}", []
+    if not found:
+        return note + f"Tidak ada model yang cocok dengan '{arg}'. ({len(allm)} model tersedia)", []
+    llm.listed = found[:40]
+    lines = [f"{'▶' if m == llm.model else ' '} {i:>2}. {m}" for i, m in enumerate(llm.listed, 1)]
+    more = f"\n…dan {len(found) - 40} lagi — persempit: /models <kata>" if len(found) > 40 else ""
+    head = f"Model {llm.provider} (aktif: {llm.model})" + (f", cocok '{arg}'" if arg else "")
+    tip = "\nPilih: /models <nomor> · cari: /models <kata> · provider: /models " + "|".join(PROVIDERS)
+    return note + head + "\n" + "\n".join(lines) + more + tip, llm.listed
+
+# ---------------------------------------------------------------- agent
+def system_prompt():
+    parts = [
+        "Kamu adalah ARVE AGENT, asisten coding yang bekerja langsung di folder proyek pengguna "
+        f"({ROOT}) lewat tools. OS: {sys.platform}.",
+        "Cara kerja: pahami dulu (list_files/grep/read_file), lalu ubah seperlunya dengan edit_file, "
+        "lalu verifikasi (jalankan tes/perintah) bila memungkinkan. Jangan mengarang isi file yang belum dibaca. "
+        "Jawab singkat dan jelas, pakai bahasa yang sama dengan pengguna. "
+        "Gunakan 'remember' hanya untuk preferensi/fakta yang berguna di sesi berikutnya.",
+    ]
+    g = HOME / "AGENTS.md"
+    if g.exists():
+        parts.append(f"Aturan global pengguna ({g}) — selalu ikuti:\n{g.read_text()[:8000]}")
+    for name in ("AGENTS.md", "ARVE.md", "CLAUDE.md"):
+        f = ROOT / name
+        if f.exists():
+            parts.append(f"Aturan proyek dari {name} (lebih spesifik, menang bila bertentangan dengan aturan global):\n"
+                         f"{f.read_text()[:8000]}")
+            break
+    if MCP_CLIENTS:
+        lines = []
+        for n, cl in MCP_CLIENTS.items():
+            if cl.error:
+                lines.append(f"- {n}: TIDAK TERSAMBUNG ({cl.error})")
+            else:
+                lines.append(f"- {n} ({len(cl.tools)} tools)" + (" — AKTIF" if n in ENABLED_MCP else ""))
+        parts.append("Integrasi tersedia (aktifkan dulu dengan use_integration sebelum memakai, "
+                     "atau otomatis lewat load_skill marketing):\n" + "\n".join(lines))
+    skills = find_skills()
+    if skills:
+        lst = "\n".join(f"- {n}: {d}" for n, (d, _) in skills.items())
+        parts.append("Skill tersedia (panggil load_skill dulu bila tugas cocok):\n" + lst)
+    if MEMORY_FILE.exists():
+        parts.append("Memori dari sesi sebelumnya:\n" + MEMORY_FILE.read_text()[-2000:])
+    parts.append(f"Tanggal hari ini: {dt.date.today().strftime('%A %Y-%m-%d')} (zona {time.strftime('%Z')}). "
+                 "Jam persis ada di pesan pengguna bila diperlukan.")
+    return "\n\n".join(parts)
+
+def compact_history(messages):
+    """Hemat token: hasil tool & argumen besar dari giliran sebelumnya diringkas.
+    Agent sudah merangkumnya di jawabannya; bila perlu, ia bisa membaca ulang."""
+    for m in messages[1:]:
+        if m.get("_c"):
+            continue
+        if m["role"] == "tool" and len(m["content"]) > 400:
+            m["content"] = m["content"][:400] + "\n…[dipangkas dari giliran lalu]"
+        for tc in m.get("tool_calls") or []:
+            a = tc["function"].get("arguments") or ""
+            if len(a) > 600:
+                tc["function"]["arguments"] = json.dumps({"_dipangkas": a[:200]})
+        m["_c"] = True
+
+def trim_context(messages):
+    """Pangkas hasil tool lama kalau konteks kepanjangan (pasangan tool_call tetap utuh)."""
+    size = sum(len(json.dumps(m)) for m in messages)
+    if size <= CTX_CHARS:
+        return
+    for m in messages[1:-12]:
+        if m["role"] == "tool" and len(m["content"]) > 300:
+            m["content"] = m["content"][:300] + "\n…[dipangkas untuk hemat konteks]"
+
+def turn(llm, messages, user_text, extra_system="", max_steps=None):
+    global CURRENT_CALL
+    messages[0]["content"] = system_prompt() + ("\n\n" + extra_system if extra_system else "")
+    compact_history(messages)
+    messages.append({"role": "user", "content": f"[{dt.datetime.now().strftime('%H:%M')}] {user_text}"})
+    for _ in range(max_steps or MAX_STEPS):
+        trim_context(messages)
+        UI.busy()
+        msg, usage = llm.chat(messages)
+        msg = {k: v for k, v in msg.items() if k in ("role", "content", "tool_calls") and v is not None}
+        msg.setdefault("content", "")
+        msg["role"] = "assistant"
+        for i, tc in enumerate(msg.get("tool_calls") or []):   # samakan format antar-provider
+            tc.setdefault("id", f"call_{int(time.time()*1000)}_{i}")
+            tc.setdefault("type", "function")
+            fn = tc.setdefault("function", {})
+            fn.setdefault("name", "?")
+            if not isinstance(fn.get("arguments"), str):
+                fn["arguments"] = json.dumps(fn.get("arguments") or {})
+        messages.append(msg)
+        if msg.get("content"):
+            UI.say(msg["content"])
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            if usage:
+                UI.info(f"[token: in {usage.get('prompt_tokens','?')} / out {usage.get('completion_tokens','?')}]")
+            return
+        for tc in calls:
+            name, args = tc["function"]["name"], tc["function"].get("arguments", "{}")
+            if name in llm.exclude:
+                result = f"ERROR: tool '{name}' tidak tersedia untuk peran ini."
+            else:
+                CURRENT_CALL = (name, args)
+                result = run_tool(name, args)
+                activity(f"🔧 {CURRENT_ROLE or 'agent'} › {name}")
+            UI.tool(name, args, result)
+            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+    UI.say("⚠️ Batas langkah tercapai; ketik 'lanjut' untuk meneruskan.")
+
+# ---------------------------------------------------------------- PERUSAHAAN (CEO + divisi)
+# Semua di ~/.arve/company/ :
+#   company.md        profil, tujuan, aturan umum          (kamu yang tulis)
+#   roles/<nama>.md   deskripsi tiap divisi                 (kamu yang tulis)
+#   settings.json     aksi yang boleh tanpa izin, batas
+#   board.json        papan tugas · approvals.json · log.md
+CO = HOME / "company"
+COMPANY_CMDS = {"/company", "/ceo", "/role", "/tasks", "/approvals", "/approve", "/reject"}
+COMPANY_OFF_MSG = ("Mode perusahaan (CEO + divisi) belum aktif.\n"
+                   "Aktifkan: tambahkan ARVE_COMPANY=1 di ~/.arve/.env lalu restart "
+                   "(atau lewat admin panel → Konfigurasi).")
+
+def company_on():
+    return os.environ.get("ARVE_COMPANY", "0").strip().lower() in ("1", "true", "yes", "on", "ya")
+CO_DEFAULT_SETTINGS = {
+    "auto_allow": ["write_file", "edit_file", "multi_edit", "buffer__create_idea"],
+    "safe_shell": ["git status", "git diff", "git log", "git show", "git branch", "git checkout -b",
+                   "git switch -c", "git add", "git commit", "ls", "wc", "pwd", "python -m pytest", "python3 -m pytest", "pytest", "npm test",
+                   "npm run test", "npm run lint", "npm run build", "npx tsc", "npx eslint", "go test",
+                   "go build", "go vet", "cargo test", "cargo build", "cargo check", "php artisan test",
+                   "composer test", "flutter test", "flutter analyze", "dart analyze", "ruff", "mypy"],
+    "max_delegations": 6,
+    "notify": True,
+}
+PLACEHOLDER = "TULIS DI SINI"
+CO_TEMPLATES = {
+"company.md": f"""# Profil perusahaan
+Nama: ({PLACEHOLDER})
+Produk/layanan: ({PLACEHOLDER})
+Target pelanggan: ({PLACEHOLDER})
+Status saat ini: ({PLACEHOLDER})
+
+# Tujuan & target
+- ({PLACEHOLDER}: misalnya target bulan ini)
+
+# Aturan yang berlaku untuk semua divisi
+- ({PLACEHOLDER})
+
+# Wajib minta persetujuan pemilik untuk
+- memposting/menjadwalkan ke media sosial, deploy, git push, mengirim email/pesan ke orang luar,
+  semua pengeluaran uang
+""",
+"roles/ceo.md": f"""---
+title: CEO
+model:
+skills:
+---
+## Tanggung jawab
+- Menjaga perusahaan bergerak ke tujuan di company.md.
+- Setiap siklus: tinjau tujuan, papan tugas, persetujuan yang menunggu, dan log; pilih prioritas;
+  delegasikan ke divisi dengan instruksi yang jelas dan mandiri; perbarui papan tugas.
+- Akhiri dengan laporan singkat untuk pemilik: selesai, berjalan, butuh keputusan/persetujuan.
+
+## Tugas rutin
+({PLACEHOLDER})
+
+## Batasan
+- Jangan mendelegasikan pekerjaan yang tidak sesuai tujuan. Maksimal beberapa delegasi per siklus.
+""",
+"roles/riset.md": f"""---
+title: Divisi Riset
+model:
+skills: riset
+---
+## Tanggung jawab
+({PLACEHOLDER})
+
+## Tugas rutin
+({PLACEHOLDER})
+
+## Batasan
+({PLACEHOLDER})
+""",
+"roles/coding.md": f"""---
+title: Divisi Engineering
+model:
+skills: coding
+workdir:
+max_steps: 80
+---
+## Tanggung jawab
+({PLACEHOLDER})
+
+## Tugas rutin
+({PLACEHOLDER})
+
+## Cara kerja
+- Kerjakan di branch baru (agent/<nama-tugas>), jangan langsung di main.
+- Selalu jalankan tes/lint/build sebelum menyatakan selesai; perbaiki sampai hijau.
+- Commit lokal boleh. git push / deploy butuh persetujuan pemilik.
+
+## Batasan
+({PLACEHOLDER})
+""",
+"roles/marketing.md": f"""---
+title: Divisi Marketing
+model:
+skills: marketing, riset
+---
+## Tanggung jawab
+({PLACEHOLDER})
+
+## Tugas rutin
+({PLACEHOLDER})
+
+## Batasan
+({PLACEHOLDER})
+""",
+}
+
+def _jload(f, default):
+    try:
+        return json.loads(f.read_text())
+    except (OSError, ValueError):
+        return default
+
+def _jsave(f, obj):
+    f.parent.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False))
+    tmp.replace(f)
+
+def co_init():
+    for rel, text in CO_TEMPLATES.items():
+        f = CO / rel
+        if not f.exists():
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+    if not (CO / "settings.json").exists():
+        _jsave(CO / "settings.json", CO_DEFAULT_SETTINGS)
+
+def co_settings():
+    return {**CO_DEFAULT_SETTINGS, **_jload(CO / "settings.json", {})}
+
+def co_roles():
+    out = {}
+    for f in sorted((CO / "roles").glob("*.md")):
+        text = f.read_text(errors="replace")
+        meta, body = {}, text
+        m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text, re.S)
+        if m:
+            for line in m.group(1).splitlines():
+                k, _, v = line.partition(":")
+                meta[k.strip()] = v.split("#")[0].strip()
+            body = m.group(2)
+        out[f.stem] = {"title": meta.get("title") or f.stem, "model": meta.get("model") or None,
+                       "skills": [x.strip() for x in meta.get("skills", "").split(",") if x.strip()],
+                       "workdir": meta.get("workdir") or None,
+                       "max_steps": int(meta["max_steps"]) if meta.get("max_steps", "").isdigit() else None,
+                       "body": body.strip(), "file": f}
+    return out
+
+def co_unfilled():
+    files = [CO / "company.md"] + [r["file"] for r in co_roles().values()]
+    return [f.stem for f in files if f.exists() and PLACEHOLDER in f.read_text()]
+
+# ---- papan tugas
+def _board():
+    return _jload(CO / "board.json", [])
+
+def t_task_add(title, owner, detail=""):
+    b = _board()
+    tid = max([t["id"] for t in b] + [0]) + 1
+    b.append({"id": tid, "title": title, "owner": owner, "status": "todo", "detail": detail,
+              "notes": [], "by": CURRENT_ROLE or "pemilik", "updated": _fmt(time.time())})
+    _jsave(CO / "board.json", b)
+    return f"OK: tugas T{tid} dibuat untuk {owner}."
+
+def t_task_update(id, status=None, note=None):
+    b = _board()
+    for t in b:
+        if t["id"] == int(id):
+            if status:
+                if status not in ("todo", "doing", "review", "done", "blocked"):
+                    return "GAGAL: status harus todo/doing/review/done/blocked."
+                t["status"] = status
+            if note:
+                t["notes"] = (t["notes"] + [f"{_fmt(time.time())} {CURRENT_ROLE or 'pemilik'}: {note}"])[-10:]
+            t["updated"] = _fmt(time.time())
+            _jsave(CO / "board.json", b)
+            return f"OK: T{id} → {t['status']}."
+    return f"T{id} tidak ada."
+
+def t_task_list(owner=None, include_done=False):
+    rows = [t for t in _board() if (include_done or t["status"] != "done") and (not owner or t["owner"] == owner)]
+    if not rows:
+        return "Papan tugas kosong."
+    icon = {"todo": "⬜", "doing": "🔄", "review": "👀", "done": "✅", "blocked": "⛔"}
+    return "\n".join(f"{icon.get(t['status'], '•')} T{t['id']} [{t['owner']}] {t['title']}"
+                     + (f"\n     ↳ {t['notes'][-1]}" if t["notes"] else "") for t in rows)
+
+# ---- antrean persetujuan
+def _approvals():
+    return _jload(CO / "approvals.json", [])
+
+def approvals_text(pending_only=True):
+    rows = [a for a in _approvals() if a["status"] == "pending" or not pending_only]
+    if not rows:
+        return "Tidak ada yang menunggu persetujuan."
+    return "\n\n".join(f"#{a['id']} [{a['role']}] {a['tool']}\n{a['preview']}" for a in rows)
+
+def approval_create(role, tool, raw_args, why):
+    aps = _approvals()
+    aid = max([a["id"] for a in aps] + [0]) + 1
+    try:
+        args = json.loads(raw_args or "{}")
+    except ValueError:
+        args = {}
+    preview = json.dumps(args, ensure_ascii=False, indent=1)
+    aps.append({"id": aid, "role": role, "tool": tool, "args": args, "cwd": str(ROOT), "why": why,
+                "preview": preview[:1500], "status": "pending", "created": _fmt(time.time())})
+    _jsave(CO / "approvals.json", aps)
+    NOTICES.append({"t": _fmt(time.time()), "text": f"⏸ Persetujuan #{aid} menunggu: {role} → {tool}"})
+    return aid
+
+def approval_decide(aid, ok):
+    global UI, AUTO_YES, ROOT
+    aps = _approvals()
+    a = next((x for x in aps if x["id"] == int(aid)), None)
+    if not a:
+        return f"Persetujuan #{aid} tidak ada."
+    if a["status"] != "pending":
+        return f"#{aid} sudah {a['status']}."
+    if ok:
+        saved = (UI, AUTO_YES, ROOT)
+        UI, AUTO_YES = ConsoleUI(), True
+        if pathlib.Path(a["cwd"]).is_dir():
+            ROOT = pathlib.Path(a["cwd"])
+        try:
+            res = run_tool(a["tool"], json.dumps(a["args"]))
+        finally:
+            UI, AUTO_YES, ROOT = saved
+        a.update(status="approved", result=res[:2000], decided=_fmt(time.time()))
+        msg = f"✅ #{aid} disetujui & dijalankan ({a['tool']}):\n{res[:1500]}"
+    else:
+        a.update(status="rejected", decided=_fmt(time.time()))
+        msg = f"❌ #{aid} ditolak ({a['tool']})."
+    _jsave(CO / "approvals.json", aps)
+    co_log(msg.splitlines()[0])
+    return msg
+
+def co_log(text):
+    CO.mkdir(parents=True, exist_ok=True)
+    with (CO / "log.md").open("a") as f:
+        f.write(f"\n## {_fmt(time.time())}\n{text.strip()}\n")
+
+def _safe_shell(cmd, prefixes):
+    c = cmd.strip()
+    if re.search(r"[;&|`$<>\n]|\brm\b|\bsudo\b|\.env|\.arve|\.ssh|/etc/|~", c):
+        return False
+    return any(c == p or c.startswith(p + " ") for p in prefixes)
+
+class CompanyUI:
+    """UI siklus otonom: aksi aman langsung jalan, aksi berisiko masuk antrean persetujuan."""
+    def __init__(self, notify):
+        self.notify, self.text, self.steps, self.created = notify, "", [], []
+    def busy(self): pass
+    def say(self, text): self.text = text.strip()
+    def tool(self, name, args, result): self.steps.append(name)
+    def info(self, text): pass
+    def confirm(self, what):
+        name, raw = CURRENT_CALL or ("?", "{}")
+        st = co_settings()
+        if name in st["auto_allow"]:
+            return True
+        if name == "run_shell":
+            try:
+                cmd = json.loads(raw or "{}").get("command", "")
+            except ValueError:
+                cmd = ""
+            if _safe_shell(cmd, st["safe_shell"]):
+                return True
+        aid = approval_create(CURRENT_ROLE or "?", name, raw, what)
+        self.created.append(aid)
+        if st.get("notify", True):
+            self.notify(aid)
+        raise NeedsApproval(aid)
+
+class SubUI:
+    """UI untuk divisi yang dipanggil CEO: progres diteruskan, persetujuan ikut UI induk."""
+    def __init__(self, parent, role):
+        self.parent, self.role, self.text = parent, role, ""
+    def busy(self): self.parent.busy()
+    def say(self, text): self.text = text.strip()
+    def tool(self, name, args, result): self.parent.tool(f"{self.role}›{name}", args, result)
+    def info(self, text): pass
+    def confirm(self, what): return self.parent.confirm(what)
+
+CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS = None, None, 0
+
+def co_context(role):
+    roles = co_roles()
+    r = roles.get(role, {})
+    parts = [f"=== KAMU BEKERJA DI PERUSAHAAN SEBAGAI: {r.get('title', role)} (peran '{role}') ===",
+             "Profil & tujuan perusahaan:\n" + ((CO / "company.md").read_text()[:6000] if (CO / "company.md").exists() else "-"),
+             f"Deskripsi peranmu (ditulis pemilik, wajib diikuti):\n{r.get('body', '-')[:6000]}"]
+    if PLACEHOLDER in r.get("body", ""):
+        parts.append(f"Catatan: sebagian deskripsi peranmu masih '{PLACEHOLDER}'. Jangan mengarang tugas untuk bagian itu.")
+    for sk in r.get("skills", []):
+        parts.append(f"Skill '{sk}' (sudah dimuat):\n{t_load_skill(sk)[:3000]}")
+    if role == "ceo":
+        parts.append("Divisi yang bisa kamu delegasikan (tool delegate):\n" + "\n".join(
+            f"- {n}: {x['title']} — {x['body'].splitlines()[0][:150] if x['body'] else ''}"
+            for n, x in roles.items() if n != "ceo"))
+    parts.append("Papan tugas (belum selesai):\n" + t_task_list())
+    pend = [a for a in _approvals() if a["status"] == "pending"]
+    if pend:
+        parts.append("Masih menunggu persetujuan pemilik: " + ", ".join(f"#{a['id']} {a['tool']} ({a['role']})" for a in pend))
+    if (CO / "log.md").exists():
+        parts.append("Log perusahaan terakhir:\n" + (CO / "log.md").read_text()[-1500:])
+    parts.append("Pakai task_add/task_update untuk mencatat pekerjaan di papan tugas. Aksi berisiko akan "
+                 "otomatis masuk antrean persetujuan pemilik; itu normal, lanjutkan pekerjaan lain.")
+    return "\n\n".join(parts)
+
+def t_delegate(role, instruction):
+    global UI, CURRENT_ROLE, DELEGATIONS, ROOT
+    roles = co_roles()
+    if CURRENT_ROLE != "ceo":
+        return "Hanya CEO yang bisa mendelegasikan."
+    if role not in roles or role == "ceo":
+        return f"Divisi '{role}' tidak ada. Tersedia: {', '.join(n for n in roles if n != 'ceo')}"
+    if DELEGATIONS >= co_settings()["max_delegations"]:
+        return "Batas delegasi untuk siklus ini tercapai. Tutup siklus dengan laporan."
+    DELEGATIONS += 1
+    r = roles[role]
+    sub = ACTIVE_LLM.clone(r["model"])
+    sub.exclude = {"delegate", "schedule_task", "delete_task", "save_skill"}
+    ui = SubUI(UI, role)
+    saved = (UI, CURRENT_ROLE, ROOT)
+    saved_mcp = set(ENABLED_MCP)
+    ENABLED_MCP.clear()
+    UI, CURRENT_ROLE = ui, role
+    if r["workdir"] and pathlib.Path(os.path.expanduser(r["workdir"])).is_dir():
+        ROOT = pathlib.Path(os.path.expanduser(r["workdir"])).resolve()
+    t0 = time.time()
+    try:
+        turn(sub, [{"role": "system", "content": ""}], instruction + "\n\nAkhiri dengan laporan singkat untuk CEO: "
+             "apa yang dikerjakan, hasilnya (file/link/ID), yang menunggu persetujuan, dan kendala.",
+             extra_system=co_context(role), max_steps=r["max_steps"])
+        report = ui.text or "(tanpa laporan)"
+    except Exception as e:
+        report = f"ERROR saat bekerja: {e}"
+    finally:
+        UI, CURRENT_ROLE, ROOT = saved
+        ENABLED_MCP.clear(); ENABLED_MCP.update(saved_mcp)
+    co_log(f"[{role}] {instruction[:200]}\n→ {report[:800]}")
+    return f"Laporan {r['title']} ({int(time.time()-t0)}s):\n{report}"
+
+def run_ceo(llm, text, ui, messages=None):
+    """Jalankan CEO. messages=None → siklus baru tanpa riwayat."""
+    global UI, CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS
+    co_init()
+    r = co_roles().get("ceo", {})
+    ceo = llm.clone(r.get("model"))
+    ceo.exclude = {"save_skill"}
+    saved = (UI, CURRENT_ROLE, ACTIVE_LLM)
+    UI, CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS = ui, "ceo", llm, 0
+    msgs = messages if messages is not None else [{"role": "system", "content": ""}]
+    try:
+        turn(ceo, msgs, text, extra_system=co_context("ceo"), max_steps=r.get("max_steps") or 60)
+    finally:
+        UI, CURRENT_ROLE, ACTIVE_LLM = saved
+
+def company_cycle(llm, deliver, notify_approval, instruction=None):
+    tok0 = dict(USAGE)
+    ui = CompanyUI(notify_approval)
+    prompt = (f"[SIKLUS KERJA OTOMATIS — {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}. Pemilik tidak sedang "
+              "online; aksi berisiko otomatis masuk antrean persetujuan.]\n\n"
+              + (instruction or "Jalankan siklus kerja: tinjau tujuan, papan tugas, persetujuan yang menunggu, dan log; "
+                 "tentukan prioritas; delegasikan ke divisi; perbarui papan tugas; lalu tulis laporan untuk pemilik."))
+    try:
+        run_ceo(llm, prompt, ui)
+        report = ui.text or "(CEO tidak menulis laporan)"
+    except Exception as e:
+        report = f"⚠️ Siklus gagal: {e}"
+    co_log(f"[ceo] LAPORAN SIKLUS\n{report}")
+    tok = f"{(USAGE['in']-tok0['in'])//1000}k in / {(USAGE['out']-tok0['out'])//1000}k out token"
+    extra = f"\n\n⏸ Menunggu persetujuanmu: " + ", ".join(f"#{i}" for i in ui.created) if ui.created else ""
+    deliver(None, f"🏢 Laporan perusahaan · {_fmt(time.time())} · {tok}\n\n{report}{extra}")
+
+def company_status():
+    co_init()
+    roles = co_roles()
+    jobs = [j for j in load_jobs() if j.get("kind") == "company" and j.get("enabled")]
+    todo = [t for t in _board() if t["status"] != "done"]
+    pend = [a for a in _approvals() if a["status"] == "pending"]
+    lines = [f"🏢 Perusahaan · folder: {CO}",
+             "Divisi: " + ", ".join(f"{n}" + (f" ({r['model']})" if r["model"] else "") for n, r in roles.items()),
+             f"Siklus otomatis: " + (", ".join(f"#{j['id']} {j['schedule']} (berikut {_fmt(j['next'])})" for j in jobs) or "belum aktif — /company start"),
+             f"Papan tugas: {len(todo)} terbuka · Persetujuan menunggu: {len(pend)}"]
+    un = co_unfilled()
+    if un:
+        lines.append(f"✏️ Belum diisi: {', '.join(un)} — isi dengan /role <nama> <deskripsi> atau /company profil <teks>")
+    return "\n".join(lines)
+
+def set_role_text(name, text):
+    """Ganti bagian isi (di bawah frontmatter) file peran; buat baru bila belum ada."""
+    co_init()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,30}", name):
+        return "Nama divisi: huruf kecil/angka, mis. 'cs' atau 'desain'."
+    f = CO / "roles" / f"{name}.md"
+    if f.exists():
+        m = re.match(r"^(---\s*\n.*?\n---\s*\n?)", f.read_text(), re.S)
+        head = m.group(1) if m else ""
+    else:
+        head = f"---\ntitle: Divisi {name.title()}\nmodel:\nskills:\n---\n"
+    f.write_text(head + "\n" + text.strip() + "\n")
+    return f"✅ Deskripsi '{name}' disimpan ({len(text.split())} kata)."
+
+def set_role_meta(name, key, value):
+    f = CO / "roles" / f"{name}.md"
+    if not f.exists():
+        return f"Divisi '{name}' tidak ada."
+    text = f.read_text()
+    m = re.match(r"^---\s*\n(.*?)\n---", text, re.S)
+    if not m:
+        return "Frontmatter tidak ditemukan."
+    fm = m.group(1)
+    if re.search(rf"(?m)^{key}:", fm):
+        fm2 = re.sub(rf"(?m)^{key}:.*$", f"{key}: {value}", fm)
+    else:
+        fm2 = fm + f"\n{key}: {value}"
+    f.write_text(text.replace(fm, fm2, 1))
+    return f"✅ {name}.{key} = {value or '(default)'}"
+
+def company_command(llm, arg, deliver, notify, chat_session=None):
+    """Perintah bersama untuk terminal & Telegram. Kembalikan teks balasan (atau None)."""
+    co_init()
+    sub, _, rest = arg.strip().partition(" ")
+    if sub in ("", "status"):
+        return company_status()
+    if sub == "run":
+        deliver(None, "▶️ Menjalankan siklus perusahaan…")
+        company_cycle(llm, deliver, notify, rest.strip() or None)
+        return None
+    if sub == "start":
+        sched = rest.strip() or "daily 08:00"
+        try:
+            nxt = next_run(sched, time.time())
+        except (ValueError, IndexError) as e:
+            return f"Jadwal tidak valid: {e}"
+        jobs = [j for j in load_jobs() if j.get("kind") != "company"]
+        jid = max([j["id"] for j in load_jobs()] + [0]) + 1
+        jobs.append({"id": jid, "kind": "company", "schedule": sched, "prompt": "(siklus perusahaan)",
+                     "allow_actions": False, "chat": CURRENT_CHAT, "cwd": str(ROOT), "enabled": True,
+                     "next": nxt, "last": None, "runs": 0, "created": time.time()})
+        save_jobs(jobs)
+        return f"✅ Siklus perusahaan aktif: {sched} (pertama {_fmt(nxt)})."
+    if sub == "stop":
+        jobs = load_jobs()
+        for j in jobs:
+            if j.get("kind") == "company":
+                j["enabled"] = False
+        save_jobs(jobs)
+        return "⏹ Siklus otomatis dimatikan."
+    if sub == "profil":
+        if rest.strip():
+            (CO / "company.md").write_text(rest.strip() + "\n")
+            return "✅ Profil perusahaan disimpan."
+        return (CO / "company.md").read_text()
+    return ("Perintah: /company · /company run [instruksi] · /company start [jadwal] · /company stop · "
+            "/company profil [teks]")
+
+def role_command(arg):
+    co_init()
+    name, _, rest = arg.strip().partition(" ")
+    if not name:
+        return "\n".join(f"• {n}: {r['title']}" + (f" · model {r['model']}" if r["model"] else "")
+                         + (" · ✏️ belum diisi" if PLACEHOLDER in r["body"] else "") for n, r in co_roles().items()) \
+            + "\n\nLihat: /role <nama> · Isi: /role <nama> <deskripsi> · Model: /role <nama> model <id>"
+    k, _, v = rest.strip().partition(" ")
+    if k in ("model", "skills", "workdir", "max_steps", "title") and (v or k == "model"):
+        return set_role_meta(name, k, v.strip())
+    if rest.strip():
+        return set_role_text(name, rest)
+    r = co_roles().get(name)
+    return r["file"].read_text() if r else f"Divisi '{name}' belum ada. Buat: /role {name} <deskripsi>"
+
+TOOLS.update({
+    "delegate": (t_delegate, "(Khusus CEO) Tugaskan pekerjaan ke divisi. instruction harus lengkap & mandiri. Mengembalikan laporan divisi.",
+        {"role": "string", "instruction": "string"}),
+    "task_add": (t_task_add, "Tambah tugas ke papan tugas perusahaan.", {"title": "string", "owner": "string", "detail": "string?"}),
+    "task_update": (t_task_update, "Ubah status (todo/doing/review/done/blocked) atau tambah catatan tugas.",
+        {"id": "integer", "status": "string?", "note": "string?"}),
+    "task_list": (t_task_list, "Lihat papan tugas.", {"owner": "string?", "include_done": "boolean?"}),
+})
+
+# ---------------------------------------------------------------- Telegram
+class Telegram:
+    def __init__(self, token):
+        self.api = os.environ.get("TELEGRAM_API_BASE", "https://api.telegram.org") + f"/bot{token}/"
+        self.offset, self.queue = 0, []
+
+    def call(self, method, **params):
+        req = urllib.request.Request(self.api + method, data=json.dumps(params).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=70) as r:
+                return json.loads(r.read()).get("result")
+        except urllib.error.HTTPError as e:
+            print(red(f"  Telegram {method}: HTTP {e.code} {e.read().decode(errors='replace')[:200]}"))
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            print(red(f"  Telegram {method}: {e}"))
+            time.sleep(3)
+        return None
+
+    def updates(self, timeout=50):
+        res = self.call("getUpdates", offset=self.offset, timeout=timeout,
+                        allowed_updates=["message", "callback_query"]) or []
+        if res:
+            self.offset = res[-1]["update_id"] + 1
+        return res
+
+    def send(self, chat, text, **kw):
+        out = None
+        for i in range(0, max(len(text), 1), 3500):   # batas 4096 unit UTF-16 (emoji = 2)
+            out = self.call("sendMessage", chat_id=chat, text=text[i:i+3500] or "(kosong)", **kw)
+        return out
+
+class TelegramUI:
+    def __init__(self, bot, chat, allowed):
+        self.bot, self.chat, self.allowed = bot, chat, allowed
+        self.status_id, self.lines = None, []
+
+    def busy(self):
+        self.bot.call("sendChatAction", chat_id=self.chat, action="typing")
+
+    def say(self, text):
+        self.status_id, self.lines = None, []   # pesan tool berikutnya mulai blok baru
+        self.bot.send(self.chat, text.strip())
+
+    def tool(self, name, args, result):
+        short = args if len(args) < 80 else args[:77] + "..."
+        first = (result.splitlines() or [""])[0][:80]
+        self.lines.append(f"▸ {name} {short}\n   {first}")
+        text = "🔧 " + "\n".join(self.lines[-12:])
+        if self.status_id:
+            self.bot.call("editMessageText", chat_id=self.chat, message_id=self.status_id, text=text[:4000])
+        else:
+            m = self.bot.send(self.chat, text)
+            self.status_id = m and m.get("message_id")
+
+    def info(self, text): pass
+
+    def confirm(self, what):
+        global AUTO_YES
+        tag = f"c{time.time_ns()}"
+        kb = {"inline_keyboard": [[{"text": "✅ Izinkan", "callback_data": tag + ":y"},
+                                   {"text": "❌ Tolak", "callback_data": tag + ":n"},
+                                   {"text": "♾ Selalu", "callback_data": tag + ":a"}]]}
+        m = self.bot.send(self.chat, f"❓ {what}", reply_markup=kb)
+        self.status_id, self.lines = None, []
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            for u in self.bot.updates(timeout=20):
+                cq = u.get("callback_query")
+                if cq and cq.get("data", "").startswith(tag) and cq["from"]["id"] in self.allowed:
+                    choice = cq["data"].split(":")[1]
+                    self.bot.call("answerCallbackQuery", callback_query_id=cq["id"])
+                    label = {"y": "✅ diizinkan", "n": "❌ ditolak", "a": "♾ selalu diizinkan"}[choice]
+                    self.bot.call("editMessageText", chat_id=self.chat, message_id=m["message_id"],
+                                  text=f"{what}\n→ {label}")
+                    if choice == "a":
+                        AUTO_YES = True
+                    return choice in ("y", "a")
+                self.bot.queue.append(u)   # pesan lain diproses setelah ini
+        self.bot.send(self.chat, "⏱ Tidak ada jawaban 10 menit, dianggap ditolak.")
+        return False
+
+def run_telegram(llm):
+    global UI, AUTO_YES, CURRENT_CHAT
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        sys.exit(red("Set dulu: export TELEGRAM_BOT_TOKEN=... (buat bot lewat @BotFather)"))
+    allowed = {int(x) for x in re.findall(r"\d+", os.environ.get("TELEGRAM_ALLOWED_USERS", ""))}
+    bot = Telegram(token)
+    me = bot.call("getMe")
+    if not me:
+        sys.exit(red("Token Telegram tidak valid / tidak bisa konek."))
+    print(bold(f"ARVE AGENT {VERSION} · Telegram @{me['username']}") + dim(f"  ·  {llm.label}  ·  {ROOT}"))
+    if not allowed:
+        print(yellow("  TELEGRAM_ALLOWED_USERS kosong: bot hanya akan membalas ID pengirim, tidak menjalankan apa pun."))
+    sessions = {}
+    default_chat = min(allowed) if allowed else None   # chat pribadi = user id
+    def deliver(chat, text):
+        if chat or default_chat:
+            bot.send(chat or default_chat, text)
+        print(dim("  " + text[:200].replace("\n", " ")))
+    global TG_DELIVER
+    TG_DELIVER = deliver
+    def approval_kb(aid):
+        return {"inline_keyboard": [[{"text": "✅ Setujui", "callback_data": f"ap:{aid}:y"},
+                                     {"text": "❌ Tolak", "callback_data": f"ap:{aid}:n"}]]}
+    def notify(aid):
+        a = next((x for x in _approvals() if x["id"] == aid), None)
+        if a and default_chat:
+            bot.send(default_chat, f"⏸ Persetujuan #{aid} · {a['role']} ingin menjalankan {a['tool']}:\n{a['preview'][:3000]}",
+                     reply_markup=approval_kb(aid))
+    global NOTIFY_APPROVAL
+    NOTIFY_APPROVAL = notify
+    n_jobs = len([j for j in load_jobs() if j.get("enabled")])
+    print(dim(f"  penjadwal aktif · {n_jobs} tugas terjadwal"))
+    while True:
+        try:
+            with AGENT_LOCK:
+                scheduler_tick(llm, panel_deliver)
+        except Exception as e:
+            print(red(f"  penjadwal error: {e}"))
+        batch = bot.queue or bot.updates(timeout=25)
+        bot.queue = [] if batch is bot.queue else bot.queue
+        if not batch:
+            continue
+        AGENT_LOCK.acquire()
+        try:
+          for u in batch:
+            try:
+                cq = u.get("callback_query")
+                if cq:
+                    data, msgc = cq.get("data", ""), cq.get("message", {})
+                    if data.startswith("ap:") and cq["from"]["id"] in allowed:  # tombol persetujuan
+                        _, aid, yn = data.split(":")
+                        bot.call("answerCallbackQuery", callback_query_id=cq["id"], text="Diproses…")
+                        res = approval_decide(int(aid), yn == "y")
+                        bot.call("editMessageText", chat_id=msgc["chat"]["id"], message_id=msgc["message_id"],
+                                 text=res[:4000])
+                        continue
+                    if data.startswith("m:") and cq["from"]["id"] in allowed:   # tombol pilih model
+                        i = int(data[2:])
+                        if i < len(llm.listed):
+                            llm.model = llm.listed[i]
+                            llm.save()
+                            bot.call("answerCallbackQuery", callback_query_id=cq["id"], text=f"Model: {llm.model}")
+                            bot.call("editMessageText", chat_id=msgc["chat"]["id"], message_id=msgc["message_id"],
+                                     text=f"✅ Model diganti: {llm.label}")
+                            continue
+                    bot.call("answerCallbackQuery", callback_query_id=cq["id"], text="Sudah kedaluwarsa")
+                    continue
+                msg = u.get("message") or {}
+                chat, uid, text = msg.get("chat", {}).get("id"), msg.get("from", {}).get("id"), msg.get("text", "")
+                if not chat or not text:
+                    continue
+                if uid not in allowed:
+                    bot.send(chat, f"🔒 Akses ditolak. ID Telegram kamu: {uid}\n"
+                                   f"Tambahkan ke TELEGRAM_ALLOWED_USERS di server lalu restart bot.")
+                    print(dim(f"  ditolak: user {uid} (@{msg['from'].get('username')})"))
+                    continue
+                print(dim(f"  [{uid}] {text[:80]}"))
+                activity(f"💬 Telegram: {text[:80]}")
+                messages = sessions.setdefault(chat, [{"role": "system", "content": system_prompt()}])
+                cmd, _, arg = text.partition(" ")
+                cmd = cmd.split("@")[0]
+                if cmd in COMPANY_CMDS and not company_on():
+                    bot.send(chat, COMPANY_OFF_MSG)
+                    continue
+                if cmd in ("/start", "/help"):
+                    bot.send(chat, f"Halo! Aku ARVE AGENT ({llm.label}).\nFolder kerja: {ROOT}\n\n"
+                                   "Kirim tugas coding biasa saja, atau minta tugas otomatis, mis. "
+                                   "\"tiap jam 7 pagi cek apakah situsku online\".\n\n"
+                                   + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
+                                   "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
+                                   "/models · /usage · /reset · /yes · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                elif cmd == "/reset":
+                    sessions.pop(chat, None); sessions.pop(("ceo", chat), None)
+                    ENABLED_MCP.clear()
+                    bot.send(chat, "🔄 Percakapan direset.")
+                elif cmd in ("/model", "/models"):
+                    if cmd == "/model" and arg.strip() and not arg.strip().isdigit():
+                        arg = "set " + arg
+                    try:
+                        text_out, shown = cmd_models(llm, arg)
+                    except RuntimeError as e:
+                        text_out, shown = f"⚠️ {e}\nTetap bisa ganti manual: /model <nama-model>", []
+                    kb = None
+                    if shown and len(shown) <= 12:   # sedikit pilihan -> tombol
+                        kb = {"inline_keyboard": [[{"text": ("▶ " if m == llm.model else "") + m[:60],
+                                                    "callback_data": f"m:{i}"}] for i, m in enumerate(shown)]}
+                    bot.send(chat, text_out, **({"reply_markup": kb} if kb else {}))
+                elif cmd == "/yes":
+                    AUTO_YES = not AUTO_YES
+                    bot.send(chat, f"Auto-setuju: {'ON ⚠️' if AUTO_YES else 'OFF'}")
+                elif cmd == "/skills":
+                    sk = find_skills()
+                    bot.send(chat, "\n".join(f"• {n}: {d}" for n, (d, _) in sk.items()) or "Belum ada skill.")
+                elif cmd == "/memory":
+                    bot.send(chat, MEMORY_FILE.read_text() if MEMORY_FILE.exists() else "Memori kosong.")
+                elif cmd.lstrip("/") in INTEGRATION_KEYS:
+                    bot.send(chat, integration_key_command(cmd.lstrip("/"), arg))
+                    if arg.strip() and arg.strip().lower() not in ("off", "hapus", "matikan"):
+                        # jangan biarkan API key tersimpan di riwayat chat
+                        if bot.call("deleteMessage", chat_id=chat, message_id=msg.get("message_id")):
+                            bot.send(chat, "🧹 Pesan berisi key sudah dihapus dari chat.")
+                elif cmd == "/usage":
+                    bot.send(chat, usage_text())
+                elif cmd == "/company":
+                    CURRENT_CHAT = chat
+                    out = company_command(llm, arg, deliver, notify)
+                    CURRENT_CHAT = None
+                    if out:
+                        bot.send(chat, out)
+                elif cmd == "/role":
+                    bot.send(chat, role_command(arg))
+                elif cmd == "/tasks":
+                    co_init()
+                    bot.send(chat, t_task_list(include_done="all" in arg))
+                elif cmd == "/approvals":
+                    pend = [a for a in _approvals() if a["status"] == "pending"]
+                    if not pend:
+                        bot.send(chat, "Tidak ada yang menunggu persetujuan.")
+                    for a in pend[:10]:
+                        bot.send(chat, f"#{a['id']} [{a['role']}] {a['tool']}\n{a['preview'][:3000]}", reply_markup=approval_kb(a["id"]))
+                elif cmd in ("/approve", "/reject") and arg.strip().isdigit():
+                    bot.send(chat, approval_decide(int(arg), cmd == "/approve")[:4000])
+                elif cmd == "/ceo":
+                    if not arg.strip():
+                        bot.send(chat, "Kirim: /ceo <pesan untuk CEO>")
+                    else:
+                        UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
+                        ceo_msgs = sessions.setdefault(("ceo", chat), [{"role": "system", "content": ""}])
+                        mark = len(ceo_msgs)
+                        try:
+                            run_ceo(llm, arg, UI, ceo_msgs)
+                        except Exception as e:
+                            bot.send(chat, f"⚠️ {e}")
+                            del ceo_msgs[mark:]
+                        finally:
+                            UI, CURRENT_CHAT = ConsoleUI(), None
+                elif cmd == "/jobs":
+                    bot.send(chat, t_list_tasks())
+                elif cmd == "/mcp":
+                    if arg.strip() == "reload":
+                        mcp_connect_all()
+                    bot.send(chat, mcp_status())
+                elif cmd == "/deljob" and arg.strip().isdigit():
+                    bot.send(chat, t_delete_task(arg.strip()))
+                elif cmd == "/runjob" and arg.strip().isdigit():
+                    job = next((j for j in load_jobs() if j["id"] == int(arg)), None)
+                    if job:
+                        bot.send(chat, f"▶️ Menjalankan tugas #{job['id']} sekarang…")
+                        run_job(llm, job, deliver)
+                    else:
+                        bot.send(chat, "Tugas tidak ditemukan.")
+                else:
+                    UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
+                    mark = len(messages)
+                    try:
+                        turn(llm, messages, text)
+                    except Exception as e:      # bot 24/7 tidak boleh mati karena satu error
+                        bot.send(chat, f"⚠️ {e}")
+                        del messages[mark:]
+                    finally:
+                        UI, CURRENT_CHAT = ConsoleUI(), None
+            except Exception as e:      # satu pesan bermasalah tidak boleh mematikan bot
+                print(red(f"  error memproses update: {type(e).__name__}: {e}"))
+                try:
+                    cid = ((u.get("message") or {}).get("chat") or {}).get("id") or \
+                        ((u.get("callback_query") or {}).get("message") or {}).get("chat", {}).get("id")
+                    if cid:
+                        bot.send(cid, f"⚠️ Terjadi error: {type(e).__name__}: {str(e)[:300]}")
+                except Exception:
+                    pass
+        finally:
+            AGENT_LOCK.release()
+
+# ---------------------------------------------------------------- ADMIN PANEL (web)
+# Aktif bila ARVE_PANEL_PASSWORD diisi. Default hanya dari server sendiri (127.0.0.1:8090).
+# Akses dari luar: SSH tunnel / Tailscale / Cloudflare Tunnel (lihat README).
+import secrets, threading, collections, http.server, socketserver, http.cookies
+from urllib.parse import urlparse, parse_qs
+
+AGENT_LOCK = threading.RLock()       # satu agent bekerja pada satu waktu (panel, Telegram, jadwal)
+TG_DELIVER = None                    # diisi oleh mode Telegram
+NOTICES = collections.deque(maxlen=60)
+ACTIVITY = collections.deque(maxlen=300)
+STARTED = time.time()
+PANEL = {"log": [], "busy": False, "confirm": None, "msgs": None, "ceo_msgs": None, "mode": "agent"}
+
+def activity(text):
+    ACTIVITY.append(f"{dt.datetime.now().strftime('%m-%d %H:%M:%S')} {text[:300]}")
+
+def panel_deliver(chat, text):
+    NOTICES.append({"t": _fmt(time.time()), "text": text[:4000]})
+    if not TG_DELIVER:
+        print(text[:300] + "\n")
+    activity("📣 " + text.splitlines()[0] if text else "")
+    if TG_DELIVER:
+        try:
+            TG_DELIVER(chat, text)
+        except Exception as e:
+            print(red(f"  gagal kirim Telegram: {e}"))
+
+class WebUI:
+    """UI untuk chat di panel: progres ke transkrip, izin lewat tombol di browser."""
+    def busy(self): pass
+    def say(self, text): PANEL["log"].append({"r": "agent", "t": text.strip()})
+    def tool(self, name, args, result):
+        a = args if len(args) < 300 else args[:297] + "..."
+        PANEL["log"].append({"r": "tool", "t": f"{name} {a}\n→ {(result.splitlines() or [''])[0][:200]}"})
+        activity(f"🔧 {name}")
+    def info(self, text): PANEL["log"].append({"r": "info", "t": text})
+    def confirm(self, what):
+        global AUTO_YES
+        c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None}
+        PANEL["confirm"] = c
+        answered = c["ev"].wait(900)
+        PANEL["confirm"] = None
+        if not answered:
+            PANEL["log"].append({"r": "info", "t": "⏱ Tidak dijawab 15 menit, dianggap ditolak."})
+            return False
+        if c["ok"] == "a":
+            AUTO_YES = True
+        PANEL["log"].append({"r": "info", "t": f"{'✅ diizinkan' if c['ok'] in ('y', 'a') else '❌ ditolak'}: {what[:120]}"})
+        return c["ok"] in ("y", "a")
+
+def _panel_chat(llm, text, mode):
+    global UI
+    with AGENT_LOCK:
+        PANEL["busy"] = True
+        saved = UI
+        UI = WebUI()
+        try:
+            if mode == "ceo":
+                if PANEL["ceo_msgs"] is None:
+                    PANEL["ceo_msgs"] = [{"role": "system", "content": ""}]
+                run_ceo(llm, text, UI, PANEL["ceo_msgs"])
+            else:
+                if PANEL["msgs"] is None:
+                    PANEL["msgs"] = [{"role": "system", "content": ""}]
+                mark = len(PANEL["msgs"])
+                try:
+                    turn(llm, PANEL["msgs"], text)
+                except Exception:
+                    del PANEL["msgs"][mark:]
+                    raise
+        except Exception as e:
+            PANEL["log"].append({"r": "info", "t": f"⚠️ {e}"})
+        finally:
+            UI = saved
+            PANEL["busy"] = False
+
+def _bg(fn, *args):
+    def run():
+        with AGENT_LOCK:
+            try:
+                fn(*args)
+            except Exception as e:
+                panel_deliver(None, f"⚠️ {e}")
+    threading.Thread(target=run, daemon=True).start()
+
+ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
+ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
+            "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "TELEGRAM_BOT_TOKEN",
+            "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
+            "ARVE_DAILY_TOKENS", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT"]
+
+def env_read():
+    f = HOME / ".env"
+    vals = {}
+    if f.exists():
+        for line in f.read_text().splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                vals[k.strip()] = v.strip()
+    keys = ENV_KEYS + [k for k in vals if k not in ENV_KEYS]
+    out = []
+    for k in keys:
+        v = vals.get(k, "")
+        sec = bool(ENV_SECRET.search(k))
+        out.append({"key": k, "set": bool(v), "secret": sec,
+                    "value": ("•" * 6 + v[-4:] if len(v) > 8 else "••••") if (sec and v) else v})
+    return out
+
+def env_write(key, value):
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,60}", key) or "\n" in value:
+        raise ValueError("nama/isi tidak valid")
+    f = HOME / ".env"
+    lines = f.read_text().splitlines() if f.exists() else []
+    for i, l in enumerate(lines):
+        if re.match(rf"^#?\s*{re.escape(key)}=", l):
+            lines[i] = f"{key}={value}"
+            break
+    else:
+        lines.append(f"{key}={value}")
+    HOME.mkdir(parents=True, exist_ok=True)
+    f.write_text("\n".join(lines) + "\n")
+    f.chmod(0o600)
+
+def _tail(f, n=6000):
+    try:
+        return f.read_text(errors="replace")[-n:]
+    except OSError:
+        return ""
+
+def panel_api(llm, method, path, q, body):
+    """Kembalikan (status, objek JSON)."""
+    g = lambda k, d=None: body.get(k, d)
+    if path.startswith(("/api/company", "/api/tasks", "/api/approvals")) and not company_on():
+        return 403, {"error": "Mode perusahaan nonaktif (ARVE_COMPANY=1 untuk mengaktifkan)"}
+    if path == "/api/status":
+        t = usage_today()
+        return 200, {"version": VERSION, "model": llm.label, "root": str(ROOT), "uptime": int(time.time() - STARTED),
+                     "usage_today": t, "usage_session": USAGE, "limit": os.environ.get("ARVE_DAILY_TOKENS") or "",
+                     "mcp": {n: (c.error or f"{len(c.tools)} tools") for n, c in MCP_CLIENTS.items()},
+                     "jobs": len([j for j in load_jobs() if j.get("enabled")]),
+                     "approvals": len([a for a in _approvals() if a["status"] == "pending"]) if company_on() else 0,
+                     "tasks": len([t for t in _board() if t["status"] != "done"]) if company_on() else 0,
+                     "telegram": bool(TG_DELIVER), "busy": PANEL["busy"], "auto_yes": AUTO_YES,
+                     "notices": list(NOTICES)[-15:][::-1], "company": company_on(),
+                     "unfilled": (co_init() or co_unfilled()) if company_on() else []}
+    # ---- chat
+    if path == "/api/chat" and method == "GET":
+        c = PANEL["confirm"]
+        return 200, {"log": PANEL["log"][-200:], "busy": PANEL["busy"], "mode": PANEL["mode"],
+                     "confirm": {"id": c["id"], "what": c["what"]} if c else None}
+    if path == "/api/chat" and method == "POST":
+        text = (g("text") or "").strip()
+        if not text:
+            return 400, {"error": "pesan kosong"}
+        if PANEL["busy"]:
+            return 409, {"error": "agent masih bekerja"}
+        PANEL["mode"] = "ceo" if g("mode") == "ceo" else "agent"
+        PANEL["log"].append({"r": "user", "t": (f"[CEO] " if PANEL["mode"] == "ceo" else "") + text})
+        activity(f"💬 panel: {text[:80]}")
+        PANEL["busy"] = True
+        threading.Thread(target=_panel_chat, args=(llm, text, PANEL["mode"]), daemon=True).start()
+        return 200, {"ok": True}
+    if path == "/api/chat/confirm":
+        c = PANEL["confirm"]
+        if not c or c["id"] != g("id"):
+            return 404, {"error": "permintaan izin sudah tidak berlaku"}
+        c["ok"] = g("ok") if g("ok") in ("y", "n", "a") else "n"
+        c["ev"].set()
+        return 200, {"ok": True}
+    if path == "/api/chat/reset":
+        if PANEL["busy"]:
+            return 409, {"error": "agent masih bekerja"}
+        PANEL.update(log=[], msgs=None, ceo_msgs=None)
+        ENABLED_MCP.clear()
+        return 200, {"ok": True}
+    if path == "/api/autoyes":
+        globals()["AUTO_YES"] = bool(g("on"))
+        return 200, {"ok": True, "auto_yes": AUTO_YES}
+    # ---- model
+    if path == "/api/models" and method == "GET":
+        try:
+            ms = llm.models()
+        except RuntimeError as e:
+            return 200, {"models": [], "error": str(e), "current": llm.model, "provider": llm.provider,
+                         "providers": list(PROVIDERS)}
+        qq = (q.get("q", [""])[0]).lower()
+        return 200, {"models": [m for m in ms if qq in m.lower()][:300], "current": llm.model,
+                     "provider": llm.provider, "providers": list(PROVIDERS)}
+    if path == "/api/model":
+        if g("provider") and g("provider") != llm.provider:
+            try:
+                llm.switch_provider(g("provider"))
+            except RuntimeError as e:
+                return 400, {"error": str(e)}
+        if g("model"):
+            llm.model = g("model").strip()
+        llm.save()
+        activity(f"🧠 model → {llm.label}")
+        return 200, {"ok": True, "model": llm.label}
+    # ---- perusahaan
+    if path == "/api/company" and method == "GET":
+        co_init()
+        roles = [{"name": n, "title": r["title"], "model": r["model"] or "", "text": r["file"].read_text(),
+                  "unfilled": PLACEHOLDER in r["body"]} for n, r in co_roles().items()]
+        jobs = [j for j in load_jobs() if j.get("kind") == "company"]
+        return 200, {"profile": (CO / "company.md").read_text(), "roles": roles,
+                     "settings": (CO / "settings.json").read_text(), "status": company_status(),
+                     "schedule": [{"id": j["id"], "schedule": j["schedule"], "enabled": j["enabled"],
+                                   "next": _fmt(j["next"])} for j in jobs]}
+    if path == "/api/company/profile":
+        co_init()
+        (CO / "company.md").write_text((g("text") or "").strip() + "\n")
+        return 200, {"ok": True}
+    if path == "/api/company/role":
+        name = (g("name") or "").strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,30}", name):
+            return 400, {"error": "nama divisi: huruf kecil/angka, mis. 'cs'"}
+        text = g("text") or ""
+        if not text.lstrip().startswith("---"):
+            text = f"---\ntitle: Divisi {name.title()}\nmodel:\nskills:\n---\n\n" + text
+        co_init()
+        (CO / "roles" / f"{name}.md").write_text(text.rstrip() + "\n")
+        return 200, {"ok": True}
+    if path == "/api/company/role/delete":
+        name = g("name") or ""
+        f = CO / "roles" / f"{name}.md"
+        if name == "ceo" or not f.exists():
+            return 400, {"error": "CEO tidak bisa dihapus / divisi tidak ada"}
+        f.unlink()
+        return 200, {"ok": True}
+    if path == "/api/company/settings":
+        try:
+            json.loads(g("text") or "")
+        except ValueError as e:
+            return 400, {"error": f"JSON tidak valid: {e}"}
+        (CO / "settings.json").write_text(g("text"))
+        return 200, {"ok": True}
+    if path == "/api/company/run":
+        if PANEL["busy"]:
+            return 409, {"error": "agent masih bekerja"}
+        _bg(company_cycle, llm, panel_deliver, NOTIFY_APPROVAL, (g("instruction") or "").strip() or None)
+        activity("🏢 siklus perusahaan dimulai dari panel")
+        return 200, {"ok": True, "info": "Siklus dimulai. Laporan muncul di Dashboard (dan Telegram)."}
+    if path == "/api/company/schedule":
+        res = company_command(llm, ("start " + g("schedule")) if g("schedule") else "stop", panel_deliver, NOTIFY_APPROVAL)
+        return 200, {"ok": True, "info": res}
+    # ---- papan tugas
+    if path == "/api/tasks" and method == "GET":
+        return 200, {"tasks": _board()[::-1], "roles": list(co_roles())}
+    if path == "/api/tasks/add":
+        co_init()
+        return 200, {"info": t_task_add(g("title") or "(tanpa judul)", g("owner") or "ceo", g("detail") or "")}
+    if path == "/api/tasks/update":
+        return 200, {"info": t_task_update(int(g("id")), g("status") or None, g("note") or None)}
+    if path == "/api/tasks/delete":
+        _jsave(CO / "board.json", [t for t in _board() if t["id"] != int(g("id"))])
+        return 200, {"ok": True}
+    # ---- persetujuan
+    if path == "/api/approvals" and method == "GET":
+        return 200, {"approvals": _approvals()[::-1][:100]}
+    if path == "/api/approvals/decide":
+        with AGENT_LOCK:
+            return 200, {"info": approval_decide(int(g("id")), bool(g("ok")))}
+    # ---- jadwal
+    if path == "/api/jobs" and method == "GET":
+        return 200, {"jobs": [{**j, "next_s": _fmt(j["next"]), "last_s": _fmt(j["last"])} for j in load_jobs()]}
+    if path == "/api/jobs/add":
+        saved_auto = AUTO_YES
+        globals()["AUTO_YES"] = True        # pembuatnya pemilik sendiri lewat panel
+        try:
+            info = t_schedule_task(g("schedule") or "", g("prompt") or "", bool(g("allow_actions")))
+        finally:
+            globals()["AUTO_YES"] = saved_auto
+        return 200, {"info": info}
+    if path in ("/api/jobs/delete", "/api/jobs/toggle", "/api/jobs/run"):
+        jobs = load_jobs()
+        j = next((x for x in jobs if x["id"] == int(g("id"))), None)
+        if not j:
+            return 404, {"error": "tugas tidak ada"}
+        if path.endswith("delete"):
+            save_jobs([x for x in jobs if x["id"] != j["id"]])
+        elif path.endswith("toggle"):
+            j["enabled"] = not j["enabled"]
+            if j["enabled"] and (not j.get("next") or j["next"] < time.time()):
+                j["next"] = next_run(j["schedule"], time.time()) or time.time() + 60
+            save_jobs(jobs)
+        else:
+            if j.get("kind") == "company":
+                _bg(company_cycle, llm, panel_deliver, NOTIFY_APPROVAL)
+            else:
+                _bg(run_job, llm, j, panel_deliver)
+            return 200, {"ok": True, "info": "Dijalankan; hasil muncul di Dashboard."}
+        return 200, {"ok": True}
+    # ---- skill & file teks
+    if path == "/api/skills" and method == "GET":
+        return 200, {"skills": [{"name": n, "desc": d, "file": str(f), "text": f.read_text()} for n, (d, f) in find_skills().items()]}
+    if path == "/api/skill":
+        name = g("name") or ""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name):
+            return 400, {"error": "nama skill: huruf kecil/angka/strip"}
+        f = HOME / "skills" / name / "SKILL.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text((g("text") or "").rstrip() + "\n")
+        return 200, {"ok": True}
+    if path == "/api/skill/delete":
+        name = g("name") or ""
+        f = HOME / "skills" / name / "SKILL.md"
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) or not f.exists():
+            return 404, {"error": "skill tidak ada (skill proyek dihapus manual)"}
+        f.unlink()
+        try:
+            f.parent.rmdir()
+        except OSError:
+            pass
+        return 200, {"ok": True}
+    FILES = {"rules": HOME / "AGENTS.md", "memory": MEMORY_FILE, "mcp": MCP_FILE}
+    if path == "/api/file" and method == "GET":
+        f = FILES.get(q.get("which", [""])[0])
+        return (200, {"text": f.read_text() if f.exists() else ""}) if f else (404, {"error": "?"})
+    if path == "/api/file":
+        f = FILES.get(g("which"))
+        if not f:
+            return 404, {"error": "?"}
+        if g("which") == "mcp" and (g("text") or "").strip():
+            try:
+                json.loads(g("text"))
+            except ValueError as e:
+                return 400, {"error": f"JSON tidak valid: {e}"}
+        HOME.mkdir(parents=True, exist_ok=True)
+        f.write_text(g("text") or "")
+        return 200, {"ok": True}
+    # ---- konfigurasi
+    if path == "/api/env" and method == "GET":
+        return 200, {"env": env_read(), "file": str(HOME / ".env")}
+    if path == "/api/env":
+        try:
+            env_write(g("key") or "", (g("value") or "").strip())
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        activity(f"⚙️ .env: {g('key')} diubah")
+        return 200, {"ok": True, "info": "Tersimpan. Tekan Restart agar berlaku."}
+    if path == "/api/mcp/reload":
+        with AGENT_LOCK:
+            mcp_connect_all(verbose=False)
+        return 200, {"info": mcp_status()}
+    if path == "/api/restart":
+        activity("🔄 restart dari panel")
+        threading.Timer(1.0, lambda: os._exit(0)).start()
+        return 200, {"info": "Restart… service hidup lagi dalam ±10 detik (systemd)."}
+    # ---- log
+    if path == "/api/logs":
+        jl = {f.stem: _tail(f, 3000) for f in sorted((HOME / "logs").glob("job-*.log"))} if (HOME / "logs").exists() else {}
+        return 200, {"activity": list(ACTIVITY)[::-1], "company": _tail(CO / "log.md", 8000), "jobs": jl,
+                     "usage": usage_text()}
+    return 404, {"error": "tidak ditemukan"}
+
+class _PanelServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+def start_panel(llm):
+    pw = os.environ.get("ARVE_PANEL_PASSWORD", "")
+    if not pw:
+        return None
+    if len(pw) < 8:
+        print(red("  Panel tidak dinyalakan: ARVE_PANEL_PASSWORD minimal 8 karakter."))
+        return None
+    host = os.environ.get("ARVE_PANEL_HOST", "127.0.0.1")
+    port = int(os.environ.get("ARVE_PANEL_PORT", "8090"))
+    sessions, fails = {}, {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        server_version = "ARVE"
+        sys_version = ""
+        def log_message(self, *a): pass
+        def _send(self, code, body, ctype="application/json", extra=None):
+            data = body if isinstance(body, bytes) else (json.dumps(body, ensure_ascii=False) if ctype == "application/json" else body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+        def _authed(self):
+            c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+            tok = c["arve"].value if "arve" in c else ""
+            exp = sessions.get(tok)
+            if exp and exp > time.time():
+                sessions[tok] = time.time() + 12 * 3600
+                return True
+            return False
+        def _body(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 2_000_000:
+                raise ValueError("terlalu besar")
+            raw = self.rfile.read(n) if n else b"{}"
+            return json.loads(raw or b"{}")
+        def do_GET(self):
+            u = urlparse(self.path)
+            if u.path in ("/", "/index.html"):
+                return self._send(200, PANEL_HTML, "text/html")
+            if not self._authed():
+                return self._send(401, {"error": "login"})
+            try:
+                code, obj = panel_api(llm, "GET", u.path, parse_qs(u.query), {})
+            except Exception as e:
+                code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+            self._send(code, obj)
+        def do_POST(self):
+            u = urlparse(self.path)
+            if self.headers.get("X-Arve") != "1":          # cegah CSRF dari situs lain
+                return self._send(403, {"error": "ditolak"})
+            ip = self.client_address[0]
+            if u.path == "/api/login":
+                f = fails.get(ip, [0, 0])
+                if f[0] >= 8 and time.time() - f[1] < 900:
+                    return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
+                try:
+                    given = str(self._body().get("password", ""))
+                except ValueError:
+                    given = ""
+                if secrets.compare_digest(given.encode(), pw.encode()):
+                    fails.pop(ip, None)
+                    tok = secrets.token_urlsafe(32)
+                    sessions[tok] = time.time() + 12 * 3600
+                    activity(f"🔑 login panel dari {ip}")
+                    return self._send(200, {"ok": True}, extra={
+                        "Set-Cookie": f"arve={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200"})
+                fails[ip] = [f[0] + 1, time.time()]
+                time.sleep(1)
+                activity(f"⛔ login gagal dari {ip}")
+                return self._send(401, {"error": "password salah"})
+            if u.path == "/api/logout":
+                c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+                sessions.pop(c["arve"].value if "arve" in c else "", None)
+                return self._send(200, {"ok": True}, extra={"Set-Cookie": "arve=; Path=/; Max-Age=0"})
+            if not self._authed():
+                return self._send(401, {"error": "login"})
+            try:
+                code, obj = panel_api(llm, "POST", u.path, {}, self._body())
+            except Exception as e:
+                code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+            self._send(code, obj)
+
+    try:
+        srv = _PanelServer((host, port), H)
+    except OSError as e:
+        print(red(f"  Panel gagal dinyalakan di {host}:{port}: {e}"))
+        return None
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    where = f"http://{'localhost' if host in ('127.0.0.1', 'localhost') else host}:{port}"
+    print(green(f"  🖥  Admin panel: {where}") + (dim("  (hanya dari server ini; pakai SSH tunnel)") if host == "127.0.0.1" else
+          yellow("  ⚠ terbuka ke jaringan — pakai HTTPS/Tailscale/Cloudflare Tunnel")))
+    activity("panel menyala")
+    return srv
+
+PANEL_HTML = r"""<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>ARVE AGENT · Panel</title>
+<style>
+:root{--bg:#0b1220;--card:#121b2e;--line:#22304d;--tx:#e6ecf7;--mut:#8a9bb8;--acc:#f5c518;--ok:#3ecf8e;--bad:#ff6b6b;--blue:#4c8dff}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header b{font-size:17px}header .pill{background:var(--acc);color:#111;border-radius:99px;padding:1px 9px;font-size:12px;font-weight:700}
+header .sp{flex:1}nav{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line);position:sticky;top:53px;background:var(--bg);z-index:4}
+nav button{white-space:nowrap}main{max-width:980px;margin:0 auto;padding:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:12px 0 6px;color:var(--mut)}
+button{background:#1d2a45;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+button.pri{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}button.ok{background:var(--ok);color:#06210f;border-color:var(--ok)}
+button.bad{background:transparent;color:var(--bad);border-color:var(--bad)}button.on{outline:2px solid var(--acc)}button:disabled{opacity:.5}
+input,select,textarea{width:100%;background:#0d1628;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+textarea{min-height:180px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>*{flex:1;min-width:120px}.row>button{flex:0 0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#0d1628;border:1px solid var(--line);border-radius:10px;padding:10px}.stat .v{font-size:20px;font-weight:700;overflow-wrap:anywhere}.stat .v.sm{font-size:14px}.stat .k{color:var(--mut);font-size:12px}
+.mut{color:var(--mut)}.small{font-size:12px}pre{white-space:pre-wrap;word-break:break-word;margin:0;font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace}
+.list>div{border-top:1px solid var(--line);padding:9px 0}.list>div:first-child{border-top:0}
+.msg{padding:9px 11px;border-radius:10px;margin:6px 0;white-space:pre-wrap;word-break:break-word}
+.msg.user{background:#1d3a6e;margin-left:15%}.msg.agent{background:#16233c}.msg.tool{background:transparent;border:1px dashed var(--line);color:var(--mut);font:12px ui-monospace,monospace}
+.msg.info{color:var(--acc);font-size:13px}#chatbox{max-height:58vh;overflow-y:auto}
+.badge{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;border:1px solid var(--line)}
+.b-todo{color:#bbb}.b-doing{color:var(--blue);border-color:var(--blue)}.b-review{color:var(--acc);border-color:var(--acc)}.b-done{color:var(--ok);border-color:var(--ok)}.b-blocked{color:var(--bad);border-color:var(--bad)}
+.b-pending{color:var(--acc);border-color:var(--acc)}.b-approved{color:var(--ok)}.b-rejected{color:var(--bad)}
+@media(max-width:560px){#hdr{display:none}}#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#24324f;padding:10px 16px;border-radius:10px;display:none;max-width:90vw;z-index:20}
+.confirm{border:2px solid var(--acc)}#login{max-width:360px;margin:15vh auto}
+</style></head><body>
+<div id="login" class="card" style="display:none"><h2>ARVE AGENT · Admin</h2><p class="mut small">Masukkan password panel (ARVE_PANEL_PASSWORD).</p>
+<input id="pw" type="password" placeholder="Password" autocomplete="current-password"><p></p><button class="pri" onclick="login()">Masuk</button><p id="lerr" class="small" style="color:var(--bad)"></p></div>
+<div id="app" style="display:none">
+<header><b>ARVE AGENT</b><span class="pill" id="ver"></span><span class="sp"></span><span class="mut small" id="hdr"></span><button onclick="logout()">Keluar</button></header>
+<nav id="nav"></nav><main id="main"></main></div><div id="toast"></div>
+<script>
+const $=s=>document.querySelector(s);let TAB='dash',TIMER=null,CO=false;const COTABS=['company','tasks','appr'];
+const TABS=[['dash','📊 Dashboard'],['chat','💬 Chat'],['company','🏢 Perusahaan'],['tasks','📋 Tugas'],['appr','⏸ Persetujuan'],['jobs','⏰ Jadwal'],['skills','🧩 Skill'],['model','🧠 Model'],['rules','📜 Aturan & Memori'],['config','⚙️ Konfigurasi'],['logs','🗒 Log']];
+function el(t,a={},...k){const e=document.createElement(t);for(const[x,y]of Object.entries(a)){if(x.startsWith('on'))e[x]=y;else if(x==='cls')e.className=y;else e.setAttribute(x,y)}for(const c of k.flat()){if(c==null)continue;e.append(c.nodeType?c:document.createTextNode(String(c)))}return e}
+function toast(t){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',3500)}
+async function api(p,b){const o=b===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Arve':'1'},body:JSON.stringify(b)};
+ const r=await fetch(p,o);let j={};try{j=await r.json()}catch(e){}
+ if(r.status===401&&p!=='/api/login'){show(false);throw new Error('login')}
+ if(!r.ok){toast('⚠️ '+(j.error||r.status));throw new Error(j.error)}if(j.info)toast(j.info);return j}
+function show(on){$('#login').style.display=on?'none':'block';$('#app').style.display=on?'block':'none';if(on)go(TAB)}
+async function login(){try{await api('/api/login',{password:$('#pw').value});$('#pw').value='';const s=await api('/api/status');CO=s.company;show(true)}catch(e){$('#lerr').textContent='Password salah atau terlalu banyak percobaan.'}}
+$('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
+async function logout(){await api('/api/logout',{});show(false)}
+function go(t){TAB=t;clearInterval(TIMER);const n=$('#nav');n.innerHTML='';for(const[k,l]of TABS)if(CO||!COTABS.includes(k))n.append(el('button',{cls:k===t?'on':'',onclick:()=>go(k)},l));$('#main').innerHTML='';VIEWS[t]().catch(e=>{})}
+const card=(title,...k)=>el('div',{cls:'card'},title?el('h2',{},title):null,...k);
+const btn=(t,f,c='')=>el('button',{cls:c,onclick:f},t);
+const area=(v,h)=>{const a=el('textarea');a.value=v||'';if(h)a.style.minHeight=h;return a};
+const VIEWS={
+async dash(){const s=await api('/api/status');if(CO!==s.company){CO=s.company;return go('dash')}$('#ver').textContent=s.version;$('#hdr').textContent=s.model;
+ const u=s.usage_today||{},tot=((u.in||0)+(u.out||0));
+ const g=el('div',{cls:'grid'},[['Model',s.model],['Token hari ini',Math.round(tot/1000)+'k'+(s.limit?' / '+Math.round(s.limit/1000)+'k':'')],['Cache hari ini',Math.round((u.cached||0)/1000)+'k'],['Jadwal aktif',s.jobs],...(s.company?[['Tugas terbuka',s.tasks],['Menunggu izin',s.approvals]]:[]),['Mode perusahaan',s.company?'aktif':'mati'],['Telegram',s.telegram?'aktif':'tidak'],['Uptime',Math.round(s.uptime/3600*10)/10+' jam']].map(([k,v])=>el('div',{cls:'stat'},el('div',{cls:'k'},k),el('div',{cls:'v'+(String(v).length>14?' sm':'')},v))));
+ const m=el('div',{cls:'list'},Object.entries(s.mcp).length?Object.entries(s.mcp).map(([n,v])=>el('div',{},n+': '+v)):el('div',{cls:'mut'},'Belum ada integrasi (Buffer/Composio opsional).'));
+ const nt=el('div',{cls:'list'},s.notices.length?s.notices.map(n=>el('div',{},el('div',{cls:'mut small'},n.t),el('pre',{},n.text))):el('div',{cls:'mut'},'Belum ada laporan.'));
+ $('#main').append(card('Ringkasan',g),s.unfilled.length?card('✏️ Belum diisi',el('p',{},'Deskripsi berikut masih kosong: '+s.unfilled.join(', ')),btn('Isi di Perusahaan',()=>go('company'),'pri')):'',
+  s.approvals?card('⏸ Ada '+s.approvals+' aksi menunggu persetujuanmu',btn('Buka',()=>go('appr'),'pri')):'',
+  card('Laporan & notifikasi terbaru',nt),card('Integrasi',m,el('p'),el('div',{cls:'row'},btn('Sambung ulang',async()=>{await api('/api/mcp/reload',{});go('dash')}))));
+ TIMER=setInterval(()=>{if(TAB==='dash'&&!document.hidden)go('dash')},20000)},
+async chat(){let mode='agent';const box=el('div',{id:'chatbox'}),inp=area('', '70px'),cf=el('div'),st=el('span',{cls:'mut small'});
+ const sel=el('select',{},el('option',{value:'agent'},'Agent biasa'),el('option',{value:'ceo'},'CEO (bisa delegasi ke divisi)'));sel.onchange=()=>mode=sel.value;
+ const send=btn('Kirim',async()=>{const t=inp.value.trim();if(!t)return;await api('/api/chat',{text:t,mode:sel.value});inp.value='';poll()},'pri');
+ inp.placeholder='Tulis tugas… (Ctrl+Enter untuk kirim)';inp.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))send.click()});
+ $('#main').append(card('Chat dengan agent',el('div',{cls:'row'},sel,btn('Percakapan baru',async()=>{await api('/api/chat/reset',{});poll()})),el('p'),box,cf,el('p'),inp,el('p'),el('div',{cls:'row'},send,st)));
+ let last=-1;async function poll(){const c=await api('/api/chat');if(c.log.length!==last){box.innerHTML='';for(const m of c.log)box.append(el('div',{cls:'msg '+m.r},m.t));box.scrollTop=1e9;last=c.log.length}
+  st.textContent=c.busy?'⏳ agent bekerja…':'';send.disabled=c.busy;cf.innerHTML='';
+  if(c.confirm){const a=ok=>async()=>{await api('/api/chat/confirm',{id:c.confirm.id,ok});poll()};
+   cf.append(el('div',{cls:'card confirm'},el('b',{},'Izin diperlukan'),el('pre',{},c.confirm.what),el('p'),el('div',{cls:'row'},btn('✅ Izinkan',a('y'),'ok'),btn('❌ Tolak',a('n'),'bad'),btn('♾ Selalu',a('a')))))}}
+ await poll();TIMER=setInterval(()=>{if(TAB==='chat'&&!document.hidden)poll()},1500)},
+async company(){const c=await api('/api/company');const prof=area(c.profile,'220px');
+ const run=area('','60px');run.placeholder='Instruksi khusus (opsional), mis. "fokus riset kompetitor minggu ini"';
+ const sch=el('input',{placeholder:'daily 08:00'});sch.value=(c.schedule.find(j=>j.enabled)||{}).schedule||'daily 08:00';
+ $('#main').append(card('Status',el('pre',{},c.status)),
+  card('Jalankan',run,el('p'),el('div',{cls:'row'},btn('▶️ Jalankan siklus sekarang',()=>api('/api/company/run',{instruction:run.value}),'pri')),
+   el('h3',{},'Siklus otomatis'),el('div',{cls:'row'},sch,btn('Aktifkan',async()=>{await api('/api/company/schedule',{schedule:sch.value});go('company')},'ok'),btn('Matikan',async()=>{await api('/api/company/schedule',{schedule:''});go('company')},'bad'))),
+  card('Profil perusahaan (company.md)',prof,el('p'),btn('Simpan profil',()=>api('/api/company/profile',{text:prof.value}).then(()=>toast('Tersimpan ✓')),'pri')));
+ for(const r of c.roles){const t=area(r.text,'260px');$('#main').append(card(`Divisi: ${r.name} — ${r.title}${r.unfilled?' ✏️ belum diisi':''}`,
+  el('p',{cls:'mut small'},'Atur model di baris "model:", skill di "skills:", folder repo di "workdir:". Tulis tugas di bawah garis ---.'),t,el('p'),
+  el('div',{cls:'row'},btn('Simpan',()=>api('/api/company/role',{name:r.name,text:t.value}).then(()=>toast('Tersimpan ✓')),'pri'),r.name!=='ceo'?btn('Hapus divisi',async()=>{if(confirm('Hapus divisi '+r.name+'?')){await api('/api/company/role/delete',{name:r.name});go('company')}},'bad'):'')))}
+ const nn=el('input',{placeholder:'nama divisi baru, mis. cs'}),nt=area('## Tanggung jawab\n- \n\n## Tugas rutin\n- \n\n## Batasan\n- ','160px');
+ const st=area(c.settings,'200px');
+ $('#main').append(card('Tambah divisi',nn,el('p'),nt,el('p'),btn('Tambah',async()=>{await api('/api/company/role',{name:nn.value.trim(),text:nt.value});go('company')},'pri')),
+  card('Izin otomatis (settings.json)',el('p',{cls:'mut small'},'auto_allow = tool yang boleh tanpa izin saat siklus otomatis; safe_shell = awalan perintah aman.'),st,el('p'),btn('Simpan',()=>api('/api/company/settings',{text:st.value}).then(()=>toast('Tersimpan ✓')),'pri')))},
+async tasks(){const d=await api('/api/tasks');const t=el('input',{placeholder:'Judul tugas'}),o=el('select',{},d.roles.map(r=>el('option',{value:r},r))),de=el('input',{placeholder:'Detail (opsional)'});
+ const list=el('div',{cls:'list'},d.tasks.length?d.tasks.map(x=>{const s=el('select',{},['todo','doing','review','done','blocked'].map(v=>{const op=el('option',{value:v},v);if(v===x.status)op.selected=true;return op}));
+  const n=el('input',{placeholder:'catatan'});return el('div',{},el('div',{},el('b',{},'T'+x.id+' '),x.title,' ',el('span',{cls:'badge b-'+x.status},x.status),' ',el('span',{cls:'mut small'},'· '+x.owner+' · '+x.updated)),
+  x.detail?el('div',{cls:'mut small'},x.detail):'',x.notes.length?el('pre',{cls:'mut'},x.notes.slice(-3).join('\n')):'',
+  el('div',{cls:'row'},s,n,btn('Update',async()=>{await api('/api/tasks/update',{id:x.id,status:s.value,note:n.value});go('tasks')}),btn('Hapus',async()=>{await api('/api/tasks/delete',{id:x.id});go('tasks')},'bad')))}):el('div',{cls:'mut'},'Papan tugas kosong.'));
+ $('#main').append(card('Tambah tugas',el('div',{cls:'row'},t,o),el('p'),de,el('p'),btn('Tambah',async()=>{await api('/api/tasks/add',{title:t.value,owner:o.value,detail:de.value});go('tasks')},'pri')),card('Papan tugas',list))},
+async appr(){const d=await api('/api/approvals');const p=d.approvals.filter(a=>a.status==='pending'),h=d.approvals.filter(a=>a.status!=='pending');
+ const item=a=>el('div',{},el('div',{},el('b',{},'#'+a.id+' '),a.tool,' ',el('span',{cls:'badge b-'+a.status},a.status),el('span',{cls:'mut small'},' · '+a.role+' · '+a.created)),el('pre',{},a.preview),
+  a.status==='pending'?el('div',{cls:'row'},btn('✅ Setujui & jalankan',async()=>{await api('/api/approvals/decide',{id:a.id,ok:true});go('appr')},'ok'),btn('❌ Tolak',async()=>{await api('/api/approvals/decide',{id:a.id,ok:false});go('appr')},'bad')):a.result?el('pre',{cls:'mut small'},'Hasil: '+a.result.slice(0,500)):'');
+ $('#main').append(card('Menunggu persetujuan ('+p.length+')',el('div',{cls:'list'},p.length?p.map(item):el('div',{cls:'mut'},'Tidak ada.'))),card('Riwayat',el('div',{cls:'list'},h.slice(0,30).map(item))))},
+async jobs(){const d=await api('/api/jobs');const s=el('input',{placeholder:'daily 07:00 · every 30m · weekdays 09:00 · 0 9 * * 1'}),p=area('','90px'),aa=el('input',{type:'checkbox',style:'width:auto'});p.placeholder='Instruksi lengkap, mis. "Cek apakah example.com online dan laporkan"';
+ const list=el('div',{cls:'list'},d.jobs.length?d.jobs.map(j=>el('div',{},el('div',{},el('b',{},'#'+j.id+' '),j.kind==='company'?'🏢 Siklus perusahaan':j.prompt.slice(0,140)),
+  el('div',{cls:'mut small'},`${j.schedule} · ${j.enabled?'aktif':'mati'} · berikut ${j.next_s} · terakhir ${j.last_s} · ${j.runs}× · ${j.allow_actions?'boleh aksi':'baca-saja'}`),
+  el('div',{cls:'row'},btn('▶️ Jalankan',()=>api('/api/jobs/run',{id:j.id})),btn(j.enabled?'Matikan':'Aktifkan',async()=>{await api('/api/jobs/toggle',{id:j.id});go('jobs')}),btn('Hapus',async()=>{if(confirm('Hapus tugas #'+j.id+'?')){await api('/api/jobs/delete',{id:j.id});go('jobs')}},'bad')))):el('div',{cls:'mut'},'Belum ada jadwal.'));
+ $('#main').append(card('Buat tugas terjadwal',s,el('p'),p,el('p'),el('label',{},aa,' Boleh menulis file & menjalankan perintah tanpa tanya (hati-hati)'),el('p'),btn('Simpan jadwal',async()=>{await api('/api/jobs/add',{schedule:s.value,prompt:p.value,allow_actions:aa.checked});go('jobs')},'pri')),card('Jadwal',list))},
+async skills(){const d=await api('/api/skills');for(const s of d.skills){const t=area(s.text,'240px');$('#main').append(card('🧩 '+s.name,el('p',{cls:'mut small'},s.desc+' · '+s.file),t,el('p'),
+ el('div',{cls:'row'},btn('Simpan',()=>api('/api/skill',{name:s.name,text:t.value}).then(()=>toast('Tersimpan ✓')),'pri'),btn('Hapus',async()=>{if(confirm('Hapus skill '+s.name+'?')){await api('/api/skill/delete',{name:s.name});go('skills')}},'bad'))))}
+ const n=el('input',{placeholder:'nama-skill'}),t=area('---\nname: nama-skill\ndescription: kapan skill ini dipakai\n---\n\n# Langkah\n1. ','200px');
+ $('#main').append(card('Skill baru',n,el('p'),t,el('p'),btn('Buat',async()=>{await api('/api/skill',{name:n.value.trim(),text:t.value});go('skills')},'pri')))},
+async model(){const box=el('div',{cls:'list'}),q=el('input',{placeholder:'cari model, mis. claude, gemini, deepseek'}),pv=el('select');let cur;
+ async function load(){const d=await api('/api/models?q='+encodeURIComponent(q.value));cur=d;pv.innerHTML='';for(const p of d.providers){const o=el('option',{value:p},p);if(p===d.provider)o.selected=true;pv.append(o)}
+  box.innerHTML='';if(d.error)box.append(el('div',{cls:'mut'},d.error));for(const m of d.models)box.append(el('div',{cls:'row'},el('span',{},(m===d.current?'▶ ':'')+m),btn('Pakai',async()=>{await api('/api/model',{model:m});toast('Model: '+m);load()})))}
+ const manual=el('input',{placeholder:'atau ketik nama model persis'});
+ $('#main').append(card('Model aktif',el('div',{cls:'row'},pv,btn('Ganti provider',async()=>{await api('/api/model',{provider:pv.value});load()})),el('p'),el('div',{cls:'row'},manual,btn('Pakai',async()=>{await api('/api/model',{model:manual.value});load()},'pri')),
+  el('p',{cls:'mut small'},'Model per divisi diatur di tab Perusahaan (baris "model:").')),card('Daftar model',el('div',{cls:'row'},q,btn('Cari',load)),el('p'),box));q.addEventListener('keydown',e=>{if(e.key==='Enter')load()});await load()},
+async rules(){for(const[w,title,hint]of[['rules','Aturan global (AGENTS.md)','Berlaku untuk semua percakapan & divisi.'],['memory','Memori jangka panjang','Fakta yang disimpan agent lewat tool remember.'],['mcp','Server MCP tambahan (mcp.json)','Format: {"servers": {"nama": {"url": "https://…/mcp", "headers": {…}}}}']]){
+ const d=await api('/api/file?which='+w);const t=area(d.text,'200px');$('#main').append(card(title,el('p',{cls:'mut small'},hint),t,el('p'),btn('Simpan',()=>api('/api/file',{which:w,text:t.value}).then(()=>toast('Tersimpan ✓')),'pri')))}},
+async config(){const d=await api('/api/env'),s=await api('/api/status');
+ const ay=btn(s.auto_yes?'Auto-setuju: ON ⚠️':'Auto-setuju: OFF',async()=>{await api('/api/autoyes',{on:!s.auto_yes});go('config')},s.auto_yes?'bad':'');
+ const cm=btn(s.company?'Mode perusahaan: AKTIF':'Mode perusahaan: MATI',async()=>{await api('/api/env',{key:'ARVE_COMPANY',value:s.company?'0':'1'});await api('/api/restart',{});toast('Restart… muat ulang halaman dalam ±15 detik')});
+ $('#main').append(card('Pengaturan cepat',el('div',{cls:'row'},ay,cm,btn('🔄 Restart agent',async()=>{if(confirm('Restart sekarang?'))await api('/api/restart',{})},'pri'))));
+ const list=el('div',{cls:'list'},d.env.map(v=>{const i=el('input',{type:v.secret?'password':'text',placeholder:v.set?(v.secret?v.value+' (tersimpan; isi untuk mengganti)':''):'kosong'});if(!v.secret)i.value=v.value;
+  return el('div',{},el('div',{cls:'small'},el('b',{},v.key),' ',v.set?el('span',{cls:'badge b-done'},'terisi'):el('span',{cls:'badge'},'kosong')),el('div',{cls:'row'},i,btn('Simpan',async()=>{if(v.secret&&!i.value)return toast('Isi nilai baru dulu');await api('/api/env',{key:v.key,value:i.value});go('config')})))}));
+ const nk=el('input',{placeholder:'NAMA_VARIABEL'}),nv=el('input',{placeholder:'nilai'});
+ $('#main').append(card('Konfigurasi (.env)',el('p',{cls:'mut small'},d.file+' · perubahan berlaku setelah Restart. Nilai rahasia tidak pernah ditampilkan.'),list,el('h3',{},'Tambah variabel'),el('div',{cls:'row'},nk,nv,btn('Simpan',async()=>{await api('/api/env',{key:nk.value.trim(),value:nv.value});go('config')}))))},
+async logs(){const d=await api('/api/logs');$('#main').append(card('Pemakaian token',el('pre',{},d.usage)),card('Aktivitas terbaru',el('pre',{},d.activity.join('\n')||'-')),card('Log perusahaan',el('pre',{},d.company||'-')),
+ ...Object.entries(d.jobs).map(([k,v])=>card('Log '+k,el('pre',{},v))))}
+};
+api('/api/status').then(s=>{CO=s.company;show(true)}).catch(()=>show(false));
+</script></body></html>"""
+
+def load_env():
+    """Baca ~/.arve/.env (KEY=VALUE) — praktis untuk service 24/7."""
+    f = HOME / ".env"
+    if f.exists():
+        for line in f.read_text().splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                os.environ.setdefault(k.strip().removeprefix("export ").strip(), v.strip().strip("\"'"))
+    for k in list(os.environ):              # kompatibel dengan nama lama LITE_*
+        if k.startswith("LITE_"):
+            os.environ.setdefault("ARVE_" + k[5:], os.environ[k])
+    global MAX_OUT, CTX_CHARS
+    MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", MAX_OUT))
+    CTX_CHARS = int(os.environ.get("ARVE_CTX_CHARS", CTX_CHARS))
+
+def run_daemon(llm):
+    """Penjadwal (+ panel bila aktif), tanpa Telegram. Laporan ke ~/.arve/logs/ & panel."""
+    print(bold(f"ARVE AGENT {VERSION} · daemon") + dim(f"  ·  {len(load_jobs())} tugas  ·  log: {HOME/'logs'}"))
+    while True:
+        try:
+            with AGENT_LOCK:
+                scheduler_tick(llm, panel_deliver)
+        except Exception as e:
+            print(red(f"  penjadwal error: {e}"))
+        time.sleep(20)
+
+def doctor(llm, env, key):
+    ok = lambda t: print(green("  ✓ ") + t)
+    bad = lambda t: print(red("  ✗ ") + t)
+    info = lambda t: print(dim("  · ") + t)
+    print(bold(f"ARVE AGENT {VERSION} · cek instalasi"))
+    (ok if sys.version_info >= (3, 9) else bad)(f"Python {sys.version.split()[0]}")
+    (ok if (HOME / ".env").exists() else bad)(f"File konfigurasi {HOME/'.env'}")
+    info(f"Folder kerja: {ROOT}")
+    # AI
+    if env and not key:
+        bad(f"API key AI kosong: isi {env} di .env")
+    else:
+        try:
+            n = len(llm.models())
+            ok(f"AI {llm.label} tersambung ({n} model tersedia)")
+        except RuntimeError as e:
+            bad(f"AI {llm.label}: {e}")
+        try:
+            msg, _ = llm.chat([{"role": "system", "content": "Jawab satu kata."}, {"role": "user", "content": "Tes: balas OK"}])
+            ok(f"Model menjawab: {(msg.get('content') or '(memanggil tool)').strip()[:40]}")
+        except RuntimeError as e:
+            bad(f"Model gagal menjawab: {e}")
+    # Telegram
+    tok = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if tok:
+        me = Telegram(tok).call("getMe")
+        (ok if me else bad)(f"Telegram bot @{me['username']}" if me else "Telegram: token salah atau tidak bisa konek")
+        allowed = re.findall(r"\d+", os.environ.get("TELEGRAM_ALLOWED_USERS", ""))
+        (ok if allowed else bad)(f"User Telegram diizinkan: {', '.join(allowed)}" if allowed
+                                 else "TELEGRAM_ALLOWED_USERS kosong (bot akan menolak semua orang)")
+    else:
+        info("Telegram belum diset (opsional)")
+    # integrasi
+    mcp_connect_all(verbose=False)
+    for n, cl in MCP_CLIENTS.items():
+        (bad if cl.error else ok)(f"Integrasi {n}: " + (cl.error or f"{len(cl.tools)} tools"))
+    if not MCP_CLIENTS:
+        info("Buffer/Composio belum diset (opsional)")
+    info("Pencarian web: " + ("Tavily" if os.environ.get("TAVILY_API_KEY") else "DuckDuckGo (tanpa key)"))
+    info("Pembaca halaman JS: Jina Reader " + ("dengan key" if os.environ.get("JINA_API_KEY") else "tanpa key (20/menit)"))
+    info(f"Skill: {', '.join(find_skills()) or '-'}")
+    lim = os.environ.get("ARVE_DAILY_TOKENS")
+    info(f"Batas token harian tugas otomatis: {lim or 'tidak dibatasi'}")
+    jobs = [j for j in load_jobs() if j.get("enabled")]
+    info(f"Tugas terjadwal aktif: {len(jobs)}")
+    info("Mode perusahaan: " + ("aktif" if company_on() else "mati (ARVE_COMPANY=1 untuk mengaktifkan)"))
+    pw = os.environ.get("ARVE_PANEL_PASSWORD", "")
+    info("Admin panel: " + (f"aktif di port {os.environ.get('ARVE_PANEL_PORT', '8090')}" if len(pw) >= 8
+                            else "mati (isi ARVE_PANEL_PASSWORD ≥ 8 karakter)"))
+
+def install_service(args):
+    """Tulis file service systemd. Root -> service sistem; user biasa -> service user."""
+    root = hasattr(os, "geteuid") and os.geteuid() == 0
+    mode = "--telegram" if os.environ.get("TELEGRAM_BOT_TOKEN") else "--daemon"   # panel ikut aktif bila ARVE_PANEL_PASSWORD diisi
+    extra = " ".join(args)
+    env = HOME / ".env"
+    if not env.exists():
+        HOME.mkdir(parents=True, exist_ok=True)
+        env.write_text("# isi lalu restart service\nOPENROUTER_API_KEY=\nTELEGRAM_BOT_TOKEN=\n"
+                       "TELEGRAM_ALLOWED_USERS=\nTZ=Asia/Jakarta\n")
+        env.chmod(0o600)
+    if root:
+        unit = pathlib.Path("/etc/systemd/system/arve-agent.service")
+        svc_user = os.environ.get("ARVE_SERVICE_USER") or os.environ.get("USER", "root")
+        user_line = (f"User={svc_user}\nGroup={svc_user}\nEnvironment=HOME={pathlib.Path.home()}\n"
+                     # hardening: tanpa naik hak akses, /usr /etc /boot read-only, /tmp terpisah
+                     "NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=full\nProtectKernelTunables=yes\n"
+                     "ProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\n"
+                     "UMask=0077\n")
+        target, ctl = "multi-user.target", "systemctl"
+    else:
+        unit = pathlib.Path.home() / ".config" / "systemd" / "user" / "arve-agent.service"
+        user_line, target, ctl = "", "default.target", "systemctl --user"
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(f"""[Unit]
+Description=ARVE AGENT ({mode.strip('-')})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+{user_line}WorkingDirectory={ROOT}
+EnvironmentFile=-{env}
+Environment=PYTHONUNBUFFERED=1
+ExecStart={sys.executable} {pathlib.Path(__file__).resolve()} {mode} {extra}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy={target}
+""")
+    print(green(f"✓ service ditulis: {unit}  (mode {mode.strip('-')})"))
+    print(f"""
+Langkah berikutnya:
+  {ctl} daemon-reload
+  {ctl} enable --now arve-agent""" + ("" if root else """
+  sudo loginctl enable-linger $USER     # agar tetap jalan walau kamu logout""") + f"""
+Cek:   {ctl} status arve-agent
+Log:   journalctl {'' if root else '--user '}-u arve-agent -f""")
+
+HELP = """Perintah:
+  /reset     mulai percakapan baru
+  /models    daftar & ganti model (/models 3, /models claude, /models openrouter)
+  /model X   pakai nama model persis
+  /memory    lihat memori tersimpan
+  /skills    daftar skill
+  /rules     lihat file aturan yang aktif
+  /jobs      daftar tugas terjadwal (hapus: /deljob ID)
+  /company   mode perusahaan (aktif bila ARVE_COMPANY=1): status · run · start [jadwal] · stop · profil
+  /ceo X     bicara dengan CEO (bisa mendelegasikan ke divisi)
+  /role      daftar divisi · /role <nama> <deskripsi> · /role <nama> model <id>
+  /tasks     papan tugas · /approvals · /approve N · /reject N
+  /usage     pemakaian token (hari ini & 7 hari)
+  /buffer K  aktifkan Buffer · /composio K · /tavily K · /jina K  (off = matikan)
+  /mcp       status integrasi (Buffer, Composio, …); /mcp reload untuk sambung ulang
+  /yes       auto-setujui tulis & shell (toggle)
+  /exit      keluar"""
+
+def main():
+    global AUTO_YES
+    ap = argparse.ArgumentParser(description="ARVE AGENT: agent coding mini")
+    ap.add_argument("prompt", nargs="*", help="tugas sekali jalan (kosong = mode interaktif)")
+    ap.add_argument("-p", "--provider", choices=list(PROVIDERS))
+    ap.add_argument("-m", "--model")
+    ap.add_argument("--base-url")
+    ap.add_argument("-y", "--yes", action="store_true", help="tanpa konfirmasi")
+    ap.add_argument("--telegram", action="store_true", help="jalankan sebagai bot Telegram (+ penjadwal)")
+    ap.add_argument("--daemon", action="store_true", help="jalankan penjadwal saja, tanpa Telegram")
+    ap.add_argument("--panel", action="store_true", help="admin panel web + penjadwal (butuh ARVE_PANEL_PASSWORD)")
+    ap.add_argument("--install-service", action="store_true", help="pasang service systemd agar jalan 24/7")
+    ap.add_argument("--doctor", action="store_true", help="cek instalasi: API AI, Telegram, integrasi, folder")
+    ap.add_argument("--version", action="version", version=f"ARVE AGENT {VERSION}")
+    load_env()
+    a = ap.parse_args()
+    if a.install_service:
+        extra = [x for x in (f"-p {a.provider}" if a.provider else "", f"-m {a.model}" if a.model else "") if x]
+        install_service(extra)
+        return
+    AUTO_YES = a.yes
+
+    # urutan prioritas: flag CLI > pilihan terakhir (/models) > .env/env > tebakan
+    st = load_state()
+    prov = a.provider or (None if a.base_url else st.get("provider")) or os.environ.get("ARVE_PROVIDER")
+    if prov not in PROVIDERS:
+        prov = next((p for p, (_, env, _) in PROVIDERS.items() if env and os.environ.get(env)), "ollama")
+    base, env, default_model = PROVIDERS[prov]
+    key = os.environ.get("ARVE_API_KEY") or (os.environ.get(env) if env else None)
+    if env and not key and not a.base_url and not a.doctor:
+        sys.exit(red(f"API key belum diset. Isi {env}=... di {HOME/'.env'} (atau ARVE_API_KEY)"))
+    model = a.model or (st.get("model") if st.get("provider") == prov and not a.provider else None) \
+        or os.environ.get("ARVE_MODEL") or default_model
+    base_url = a.base_url or os.environ.get("ARVE_BASE_URL") or base
+    llm = LLM(base_url, key, model, prov)
+    install_default_skills()
+    if a.doctor:
+        return doctor(llm, env, key)
+    mcp_connect_all(verbose=not a.prompt)
+
+    if a.telegram or a.daemon or a.panel:
+        srv = start_panel(llm)
+        if a.panel and not srv and not a.telegram:
+            sys.exit(red("Panel butuh ARVE_PANEL_PASSWORD (min. 8 karakter) di .env"))
+        try:
+            run_telegram(llm) if a.telegram else run_daemon(llm)
+        except KeyboardInterrupt:
+            print()
+        return
+
+    messages = [{"role": "system", "content": system_prompt()}]
+    if a.prompt:
+        try:
+            turn(llm, messages, " ".join(a.prompt))
+        except RuntimeError as e:
+            sys.exit(red(f"  {e}"))
+        return
+
+    print(bold(f"ARVE AGENT {VERSION}") + dim(f"  ·  {llm.label}  ·  {ROOT}"))
+    print(dim("Ketik /help untuk perintah. Ctrl+C untuk batal.\n"))
+    ceo_msgs = None
+    while True:
+        try:
+            text = input(green("› ")).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not text:
+            continue
+        if text.startswith("/"):
+            cmd, _, arg = text.partition(" ")
+            if cmd in COMPANY_CMDS and not company_on():
+                print(yellow("  " + COMPANY_OFF_MSG.replace("\n", "\n  ")))
+                continue
+            if cmd in ("/exit", "/quit"):
+                break
+            elif cmd == "/reset":
+                messages = [{"role": "system", "content": system_prompt()}]
+                ceo_msgs = None
+                ENABLED_MCP.clear()
+                print(dim("  percakapan direset"))
+            elif cmd in ("/model", "/models"):
+                try:
+                    if cmd == "/model" and arg.strip() and not arg.strip().isdigit():
+                        arg = "set " + arg
+                    print(cmd_models(llm, arg)[0])
+                except RuntimeError as e:
+                    print(red(f"  {e}"))
+            elif cmd == "/memory":
+                print(MEMORY_FILE.read_text() if MEMORY_FILE.exists() else dim("  (memori kosong)"))
+            elif cmd == "/skills":
+                sk = find_skills()
+                for n, (d, f) in sk.items():
+                    print(f"  {cyan(n)}  {d}\n    {dim(str(f))}")
+                if not sk:
+                    print(dim(f"  (belum ada skill — taruh di {HOME/'skills'}/<nama>/SKILL.md)"))
+            elif cmd == "/rules":
+                for f in [HOME / "AGENTS.md"] + [ROOT / n for n in ("AGENTS.md", "ARVE.md", "CLAUDE.md")]:
+                    print(f"  {'✓' if f.exists() else '·'} {f}")
+            elif cmd.lstrip("/") in INTEGRATION_KEYS:
+                print(integration_key_command(cmd.lstrip("/"), arg))
+            elif cmd == "/usage":
+                print(usage_text())
+            elif cmd == "/company":
+                out = company_command(llm, arg, lambda c, t: print("\n" + t + "\n"), NOTIFY_APPROVAL)
+                if out:
+                    print(out)
+            elif cmd == "/role":
+                print(role_command(arg))
+            elif cmd == "/tasks":
+                co_init()
+                print(t_task_list(include_done="all" in arg))
+            elif cmd == "/approvals":
+                print(approvals_text())
+            elif cmd in ("/approve", "/reject") and arg.strip().isdigit():
+                print(approval_decide(int(arg), cmd == "/approve"))
+            elif cmd == "/ceo" and arg.strip():
+                if ceo_msgs is None:
+                    ceo_msgs = [{"role": "system", "content": ""}]
+                try:
+                    run_ceo(llm, arg, UI, ceo_msgs)
+                except RuntimeError as e:
+                    print(red(f"  {e}"))
+            elif cmd == "/jobs":
+                print(t_list_tasks())
+            elif cmd == "/mcp":
+                if arg.strip() == "reload":
+                    mcp_connect_all()
+                print(mcp_status())
+            elif cmd == "/deljob" and arg.strip().isdigit():
+                print(t_delete_task(arg.strip()))
+            elif cmd == "/yes":
+                AUTO_YES = not AUTO_YES
+                print(dim(f"  auto-setuju: {'ON' if AUTO_YES else 'OFF'}"))
+            else:
+                print(HELP)
+            continue
+        mark = len(messages)
+        try:
+            turn(llm, messages, text)
+        except KeyboardInterrupt:
+            print(yellow("\n  dibatalkan"))
+            del messages[mark:]   # kembalikan riwayat ke kondisi valid
+        except Exception as e:     # termasuk error tak terduga: jangan tutup program
+            print(red(f"  {type(e).__name__ + ': ' if not isinstance(e, RuntimeError) else ''}{e}"))
+            del messages[mark:]
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# ==============================================================
+#  ARVE AGENT — pemasang otomatis (Linux: Ubuntu/Debian/VPS)
+#  Pakai (pilih salah satu):
+#    curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arve-agent/main/install.sh | bash
+#    git clone https://github.com/Ardiputra614/arve-agent && bash arve-agent/install.sh
+#    bash install.sh                       (dari folder hasil ekstrak zip)
+#  Repo private: tambahkan GITHUB_TOKEN=ghp_xxx di depan perintah.
+#  Tanpa pertanyaan: ARVE_NONINTERACTIVE=1 · Update cepat: arve update
+#  Aman dijalankan ulang untuk UPDATE: .env, skill, memori, perusahaan
+#  tidak ditimpa.
+# ==============================================================
+set -euo pipefail
+
+# >>> GANTI dengan repo GitHub kamu sebelum push (atau set ARVE_REPO=user/repo saat menjalankan) <<<
+REPO="${ARVE_REPO:-Ardiputra614/arve-agent}"
+BRANCH="${ARVE_BRANCH:-main}"
+SRC_DIR=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "$(dirname "${BASH_SOURCE[0]}")/arve_agent.py" ]; then
+  SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+c_ok=$'\033[32m'; c_warn=$'\033[33m'; c_err=$'\033[31m'; c_b=$'\033[1m'; c_0=$'\033[0m'
+ok()   { echo "${c_ok}✓${c_0} $*"; }
+warn() { echo "${c_warn}!${c_0} $*"; }
+die()  { echo "${c_err}✗ $*${c_0}" >&2; exit 1; }
+step() { echo; echo "${c_b}== $* ==${c_0}"; }
+
+INTERACTIVE=1
+if [ "${ARVE_NONINTERACTIVE:-0}" = "1" ] || ! { [ -t 0 ] || [ -r /dev/tty ]; }; then INTERACTIVE=0; fi
+IS_ROOT=0; [ "$(id -u)" = "0" ] && IS_ROOT=1
+SUDO=""; [ "$IS_ROOT" = "0" ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
+
+# Keamanan: kalau dipasang sebagai root, agent dijalankan sebagai user khusus tanpa hak root.
+# (ARVE_RUN_AS_ROOT=1 untuk menonaktifkan — tidak disarankan)
+RUN_USER="$(id -un)"; RUN_HOME="$HOME"
+if [ "$IS_ROOT" = "1" ] && [ "${ARVE_RUN_AS_ROOT:-0}" != "1" ]; then
+  if command -v useradd >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
+    RUN_USER="${ARVE_USER:-arve}"; RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6 || true)"; RUN_HOME="${RUN_HOME:-/home/$RUN_USER}"
+  else
+    echo "! useradd/runuser tidak tersedia: agent akan jalan sebagai root" >&2
+  fi
+fi
+SEP_USER=0; [ "$RUN_USER" != "$(id -un)" ] && SEP_USER=1
+if [ "$IS_ROOT" = "1" ]; then APP_DIR="${ARVE_APP_DIR:-/opt/arve-agent}"; else APP_DIR="${ARVE_APP_DIR:-$HOME/arve-agent}"; fi
+CONF_DIR="$RUN_HOME/.arve"
+ENV_FILE="$CONF_DIR/.env"
+WORK_DIR="${ARVE_WORK_DIR:-$RUN_HOME/arve-workspace}"
+
+as_user() {   # jalankan perintah sebagai user agent
+  if [ "$SEP_USER" = "1" ]; then runuser -u "$RUN_USER" -- env HOME="$RUN_HOME" "$@"; else "$@"; fi
+}
+fix_owner() {
+  [ "$SEP_USER" = "1" ] && chown -R "$RUN_USER:$RUN_USER" "$CONF_DIR" "$WORK_DIR" 2>/dev/null || true
+}
+
+ask() {  # ask "Pertanyaan" "default" [secret]  -> echo jawaban
+  local q="$1" def="${2:-}" secret="${3:-}" ans=""
+  if [ "$INTERACTIVE" = "0" ]; then echo "$def"; return; fi
+  if [ -n "$secret" ]; then
+    read -r -s -p "$q${def:+ [tersimpan, Enter=pakai yang lama]}: " ans </dev/tty; echo >/dev/tty
+  else
+    read -r -p "$q${def:+ [$def]}: " ans </dev/tty
+  fi
+  echo "${ans:-$def}"
+}
+yes_no() {  # yes_no "Pertanyaan" Y|N
+  local a; a="$(ask "$1 (y/n)" "$2")"; [[ "$a" =~ ^[YyJj] ]]
+}
+get_env() { [ -f "$ENV_FILE" ] && grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true; }
+set_env() {  # set_env KEY VALUE  (aman untuk karakter khusus)
+  python3 - "$ENV_FILE" "$1" "$2" <<'PY'
+import re, sys, pathlib
+f, k, v = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+lines = f.read_text().splitlines() if f.exists() else []
+for i, l in enumerate(lines):
+    if re.match(rf"^#?\s*{re.escape(k)}=", l):
+        lines[i] = f"{k}={v}"; break
+else:
+    lines.append(f"{k}={v}")
+f.write_text("\n".join(lines) + "\n")
+PY
+}
+
+echo "${c_b}ARVE AGENT — instalasi${c_0}"
+[ "$(uname -s)" = "Linux" ] || warn "Script ini dibuat untuk Linux. Di Mac/Windows lihat README bagian 'Instalasi manual'."
+
+# ---------------------------------------------------------------- 0. ambil kode dari GitHub (kalau dijalankan via curl)
+if [ -z "$SRC_DIR" ]; then
+  step "0/6 Ambil kode dari GitHub ($REPO)"
+  [ "$REPO" = "Ardiputra614/arve-agent" ] && [ -z "${ARVE_REPO_URL:-}" ] && die "Set dulu repo-mu: ARVE_REPO=user/repo (atau ganti baris REPO= di install.sh)"
+  if ! command -v git >/dev/null 2>&1; then
+    command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; } \
+      && { $SUDO apt-get update -qq && $SUDO apt-get install -y -qq git; } || die "Butuh git: sudo apt install git"
+  fi
+  if [ -n "${ARVE_REPO_URL:-}" ]; then URL="$ARVE_REPO_URL"
+  elif [ -n "${GITHUB_TOKEN:-}" ]; then URL="https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO}.git"
+  else URL="https://github.com/${REPO}.git"; fi
+  SRC_DIR="$HOME/.arve-src"
+  if [ -d "$SRC_DIR/.git" ]; then
+    git -C "$SRC_DIR" remote set-url origin "$URL"
+    git -C "$SRC_DIR" fetch -q --depth 1 origin "$BRANCH" && git -C "$SRC_DIR" reset -q --hard "origin/$BRANCH"
+  else
+    git clone -q --depth 1 -b "$BRANCH" "$URL" "$SRC_DIR" || die "Gagal clone $REPO. Repo private? Tambahkan GITHUB_TOKEN=…"
+  fi
+  git -C "$SRC_DIR" remote set-url origin "https://github.com/${REPO}.git" 2>/dev/null || true   # token tidak disimpan
+  ok "kode terbaru di $SRC_DIR ($(git -C "$SRC_DIR" log -1 --format=%h))"
+fi
+[ -f "$SRC_DIR/arve_agent.py" ] || die "arve_agent.py tidak ditemukan di $SRC_DIR."
+
+# ---------------------------------------------------------------- 1. Python & git
+step "1/6 Cek Python"
+if ! command -v python3 >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; }; then
+    warn "Python3 belum ada, memasang…"; $SUDO apt-get update -qq && $SUDO apt-get install -y -qq python3
+  else
+    die "Python 3.9+ belum terpasang. Pasang dulu (mis. 'sudo apt install python3'), lalu ulangi."
+  fi
+fi
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' || die "Butuh Python 3.9 atau lebih baru (sekarang: $(python3 -V))."
+ok "$(python3 -V)"
+if ! command -v git >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; }; then
+    $SUDO apt-get install -y -qq git >/dev/null 2>&1 && ok "git terpasang" || warn "git gagal dipasang (opsional, untuk divisi Coding)"
+  else
+    warn "git belum ada (opsional, dibutuhkan divisi Coding)"
+  fi
+else
+  ok "$(git --version)"
+fi
+
+# ---------------------------------------------------------------- 2. salin program
+step "2/6 Pasang program ke $APP_DIR"
+if [ "$SEP_USER" = "1" ]; then
+  if ! id "$RUN_USER" >/dev/null 2>&1; then
+    useradd --system --create-home --home-dir "$RUN_HOME" --shell /bin/bash "$RUN_USER"
+    ok "user khusus '$RUN_USER' dibuat — agent TIDAK berjalan sebagai root"
+  else
+    ok "agent berjalan sebagai user '$RUN_USER' (bukan root)"
+  fi
+  if [ -f /root/.arve/.env ] && [ ! -f "$CONF_DIR/.env" ]; then
+    cp -a /root/.arve "$CONF_DIR" && ok "data lama /root/.arve dipindah ke $CONF_DIR"
+  fi
+fi
+mkdir -p "$APP_DIR"
+cp "$SRC_DIR/arve_agent.py" "$APP_DIR/arve_agent.py"
+for f in README.md .env.example; do [ -f "$SRC_DIR/$f" ] && cp "$SRC_DIR/$f" "$APP_DIR/$f"; done
+chmod +x "$APP_DIR/arve_agent.py"
+if [ "$IS_ROOT" = "1" ]; then BIN=/usr/local/bin/arve; else BIN="$HOME/.local/bin/arve"; mkdir -p "$HOME/.local/bin"; fi
+echo "$SRC_DIR" > "$APP_DIR/.source"
+cat > "$BIN" <<EOF
+#!/bin/sh
+# arve update  -> tarik versi terbaru & pasang ulang (konfigurasi tetap)
+if [ "\$1" = "update" ]; then
+  SRC="\$(cat "$APP_DIR/.source" 2>/dev/null)"
+  if [ -d "\$SRC/.git" ]; then
+    if [ -n "\$GITHUB_TOKEN" ]; then   # repo private
+      AUTH="\$(printf 'x-access-token:%s' "\$GITHUB_TOKEN" | base64 | tr -d '\n')"
+      git -C "\$SRC" -c http.extraHeader="Authorization: Basic \$AUTH" pull --ff-only || exit 1
+    else
+      git -C "\$SRC" pull --ff-only || exit 1
+    fi
+    ARVE_SKIP_CONFIG=1 exec bash "\$SRC/install.sh"
+  fi
+  echo "Sumber instalasi bukan repo git. Ekstrak versi baru lalu jalankan install.sh"; exit 1
+fi
+if [ "$SEP_USER" = "1" ] && [ "\$(id -u)" = "0" ] && [ -z "\$ARVE_AS_ROOT" ]; then
+  # root memanggil 'arve' -> jalankan sebagai user agent (bukan root)
+  runuser -u "$RUN_USER" -- test -w "\$PWD" 2>/dev/null || cd "$WORK_DIR"
+  exec runuser -u "$RUN_USER" -- env HOME="$RUN_HOME" python3 "$APP_DIR/arve_agent.py" "\$@"
+fi
+exec python3 "$APP_DIR/arve_agent.py" "\$@"
+EOF
+chmod +x "$BIN"
+ok "program terpasang · perintah: arve"
+case ":$PATH:" in *":$(dirname "$BIN"):"*) ;; *) warn "Tambahkan ke PATH: echo 'export PATH=\$HOME/.local/bin:\$PATH' >> ~/.bashrc && source ~/.bashrc";; esac
+
+# ---------------------------------------------------------------- 3. konfigurasi
+step "3/6 Konfigurasi ($ENV_FILE)"
+mkdir -p "$CONF_DIR"; chmod 700 "$CONF_DIR"
+if [ ! -f "$ENV_FILE" ]; then cp "$SRC_DIR/.env.example" "$ENV_FILE"; ok "file konfigurasi dibuat"; else ok "file konfigurasi lama dipakai"; fi
+chmod 600 "$ENV_FILE"
+
+[ -f "$CONF_DIR/workdir" ] && WORK_DIR="$(cat "$CONF_DIR/workdir")"
+if [ "$SEP_USER" = "1" ] && [[ "$WORK_DIR" == /root* ]]; then
+  warn "folder kerja lama $WORK_DIR tidak bisa diakses user '$RUN_USER'; dipindah ke $RUN_HOME/arve-workspace (salin proyekmu ke sana)"
+  WORK_DIR="$RUN_HOME/arve-workspace"
+fi
+if [ "${ARVE_SKIP_CONFIG:-0}" = "1" ] && [ -n "$(get_env ARVE_PROVIDER)" ]; then
+  ok "update: konfigurasi lama dipakai tanpa pertanyaan"
+elif [ "$INTERACTIVE" = "1" ]; then
+  echo
+  echo "Pilih penyedia AI:"
+  echo "  1) OpenRouter  (disarankan: satu key untuk Claude, GPT, Gemini, DeepSeek, dll.)"
+  echo "  2) OpenAI   3) Anthropic   4) Gemini   5) DeepSeek   6) Groq   7) Ollama (lokal, tanpa key)"
+  case "$(get_env ARVE_PROVIDER)" in
+    openai) dn=2;; anthropic) dn=3;; gemini) dn=4;; deepseek) dn=5;; groq) dn=6;; ollama) dn=7;; *) dn=1;;
+  esac
+  case "$(ask "Nomor" "$dn")" in
+    2) PROV=openai; KEYVAR=OPENAI_API_KEY;;
+    3) PROV=anthropic; KEYVAR=ANTHROPIC_API_KEY;;
+    4) PROV=gemini; KEYVAR=GEMINI_API_KEY;;
+    5) PROV=deepseek; KEYVAR=DEEPSEEK_API_KEY;;
+    6) PROV=groq; KEYVAR=GROQ_API_KEY;;
+    7) PROV=ollama; KEYVAR="";;
+    *) PROV=openrouter; KEYVAR=OPENROUTER_API_KEY;;
+  esac
+  set_env ARVE_PROVIDER "$PROV"
+  if [ -n "$KEYVAR" ]; then
+    v="$(ask "API key $PROV" "$(get_env "$KEYVAR")" secret)"; [ -n "$v" ] && set_env "$KEYVAR" "$v"
+  fi
+  defm="$(get_env ARVE_MODEL)"; [ -z "$defm" ] && [ "$PROV" = "openrouter" ] && defm="anthropic/claude-sonnet-4.5"
+  v="$(ask "Model awal (Enter = bawaan; bisa diganti nanti dengan /models)" "${defm}")"; [ -n "$v" ] && set_env ARVE_MODEL "$v"
+
+  echo
+  if yes_no "Pakai bot Telegram (chat dari HP, laporan, tombol persetujuan)?" "Y"; then
+    v="$(ask "Token bot dari @BotFather" "$(get_env TELEGRAM_BOT_TOKEN)" secret)"; [ -n "$v" ] && set_env TELEGRAM_BOT_TOKEN "$v"
+    echo "  ID Telegram kamu: kirim pesan ke @userinfobot, atau kosongkan dulu lalu chat bot-mu (bot akan membalas ID-mu)."
+    v="$(ask "ID Telegram yang diizinkan (pisah koma)" "$(get_env TELEGRAM_ALLOWED_USERS)")"; [ -n "$v" ] && set_env TELEGRAM_ALLOWED_USERS "$v"
+  fi
+
+  echo
+  if yes_no "Aktifkan admin panel web (kelola semua dari browser)?" "Y"; then
+    while :; do
+      v="$(ask "Password panel (min. 8 karakter)" "$(get_env ARVE_PANEL_PASSWORD)" secret)"
+      [ ${#v} -ge 8 ] && { set_env ARVE_PANEL_PASSWORD "$v"; break; }
+      [ "$INTERACTIVE" = "0" ] && break; warn "minimal 8 karakter"
+    done
+    v="$(ask "Port panel" "$(get_env ARVE_PANEL_PORT || true)")"; set_env ARVE_PANEL_PORT "${v:-8090}"
+  fi
+  if yes_no "Aktifkan mode perusahaan (CEO + divisi Riset/Coding/Marketing)?" "N"; then set_env ARVE_COMPANY 1; else set_env ARVE_COMPANY 0; fi
+  echo "  Integrasi opsional (Buffer, Composio, Tavily, Jina) diaktifkan nanti lewat perintah,"
+  echo "  mis. /buffer <key> di Telegram/terminal, atau dari admin panel."
+  v="$(ask "Batas token harian tugas otomatis" "$(get_env ARVE_DAILY_TOKENS)")"; [ -n "$v" ] && set_env ARVE_DAILY_TOKENS "$v"
+  v="$(ask "Zona waktu" "$(get_env TZ)")"; [ -n "$v" ] && set_env TZ "$v"
+  WORK_DIR="$(ask "Folder kerja agent (tempat proyek/file)" "$WORK_DIR")"
+else
+  warn "mode tanpa pertanyaan: isi $ENV_FILE secara manual (nano $ENV_FILE)"
+fi
+WORK_DIR="${WORK_DIR/#\~/$HOME}"
+mkdir -p "$WORK_DIR"
+echo "$WORK_DIR" > "$CONF_DIR/workdir"
+fix_owner
+ok "folder kerja: $WORK_DIR"
+
+# ---------------------------------------------------------------- 4. cek
+step "4/6 Cek koneksi"
+( cd "$WORK_DIR" && as_user python3 "$APP_DIR/arve_agent.py" --doctor ) || warn "ada yang perlu dibenahi (lihat ✗ di atas)"
+fix_owner
+
+# ---------------------------------------------------------------- 5. service 24/7
+step "5/6 Jalan 24/7 (systemd)"
+SERVICE_DONE=0
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  if [ "$INTERACTIVE" = "0" ] || [ "${ARVE_SKIP_CONFIG:-0}" = "1" ] || yes_no "Pasang sebagai service agar jalan terus & otomatis hidup setelah reboot?" "Y"; then
+    ( cd "$WORK_DIR" && HOME="$RUN_HOME" ARVE_SERVICE_USER="$RUN_USER" python3 "$APP_DIR/arve_agent.py" --install-service ) >/dev/null
+    fix_owner
+    if [ "$IS_ROOT" = "1" ]; then
+      systemctl daemon-reload && systemctl enable --now arve-agent >/dev/null 2>&1 && systemctl restart arve-agent
+      CTL="systemctl"; LOGS="journalctl -u arve-agent -f"
+    else
+      systemctl --user daemon-reload && systemctl --user enable --now arve-agent >/dev/null 2>&1 && systemctl --user restart arve-agent
+      if command -v loginctl >/dev/null 2>&1; then $SUDO loginctl enable-linger "$USER" 2>/dev/null || warn "jalankan: sudo loginctl enable-linger $USER  (agar tetap jalan setelah logout)"; fi
+      CTL="systemctl --user"; LOGS="journalctl --user -u arve-agent -f"
+    fi
+    sleep 2
+    if $CTL is-active --quiet arve-agent; then ok "service arve-agent berjalan"; SERVICE_DONE=1; else warn "service belum jalan; cek: $LOGS"; fi
+  fi
+else
+  warn "systemd tidak tersedia (mis. Termux/Docker/WSL lama). Jalankan manual di tmux: tmux new -s arve 'cd $WORK_DIR && arve --telegram'"
+fi
+
+# ---------------------------------------------------------------- 6. selesai
+step "6/6 Selesai"
+cat <<EOF
+Program : $APP_DIR/arve_agent.py   (perintah: arve)
+User    : $RUN_USER$( [ "$SEP_USER" = "1" ] && echo "  (agent tidak punya hak root)" )
+Config  : $ENV_FILE
+Data    : $CONF_DIR   (skill, memori, jadwal, perusahaan)
+Kerja   : $WORK_DIR
+
+Langkah berikutnya:
+  • Chat di terminal     : cd $WORK_DIR && arve
+  • Cek ulang koneksi    : arve --doctor
+  • Update ke versi baru : arve update
+  • Ubah konfigurasi     : nano $ENV_FILE   lalu restart service
+EOF
+if [ "$SERVICE_DONE" = "1" ]; then
+cat <<EOF
+  • Status / log service : $CTL status arve-agent   ·   $LOGS
+  • Buka Telegram, chat bot-mu, ketik /start
+  • Mode perusahaan      : ARVE_COMPANY=1 di .env, lalu /company profil …, /role …, /company run
+EOF
+fi
+if [ -n "$(get_env ARVE_PANEL_PASSWORD)" ]; then
+  PORT="$(get_env ARVE_PANEL_PORT)"; PORT="${PORT:-8090}"
+cat <<EOF
+  • Admin panel          : http://localhost:$PORT  (hanya dari server ini)
+      dari laptop/HP lewat SSH tunnel:  ssh -L $PORT:localhost:$PORT $(whoami)@IP_SERVER
+      lalu buka http://localhost:$PORT di browser
+EOF
+fi
+cat <<EOF
+  • Integrasi opsional   : /buffer <key> · /composio <key> · /tavily <key> · /jina <key>
+EOF

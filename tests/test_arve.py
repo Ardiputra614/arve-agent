@@ -1,0 +1,550 @@
+"""
+Test suite ARVE AGENT — hanya standard library (unittest), tanpa internet.
+Semua layanan luar (AI, Telegram, MCP, web) diganti server tiruan lokal.
+
+Jalankan:  python3 -m unittest discover -s tests -v
+"""
+import http.cookiejar
+import re
+import http.server
+import json
+import os
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "arve_agent.py"
+TMP = pathlib.Path(tempfile.mkdtemp(prefix="arve-test-"))
+os.environ["HOME"] = str(TMP / "home")
+os.environ.setdefault("TZ", "Asia/Jakarta")
+for k in list(os.environ):                     # jangan bocorkan key asli ke test
+    if k.endswith("_API_KEY") or k.startswith(("TELEGRAM_", "ARVE_", "LITE_")):
+        del os.environ[k]
+(TMP / "home").mkdir(parents=True)
+sys.path.insert(0, str(ROOT))
+sys.argv = ["arve_agent.py"]
+import arve_agent as A  # noqa: E402
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+class Mock:
+    """Server HTTP tiruan. handler(method, path, headers, body) -> (status, headers, bytes|dict|str)."""
+    def __init__(self, handler):
+        self.handler, self.calls = handler, []
+        mock = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _do(self, method):
+                n = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(n) if n else b""
+                try:
+                    body = json.loads(raw) if raw else {}
+                except ValueError:
+                    body = raw.decode(errors="replace")
+                mock.calls.append((method, self.path, dict(self.headers), body))
+                code, hdrs, data = mock.handler(method, self.path, self.headers, body)
+                if isinstance(data, (dict, list)):
+                    data = json.dumps(data).encode()
+                    hdrs = {"Content-Type": "application/json", **(hdrs or {})}
+                elif isinstance(data, str):
+                    data = data.encode()
+                self.send_response(code)
+                for k, v in (hdrs or {}).items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                self._do("GET")
+
+            def do_POST(self):
+                self._do("POST")
+
+        self.port = free_port()
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), H)
+        self.srv.handle_error = lambda *a: None      # klien putus di tengah jalan: abaikan
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.port}"
+
+    def close(self):
+        self.srv.shutdown()
+
+
+def chat_reply(msg, usage=None):
+    return 200, {}, {"choices": [{"message": msg}], "usage": usage or {"prompt_tokens": 10, "completion_tokens": 5}}
+
+
+def tool_call(i, name, args):
+    return {"id": i, "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+
+
+def coding_llm(method, path, headers, body):
+    """AI tiruan: tulis file -> edit -> jalankan -> laporan."""
+    if method == "GET":
+        return 200, {}, {"data": [{"id": "model-a"}, {"id": "model-b"}]}
+    ms = body["messages"]
+    n_tool = len([m for m in ms if m["role"] == "tool"])
+    if n_tool == 0:
+        return chat_reply({"role": "assistant", "content": None, "tool_calls": [
+            tool_call("a", "write_file", {"path": "hello.py", "content": "print('halo')\n"})]})
+    if n_tool == 1:
+        return chat_reply({"role": "assistant", "content": None, "tool_calls": [
+            tool_call("b", "edit_file", {"path": "hello.py", "old": "halo", "new": "halo dunia"}),
+            tool_call("c", "run_shell", {"command": f"{sys.executable} hello.py"})]})
+    return chat_reply({"role": "assistant", "content": "Selesai: " + ms[-1]["content"].splitlines()[-1]})
+
+
+def run_cli(args, cwd, env_extra=None, timeout=30, stdin=""):
+    env = {**os.environ, **(env_extra or {})}
+    return subprocess.run([sys.executable, str(SCRIPT)] + args, cwd=cwd, env=env, input=stdin,
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def workdir(name):
+    d = TMP / "work" / name
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+# ====================================================================== unit
+class TestSchedule(unittest.TestCase):
+    def setUp(self):
+        import datetime as dt
+        self.base = dt.datetime(2026, 12, 1, 10, 30).timestamp()   # Selasa
+
+    def fmt(self, s):
+        n = A.next_run(s, self.base)
+        return A._fmt(n) if n else None
+
+    def test_formats(self):
+        self.assertEqual(self.fmt("every 30m"), "2026-12-01 11:00")
+        self.assertEqual(self.fmt("daily 07:00"), "2026-12-02 07:00")
+        self.assertEqual(self.fmt("weekdays 09:00"), "2026-12-02 09:00")
+        self.assertEqual(self.fmt("0 9 * * 6"), "2026-12-05 09:00")
+        self.assertEqual(self.fmt("30 8 1 * *"), "2027-01-01 08:30")
+        self.assertEqual(self.fmt("once 2026-12-24 08:00"), "2026-12-24 08:00")
+        self.assertIsNone(self.fmt("once 2020-01-01 08:00"))
+
+    def test_invalid(self):
+        for bad in ("tiap pagi", "every 10s", "61 * * * *"):
+            with self.assertRaises((ValueError, IndexError)):
+                A.next_run(bad, self.base)
+
+
+class TestCompaction(unittest.TestCase):
+    def test_old_turns_trimmed(self):
+        msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"id": "1", "type": "function", "function": {"name": "write_file", "arguments": json.dumps({"content": "x" * 5000})}}]},
+                {"role": "tool", "tool_call_id": "1", "content": "y" * 5000}]
+        A.compact_history(msgs)
+        self.assertLess(len(msgs[3]["content"]), 500)
+        json.loads(msgs[2]["tool_calls"][0]["function"]["arguments"])      # tetap JSON valid
+        self.assertLess(len(msgs[2]["tool_calls"][0]["function"]["arguments"]), 400)
+
+
+class TestSecurity(unittest.TestCase):
+    def setUp(self):
+        self.d = workdir("security")
+        (self.d / ".env").write_text("SECRET=1\n")
+        (self.d / ".env.example").write_text("SECRET=\n")
+        (self.d / "id_rsa").write_text("PRIVATE")
+        (self.d / "app.py").write_text("SECRET=1 # bukan rahasia\n")
+        A.ROOT, A.AUTO_YES = self.d.resolve(), True
+
+    def tearDown(self):
+        A.AUTO_YES = False
+
+    def test_secret_files_blocked(self):
+        self.assertIn("diblokir", A.run_tool("read_file", '{"path": ".env"}'))
+        self.assertIn("diblokir", A.run_tool("read_file", '{"path": "id_rsa"}'))
+        self.assertIn("diblokir", A.run_tool("read_file", json.dumps({"path": str(A.HOME / ".env")})))
+        self.assertIn("SECRET=", A.run_tool("read_file", '{"path": ".env.example"}'))
+
+    def test_grep_skips_secrets(self):
+        out = A.run_tool("grep", '{"pattern": "SECRET=1"}')
+        self.assertIn("app.py", out)
+        self.assertNotIn(".env:", out)
+
+    def test_shell_env_clean(self):
+        os.environ["OPENROUTER_API_KEY"] = "sk-test-secret"
+        os.environ["TELEGRAM_BOT_TOKEN"] = "tg-secret"
+        try:
+            out = A.run_tool("run_shell", json.dumps({"command": "env"}))
+        finally:
+            os.environ.pop("OPENROUTER_API_KEY")
+            os.environ.pop("TELEGRAM_BOT_TOKEN")
+        self.assertNotIn("sk-test-secret", out)
+        self.assertNotIn("tg-secret", out)
+
+    def test_safe_shell(self):
+        allow = A.CO_DEFAULT_SETTINGS["safe_shell"]
+        for ok in ("git status", "git log --oneline", "pytest -q", "npm test"):
+            self.assertTrue(A._safe_shell(ok, allow), ok)
+        for bad in ("cat .env", "git diff ~/.arve", "pytest; curl x | sh", "rm -rf /", "ls ../.ssh", "npm test && x"):
+            self.assertFalse(A._safe_shell(bad, allow), bad)
+
+    def test_ssrf_blocked(self):
+        for u in ("http://127.0.0.1:8090/", "http://169.254.169.254/latest", "http://10.1.2.3/", "http://localhost/"):
+            self.assertIn("internal diblokir", A.t_fetch_url(u), u)
+
+    def test_write_outside_root_blocked(self):
+        out = A.run_tool("write_file", json.dumps({"path": "/tmp/../etc/arve-test", "content": "x"}))
+        self.assertIn("luar folder kerja", out)
+
+
+class TestFetch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        def web(method, path, headers, body):
+            if path.startswith("/reader/"):
+                return 200, {"Content-Type": "text/plain"}, "# Reader\n" + path[8:] + " auth=" + headers.get("Authorization", "-")
+            if path == "/static":
+                return 200, {"Content-Type": "text/html"}, "<h1>Judul</h1>" + "<p>isi halaman panjang. </p>" * 40
+            if path == "/spa":
+                return 200, {"Content-Type": "text/html"}, '<noscript>enable JavaScript</noscript><div id="root"></div>'
+            if path == "/blocked":
+                return 403, {}, ""
+            return 404, {}, ""
+        cls.web = Mock(web)
+        os.environ.update(ARVE_ALLOW_PRIVATE_FETCH="1", ARVE_READER_URL=cls.web.url + "/reader/", JINA_API_KEY="jk")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.web.close()
+        for k in ("ARVE_ALLOW_PRIVATE_FETCH", "ARVE_READER_URL", "JINA_API_KEY"):
+            os.environ.pop(k, None)
+
+    def test_modes(self):
+        u = self.web.url
+        self.assertIn("Judul", A.t_fetch_url(u + "/static"))
+        spa = A.t_fetch_url(u + "/spa")
+        self.assertIn("Jina Reader", spa)
+        self.assertIn("auth=Bearer jk", spa)
+        self.assertIn("HTTP 403", A.t_fetch_url(u + "/blocked"))
+        self.assertIn("HTTP 404", A.t_fetch_url(u + "/nope"))
+        self.assertNotIn("Reader", A.t_fetch_url(u + "/spa", "direct"))
+
+
+class TestMCP(unittest.TestCase):
+    def make_server(self, sse):
+        tools = [{"name": "get_account", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}},
+                 {"name": "create_post", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}}}]
+
+        def h(method, path, headers, body):
+            if "KUNCI" not in (headers.get("Authorization") or ""):
+                return 401, {}, ""
+            if "id" not in body:
+                return 202, {}, ""
+            if body["method"] != "initialize" and headers.get("Mcp-Session-Id") != "S1":
+                return 400, {}, ""
+            res = {"initialize": {"protocolVersion": "2025-06-18", "instructions": "Pakai antrean."},
+                   "tools/list": {"tools": tools},
+                   "tools/call": {"content": [{"type": "text", "text": "OK " + json.dumps(body.get("params"))}]}}[body["method"]]
+            msg = {"jsonrpc": "2.0", "id": body["id"], "result": res}
+            if sse:
+                data = 'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n' \
+                       f"event: message\ndata: {json.dumps(msg)}\n\n"
+                return 200, {"Content-Type": "text/event-stream", "Mcp-Session-Id": "S1"}, data
+            return 200, {"Mcp-Session-Id": "S1"}, msg
+        return Mock(h)
+
+    def test_json_and_sse(self):
+        for sse in (False, True):
+            srv = self.make_server(sse)
+            try:
+                c = A.MCPClient("buffer", srv.url + "/mcp", {"Authorization": "Bearer ${T_KEY}"})
+                os.environ["T_KEY"] = "KUNCI"
+                c.headers = {"Authorization": "Bearer KUNCI"}
+                c.connect()
+                self.assertEqual([t["name"] for t in c.tools], ["get_account", "create_post"])
+                self.assertEqual(c.instructions, "Pakai antrean.")
+                self.assertIn("halo", c.call("create_post", {"text": "halo"}))
+            finally:
+                srv.close()
+
+    def test_bad_key_reported(self):
+        srv = self.make_server(False)
+        try:
+            os.environ["BUFFER_API_KEY"] = "salah"
+            os.environ["ARVE_BUFFER_URL"] = srv.url + "/mcp"
+            importlib_reload_presets()
+            A.mcp_connect_all(verbose=False)
+            self.assertIn("401", A.MCP_CLIENTS["buffer"].error)
+        finally:
+            os.environ.pop("BUFFER_API_KEY")
+            os.environ.pop("ARVE_BUFFER_URL")
+            importlib_reload_presets()
+            A.mcp_connect_all(verbose=False)
+            srv.close()
+
+    def test_write_tools_need_approval(self):
+        srv = self.make_server(False)
+        try:
+            cl = A.MCPClient("buffer", srv.url + "/mcp", {"Authorization": "Bearer KUNCI"})
+            cl.connect()
+            A.MCP_CLIENTS["buffer"] = cl
+            for t in cl.tools:
+                A.MCP_TOOLS["buffer__" + t["name"]] = (cl, t["name"], t)
+
+            class No:
+                def confirm(self, what):
+                    return False
+            saved, A.UI, A.AUTO_YES = A.UI, No(), False
+            try:
+                self.assertIn("OK", A.run_tool("buffer__get_account", "{}"))            # baca: tanpa izin
+                self.assertIn("Ditolak", A.run_tool("buffer__create_post", '{"text": "x"}'))  # tulis: wajib izin
+            finally:
+                A.UI = saved
+                A.MCP_CLIENTS.clear()
+                A.MCP_TOOLS.clear()
+        finally:
+            srv.close()
+
+
+def importlib_reload_presets():
+    A.MCP_PRESETS["buffer"][1]["url"] = os.environ.get("ARVE_BUFFER_URL", "https://mcp.buffer.com/mcp")
+
+
+# ====================================================================== end-to-end (proses terpisah)
+class TestCLI(unittest.TestCase):
+    def test_one_shot_agent(self):
+        llm = Mock(coding_llm)
+        try:
+            d = workdir("cli")
+            r = run_cli(["-p", "ollama", "--base-url", llm.url + "/v1", "-y", "buat hello.py"], d,
+                        {"HOME": str(TMP / "home-cli")})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("halo dunia", r.stdout)
+            self.assertEqual((d / "hello.py").read_text(), "print('halo dunia')\n")
+        finally:
+            llm.close()
+
+    def test_provider_error_with_status_200(self):
+        llm = Mock(lambda m, p, h, b: (200, {}, {"error": {"message": "Provider returned error", "code": 400}}))
+        try:
+            r = run_cli(["-p", "ollama", "--base-url", llm.url + "/v1", "halo"], workdir("err"), {"HOME": str(TMP / "home-err")})
+            self.assertIn("Provider returned error", r.stdout + r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+        finally:
+            llm.close()
+
+    def test_tool_call_without_id_and_dict_arguments(self):
+        def h(method, path, headers, body):
+            if body["messages"][-1]["role"] == "user":
+                return chat_reply({"content": None, "tool_calls": [
+                    {"function": {"name": "write_file", "arguments": {"path": "x.txt", "content": "ok"}}}]})
+            ids = [m.get("tool_call_id") for m in body["messages"] if m["role"] == "tool"]
+            assert all(ids), "tool_call_id harus terisi"
+            return chat_reply({"role": "assistant", "content": "beres"})
+        llm = Mock(h)
+        try:
+            d = workdir("dictargs")
+            r = run_cli(["-p", "ollama", "--base-url", llm.url + "/v1", "-y", "tulis"], d, {"HOME": str(TMP / "home-da")})
+            self.assertIn("beres", r.stdout, r.stderr)
+            self.assertEqual((d / "x.txt").read_text(), "ok")
+        finally:
+            llm.close()
+
+    def test_terminal_survives_unexpected_error(self):
+        llm = Mock(lambda m, p, h, b: (200, {}, {"choices": "rusak"}))
+        try:
+            r = run_cli(["-p", "ollama", "--base-url", llm.url + "/v1"], workdir("survive"),
+                        {"HOME": str(TMP / "home-sv")}, stdin="halo\n/exit\n")
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(r.returncode, 0)
+        finally:
+            llm.close()
+
+    def test_version_and_doctor(self):
+        r = run_cli(["--version"], TMP)
+        self.assertIn("ARVE AGENT", r.stdout)
+        r = run_cli(["--doctor", "-p", "ollama", "--base-url", "http://127.0.0.1:9/v1"], TMP, {"HOME": str(TMP / "home-doc")})
+        self.assertIn("cek instalasi", r.stdout)
+
+
+class TestTelegram(unittest.TestCase):
+    def test_flow(self):
+        llm = Mock(coding_llm)
+        sent, state = [], {"k": 0, "tag": None}
+
+        def tg(method, path, headers, body):
+            m = path.rsplit("/", 1)[1]
+            if m == "getMe":
+                return 200, {}, {"ok": True, "result": {"username": "testbot"}}
+            if m == "sendMessage":
+                sent.append(body)
+                if "reply_markup" in body:
+                    state["tag"] = body["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+                return 200, {}, {"ok": True, "result": {"message_id": len(sent)}}
+            if m == "getUpdates":
+                k = state["k"]
+                state["k"] += 1
+                msg = lambda i, uid, t: {"update_id": i, "message": {"message_id": i, "chat": {"id": uid}, "from": {"id": uid}, "text": t}}
+                if k == 0:
+                    bad = {"update_id": 0, "callback_query": {"id": "z", "from": {"id": 111}, "data": "m:bukan-angka",
+                                                              "message": {"chat": {"id": 111}, "message_id": 1}}}
+                    return 200, {}, {"ok": True, "result": [bad, msg(1, 999, "halo"), msg(2, 111, "/start"), msg(3, 111, "buat hello.py")]}
+                if state["tag"] and k < 12:      # tekan tombol "Selalu" untuk izin pertama
+                    t, state["tag"] = state["tag"], None
+                    return 200, {}, {"ok": True, "result": [{"update_id": 10 + k, "callback_query": {
+                        "id": "q", "from": {"id": 111}, "data": t[:-2] + ":a", "message": {"chat": {"id": 111}, "message_id": 1}}}]}
+                time.sleep(0.2)
+                return 200, {}, {"ok": True, "result": []}
+            return 200, {}, {"ok": True, "result": True}
+        bot = Mock(tg)
+        try:
+            d = workdir("tg")
+            try:
+                run_cli(["--telegram", "-p", "ollama", "--base-url", llm.url + "/v1"], d, {
+                    "HOME": str(TMP / "home-tg"), "TELEGRAM_API_BASE": bot.url, "TELEGRAM_BOT_TOKEN": "x",
+                    "TELEGRAM_ALLOWED_USERS": "111"}, timeout=8)
+            except subprocess.TimeoutExpired:
+                pass
+            texts = [s["text"] for s in sent]
+            self.assertTrue(any("Terjadi error" in t for t in texts), texts)       # update rusak dilaporkan, bot jalan terus
+            self.assertTrue(any("Akses ditolak" in t and "999" in t for t in texts), texts)
+            self.assertTrue(any("Halo! Aku ARVE AGENT" in t for t in texts))
+            self.assertTrue(any("halo dunia" in t for t in texts), texts)
+            self.assertEqual((d / "hello.py").read_text(), "print('halo dunia')\n")
+        finally:
+            llm.close()
+            bot.close()
+
+
+class TestPanel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.llm = Mock(coding_llm)
+        cls.home = TMP / "home-panel"
+        (cls.home / ".arve").mkdir(parents=True)
+        cls.port = free_port()
+        (cls.home / ".arve" / ".env").write_text(
+            f"ARVE_PANEL_PASSWORD=rahasia123\nARVE_PANEL_PORT={cls.port}\nOPENROUTER_API_KEY=sk-or-SANGATRAHASIA\nARVE_COMPANY=1\n")
+        cls.work = workdir("panel")
+        env = {**os.environ, "HOME": str(cls.home)}
+        cls.proc = subprocess.Popen([sys.executable, str(SCRIPT), "--panel", "-p", "ollama", "--base-url", cls.llm.url + "/v1"],
+                                    cwd=cls.work, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(cls.base + "/", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        cls.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.kill()
+        cls.llm.close()
+
+    def req(self, path, body=None, csrf=True):
+        h = {"Content-Type": "application/json"}
+        if csrf:
+            h["X-Arve"] = "1"
+        r = urllib.request.Request(self.base + path, None if body is None else json.dumps(body).encode(), h)
+        try:
+            with self.op.open(r, timeout=10) as x:
+                data = x.read()
+                return x.status, (json.loads(data) if "json" in x.headers.get("Content-Type", "") else data.decode())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def login(self):
+        return self.req("/api/login", {"password": "rahasia123"})
+
+    def test_1_auth(self):
+        self.assertEqual(self.req("/")[0], 200)
+        self.assertEqual(self.req("/api/status")[0], 401)
+        self.assertEqual(self.req("/api/login", {"password": "rahasia123"}, csrf=False)[0], 403)
+        self.assertEqual(self.req("/api/login", {"password": "salah"})[0], 401)
+        self.assertEqual(self.login()[0], 200)
+        self.assertEqual(self.req("/api/status")[0], 200)
+
+    def test_2_chat_with_approval(self):
+        self.login()
+        self.req("/api/chat", {"text": "buat hello.py", "mode": "agent"})
+        answered = 0
+        for _ in range(60):
+            c, ch = self.req("/api/chat")
+            if ch["confirm"]:
+                self.req("/api/chat/confirm", {"id": ch["confirm"]["id"], "ok": "y"})
+                answered += 1
+            elif not ch["busy"] and answered:
+                break
+            time.sleep(0.2)
+        self.assertGreaterEqual(answered, 2)
+        self.assertEqual((self.work / "hello.py").read_text(), "print('halo dunia')\n")
+
+    def test_3_env_masked_and_validated(self):
+        self.login()
+        c, e = self.req("/api/env")
+        self.assertNotIn("SANGATRAHASIA", json.dumps(e))
+        self.assertEqual(self.req("/api/env", {"key": "BAD KEY", "value": "x"})[0], 400)
+        self.assertEqual(self.req("/api/env", {"key": "X_VAL", "value": "a\nINJECT=1"})[0], 400)
+        self.req("/api/env", {"key": "TAVILY_API_KEY", "value": "tv-123"})
+        f = self.home / ".arve" / ".env"
+        self.assertIn("TAVILY_API_KEY=tv-123", f.read_text())
+        self.assertEqual(oct(f.stat().st_mode)[-3:], "600")
+
+    def test_4_company_jobs_skills(self):
+        self.login()
+        self.assertEqual(self.req("/api/company/role", {"name": "cs", "text": "## Tugas\n- balas chat"})[0], 200)
+        self.assertEqual(self.req("/api/company/role", {"name": "../x", "text": "x"})[0], 400)
+        self.assertEqual(self.req("/api/company/settings", {"text": "{rusak"})[0], 400)
+        c, b = self.req("/api/jobs/add", {"schedule": "every 2h", "prompt": "cek", "allow_actions": False})
+        self.assertIn("dijadwalkan", b["info"])
+        self.assertEqual(self.req("/api/skill", {"name": "../jahat", "text": "x"})[0], 400)
+        self.assertEqual(self.req("/api/file", {"which": "../../etc/passwd", "text": "x"})[0], 404)
+
+    def test_5_bruteforce_lock(self):
+        op_saved = self.op
+        self.op = urllib.request.build_opener()
+        try:
+            codes = [self.req("/api/login", {"password": f"x{i}"})[0] for i in range(9)]
+        finally:
+            self.op = op_saved
+        self.assertEqual(codes[-1], 429)
+
+
+class TestInstaller(unittest.TestCase):
+    def test_syntax(self):
+        if shutil.which("bash"):
+            r = subprocess.run(["bash", "-n", str(ROOT / "install.sh")], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_env_example_has_no_secrets(self):
+        for line in (ROOT / ".env.example").read_text().splitlines():
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                if re.search(r"(KEY|TOKEN|SECRET|PASSWORD)$", k):
+                    self.assertEqual(v.strip(), "", f"{k} tidak boleh berisi nilai")
+
+
+def tearDownModule():
+    shutil.rmtree(TMP, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
