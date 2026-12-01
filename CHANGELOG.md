@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.2 — Kompatibel dengan router yang streaming (9Router dll.)
+
+- Permintaan ke AI kini menyertakan `stream: false`; bila router tetap membalas streaming (`data: …`), balasan dirakit (teks dan tool call).
+- Balasan kosong / HTML / bukan JSON: pesan jelas berisi cuplikan balasan dan Content-Type, tanpa coba ulang (sebelumnya "Tidak bisa konek …: Expecting value").
+- Daftar model: balasan bukan JSON tidak lagi membuat program berhenti.
+
 ## 1.8.1 — Cepat gagal, tidak tampak macet
 
 - Penyedia AI salah alamat / mati (koneksi ditolak, nama host salah): langsung diberi tahu dengan saran `arve setup`, tanpa coba ulang (sebelumnya 5 percobaan, jeda ±15 detik per pesan).
