@@ -8,15 +8,14 @@ jobs:
   unit:
     name: tests (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    # container resmi Python: semua versi (termasuk 3.9) tersedia
+    container: python:${{ matrix.python }}-slim
     strategy:
       fail-fast: false
       matrix:
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
+      - uses: actions/checkout@v5
       - name: Kompilasi (tanpa dependency)
         run: python -m py_compile arve_agent.py
       - name: Test suite
@@ -27,7 +26,7 @@ jobs:
     name: installer
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Sintaks bash & shellcheck
         run: |
           bash -n install.sh
@@ -36,7 +35,9 @@ jobs:
         run: |
           sudo ARVE_NONINTERACTIVE=1 bash install.sh
           id arve
-          sudo test "$(stat -c '%U %a' /home/arve/.arve/.env)" = "arve 600"
+          test "$(sudo stat -c '%U %a' /home/arve/.arve/.env)" = "arve 600"
+          sudo systemctl is-active arve-agent
+          test "$(ps -o user= -p "$(systemctl show -p MainPID --value arve-agent)")" = "arve"
           arve --version
           sudo arve --version
       - name: Pasang sebagai user biasa
