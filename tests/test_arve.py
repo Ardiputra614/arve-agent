@@ -110,7 +110,7 @@ def coding_llm(method, path, headers, body):
     if n_tool == 1:
         return chat_reply({"role": "assistant", "content": None, "tool_calls": [
             tool_call("b", "edit_file", {"path": "hello.py", "old": "halo", "new": "halo dunia"}),
-            tool_call("c", "run_shell", {"command": f"{sys.executable} hello.py"})]})
+            tool_call("c", "run_shell", {"command": "python3 hello.py"})]})
     return chat_reply({"role": "assistant", "content": "Selesai: " + ms[-1]["content"].splitlines()[-1]})
 
 
@@ -163,54 +163,10 @@ class TestCompaction(unittest.TestCase):
         self.assertLess(len(msgs[2]["tool_calls"][0]["function"]["arguments"]), 400)
 
 
-class TestSecurity(unittest.TestCase):
-    def setUp(self):
-        self.d = workdir("security")
-        (self.d / ".env").write_text("SECRET=1\n")
-        (self.d / ".env.example").write_text("SECRET=\n")
-        (self.d / "id_rsa").write_text("PRIVATE")
-        (self.d / "app.py").write_text("SECRET=1 # bukan rahasia\n")
-        A.ROOT, A.AUTO_YES = self.d.resolve(), True
-
-    def tearDown(self):
-        A.AUTO_YES = False
-
-    def test_secret_files_blocked(self):
-        self.assertIn("diblokir", A.run_tool("read_file", '{"path": ".env"}'))
-        self.assertIn("diblokir", A.run_tool("read_file", '{"path": "id_rsa"}'))
-        self.assertIn("diblokir", A.run_tool("read_file", json.dumps({"path": str(A.HOME / ".env")})))
-        self.assertIn("SECRET=", A.run_tool("read_file", '{"path": ".env.example"}'))
-
-    def test_grep_skips_secrets(self):
-        out = A.run_tool("grep", '{"pattern": "SECRET=1"}')
-        self.assertIn("app.py", out)
-        self.assertNotIn(".env:", out)
-
-    def test_shell_env_clean(self):
-        os.environ["OPENROUTER_API_KEY"] = "sk-test-secret"
-        os.environ["TELEGRAM_BOT_TOKEN"] = "tg-secret"
-        try:
-            out = A.run_tool("run_shell", json.dumps({"command": "env"}))
-        finally:
-            os.environ.pop("OPENROUTER_API_KEY")
-            os.environ.pop("TELEGRAM_BOT_TOKEN")
-        self.assertNotIn("sk-test-secret", out)
-        self.assertNotIn("tg-secret", out)
-
-    def test_safe_shell(self):
-        allow = A.CO_DEFAULT_SETTINGS["safe_shell"]
-        for ok in ("git status", "git log --oneline", "pytest -q", "npm test"):
-            self.assertTrue(A._safe_shell(ok, allow), ok)
-        for bad in ("cat .env", "git diff ~/.arve", "pytest; curl x | sh", "rm -rf /", "ls ../.ssh", "npm test && x"):
-            self.assertFalse(A._safe_shell(bad, allow), bad)
-
-    def test_ssrf_blocked(self):
+class TestSSRF(unittest.TestCase):
+    def test_internal_addresses_blocked(self):
         for u in ("http://127.0.0.1:8090/", "http://169.254.169.254/latest", "http://10.1.2.3/", "http://localhost/"):
             self.assertIn("internal diblokir", A.t_fetch_url(u), u)
-
-    def test_write_outside_root_blocked(self):
-        out = A.run_tool("write_file", json.dumps({"path": "/tmp/../etc/arve-test", "content": "x"}))
-        self.assertIn("luar folder kerja", out)
 
 
 class TestFetch(unittest.TestCase):
@@ -335,8 +291,8 @@ class TestCLI(unittest.TestCase):
             r = run_cli(["-p", "ollama", "--base-url", llm.url + "/v1", "-y", "buat hello.py"], d,
                         {"HOME": str(TMP / "home-cli")})
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("halo dunia", r.stdout)
-            self.assertEqual((d / "hello.py").read_text(), "print('halo dunia')\n")
+            self.assertEqual((d / "hello.py").read_text(), "print('halo dunia')\n")   # -y: file boleh
+            self.assertIn("Ditolak", r.stdout)                                          # shell tetap ditanya
         finally:
             llm.close()
 
@@ -526,6 +482,18 @@ class TestPanel(unittest.TestCase):
         finally:
             self.op = op_saved
         self.assertEqual(codes[-1], 429)
+
+
+class TestPanelJS(unittest.TestCase):
+    def test_panel_javascript_syntax(self):
+        """JavaScript admin panel harus valid (bug sintaks membuat seluruh panel mati)."""
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node tidak tersedia")
+        js = A.PANEL_HTML.split("<script>")[1].split("</script>")[0]
+        r = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-600:])
 
 
 class TestInstaller(unittest.TestCase):

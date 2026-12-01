@@ -193,7 +193,35 @@ sudo systemctl restart arve-agent       # restart setelah mengubah .env
 - "Riset 5 aplikasi kasir UMKM terpopuler dan bandingkan fiturnya"
 - "Buat 3 draf caption Instagram tentang stok barang"
 
-Setiap kali agent ingin menulis file, menjalankan perintah, atau memposting, muncul tombol **✅ Izinkan / ❌ Tolak / ♾ Selalu**.
+Setiap kali agent ingin menulis file, menjalankan perintah, atau memposting, muncul tombol **✅ Izinkan / ❌ Tolak**. Persetujuan hanya berlaku untuk aksi itu saja.
+Khusus menulis atau mengedit file, ada tombol **📁 File 10 mnt**. Tombol ini mengizinkan penulisan file di folder yang sama selama 10 menit, sedangkan shell dan posting tetap ditanya satu per satu.
+
+### Konfigurasi Telegram
+1. Chat **@BotFather**, kirim `/newbot`, lalu ikuti langkahnya dan salin **token** yang diberikan.
+2. Chat **@userinfobot** untuk mengetahui **ID Telegram**-mu.
+3. Isi di `~/.arve/.env`:
+   ```
+   TELEGRAM_BOT_TOKEN=123456:ABC...
+   TELEGRAM_ALLOWED_USERS=123456789          # pisahkan koma untuk beberapa orang
+   ```
+4. Restart dengan `sudo systemctl restart arve-agent`, lalu kirim `/start` ke bot-mu.
+5. **Satu token hanya boleh dipakai satu proses.** Kalau token yang sama dipakai bot lain (OpenClaw/Hermes), keduanya akan saling berebut pesan. Buat bot baru khusus untuk ARVE AGENT.
+
+Orang lain yang mencoba memakai bot akan ditolak, dan ID mereka dicatat di log.
+
+### Coding dengan Claude CLI (hanya saat diminta)
+ARVE AGENT bisa menyerahkan pekerjaan coding besar ke **Claude CLI** (Claude Code). Claude CLI hanya dipakai kalau kamu memintanya.
+1. Pasang sekali di server, sebagai user agent:
+   ```bash
+   sudo npm install -g @anthropic-ai/claude-code
+   sudo -u arve -H claude            # login sekali (ikuti petunjuk), lalu keluar
+   ```
+2. Pakai:
+   - `/claude tambahkan validasi email di form daftar`, atau
+   - tulis "pakai claude untuk …" di chat biasa. Tool Claude hanya muncul kalau kamu menyebut "claude".
+3. Setiap kali dijalankan, kamu akan diminta izin.
+   - Claude CLI berjalan di folder kerja dengan mode `acceptEdits`: boleh mengedit file di folder itu, tapi perintah shell ditolak.
+   - Batas waktunya 30 menit (`ARVE_CLAUDE_TIMEOUT`). Model bisa diatur dengan `ARVE_CLAUDE_MODEL`.
 
 **Lewat terminal:**
 ```bash
@@ -235,7 +263,8 @@ CEO memecah tujuan menjadi tugas, mendelegasikannya ke divisi, mencatatnya di pa
    /role riset model google/gemini-2.5-flash
    /role marketing model deepseek/deepseek-chat
    ```
-   Divisi coding juga bisa diarahkan ke repo: `/role coding workdir /root/proyek-app`
+   Divisi coding juga bisa diarahkan ke repo di workspace yang diizinkan, misalnya `/role coding workdir /home/arve/proyek-app`.
+   Folder itu harus tercantum di `ARVE_WORKSPACES` di `.env`.
 4. **Coba sekali:** `/company run`
 5. **Aktifkan siklus harian:** `/company start daily 08:00`
 
@@ -244,7 +273,14 @@ Saat siklus otomatis berjalan, aksi yang aman langsung dikerjakan: menulis file 
 Aksi berisiko (memposting, mengirim, deploy, `git push`, atau perintah yang tidak dikenal) masuk **antrean persetujuan**. Kamu akan menerima tombol ✅/❌ di Telegram.
 Kalau disetujui, aksi dijalankan **persis** seperti yang kamu lihat.
 
-Daftar aksi yang boleh tanpa izin bisa diubah di `~/.arve/company/settings.json` (`auto_allow`, `safe_shell`).
+- **Tool per divisi:** baris `tools:` di file divisi, berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`.
+  - CEO secara default **tidak bisa** menulis file atau menjalankan shell. Tugasnya membaca, riset, dan mendelegasikan.
+- **Workspace per divisi:** setiap divisi bekerja di folder sendiri, `workspace/divisi/<nama>`.
+- **Aksi tanpa izin:** bisa diatur di `~/.arve/company/settings.json` (`auto_allow`).
+  - Shell, Claude CLI, jadwal, dan skill **tidak bisa** dimasukkan ke `auto_allow`.
+  - Perintah tes/lint/`git status` hanya jalan otomatis kalau sandbox bubblewrap aktif.
+
+Detail lengkap ada di [SECURITY.md](SECURITY.md).
 
 ### File perusahaan (`~/.arve/company/`)
 | File | Isi |
@@ -265,7 +301,7 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Hala
 | Halaman | Isi |
 |---|---|
 | 📊 Dashboard | model aktif, token hari ini, jadwal, tugas, persetujuan, laporan terbaru, status integrasi |
-| 💬 Chat | chat dengan agent biasa atau **CEO**, dengan tombol ✅/❌/♾ untuk setiap izin |
+| 💬 Chat | chat dengan agent biasa atau **CEO**, dengan tombol ✅/❌ (dan 📁 File 10 mnt untuk tulis file) di setiap izin |
 | 🏢 Perusahaan | edit profil & deskripsi tiap divisi, tambah/hapus divisi, jalankan siklus, atur jadwal siklus, izin otomatis |
 | 📋 Tugas | papan tugas: tambah, ubah status, beri catatan, hapus |
 | ⏸ Persetujuan | setujui/tolak aksi berisiko, beserta riwayatnya |
@@ -273,7 +309,7 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Hala
 | 🧩 Skill | lihat, edit, buat, hapus skill |
 | 🧠 Model | cari & ganti model / provider |
 | 📜 Aturan & Memori | edit `AGENTS.md` global, memori, `mcp.json` |
-| ⚙️ Konfigurasi | edit `.env` (nilai rahasia disamarkan), auto-setuju, tombol **Restart** |
+| ⚙️ Konfigurasi | edit `.env` (nilai rahasia disamarkan), izin file 10 menit, mode perusahaan, tombol **Restart** |
 | 🗒 Log | aktivitas, log perusahaan, log tiap jadwal, pemakaian token |
 
 **Menyalakan:** isi `ARVE_PANEL_PASSWORD` (minimal 8 karakter) di `.env`. Pemasang menanyakannya. Panel ikut berjalan di dalam service yang sama, dan hanya memakai beberapa MB RAM.
@@ -317,7 +353,9 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 | `0 9 * * 1` | cron (Senin 09:00) |
 
 - Laporan dikirim ke Telegram dan disimpan di `~/.arve/logs/`.
-- Secara default tugas **baca-saja**. Kalau tugas perlu menulis atau menjalankan perintah, bot meminta persetujuanmu saat tugas dibuat.
+- Secara default tugas **baca-saja**. Izin yang bisa diberikan per tugas: **tulis file** di workspace, dan **shell** (hanya bila sandbox aktif). Izin ini disetujui saat tugas dibuat.
+- Aksi lain, misalnya memposting ke Buffer atau mengirim email, **masuk antrean persetujuan** (`/approvals`). Agent tidak langsung menjalankannya.
+- Tugas tidak bisa membuat, menghapus, atau mengubah tugas lain. Maksimal 20 tugas aktif.
 - Perintah: `/jobs` (daftar), `/deljob 3` (hapus), `/runjob 3` (jalankan sekarang).
 
 ---
@@ -376,7 +414,8 @@ Yang bisa kamu lakukan:
 | `/models [kata\|nomor\|provider]` | lihat / cari / ganti model |
 | `/model <id>` | pakai nama model persis |
 | `/reset` | mulai percakapan baru |
-| `/yes` | auto-setuju semua aksi (hati-hati) |
+| `/yes` | izin tulis/edit file 10 menit di folder ini (shell & integrasi tetap ditanya) |
+| `/claude <tugas>` | kerjakan tugas coding dengan Claude CLI (dengan izin) |
 | `/skills`, `/memory`, `/rules` | lihat skill, memori, aturan aktif |
 | `/jobs`, `/deljob N`, `/runjob N` | tugas terjadwal |
 | `/company [run\|start J\|stop\|profil T]` | mode perusahaan *(butuh `ARVE_COMPANY=1`)* |
@@ -388,25 +427,35 @@ Yang bisa kamu lakukan:
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |
 | `/mcp [reload]` | status integrasi |
 
-Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y`.
+Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--backup [FILE]`, `--restore FILE`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y` (izinkan tulis file saja; shell tetap ditanya).
 
 ---
 
 ## 12. Update, backup, uninstall
 
-**Update** (setelah kamu push versi baru ke GitHub):
-```bash
-arve update
-```
-Perintah ini menarik kode terbaru, memasangnya ulang, dan me-restart service. Konfigurasi dan data tetap aman, dan tidak ada pertanyaan.
-Untuk repo private: `GITHUB_TOKEN=github_pat_xxx arve update`.
-Kalau kamu memasang dari zip: ekstrak versi baru, lalu jalankan `bash install.sh`.
+**Prosedur update yang aman:**
+1. Pastikan tab **Actions** di GitHub hijau untuk commit terbaru. Jangan update dari commit yang tesnya merah.
+2. Backup dulu: `sudo -u arve -H arve --backup ~/arve-sebelum-update.tgz`
+3. Update: `sudo arve update`. Perintah ini menarik kode, memasang ulang, dan me-restart service. Konfigurasi dan data tidak disentuh.
+4. Cek: `sudo arve --doctor`, lalu `/start` di Telegram.
+5. Kalau ada masalah, kembali ke versi sebelumnya:
+   ```bash
+   cd ~/.arve-src && git log --oneline -5            # pilih commit sebelumnya
+   git checkout <commit> && sudo bash install.sh
+   sudo -u arve -H arve --restore ~/arve-sebelum-update.tgz   # bila data ikut rusak
+   ```
+Untuk repo private: `GITHUB_TOKEN=github_pat_xxx arve update`. Kalau kamu memasang dari zip: ekstrak versi baru, lalu jalankan `bash install.sh`.
 
-**Backup** (semua data ada di `~/.arve`):
+**Backup & pemulihan** (semua data ada di `~/.arve`: konfigurasi, skill, memori, jadwal, perusahaan):
 ```bash
-tar czf arve-backup-$(date +%F).tgz -C ~ .arve                  # dipasang sebagai user biasa
-sudo tar czf arve-backup-$(date +%F).tgz -C /home/arve .arve    # dipasang sebagai root
+sudo -u arve -H arve --backup /home/arve/backup-$(date +%F).tgz     # file berizin 600, berisi API key
+sudo -u arve -H arve --restore /home/arve/backup-2026-12-01.tgz     # data lama dipindah ke ~/.arve.bak-…
+sudo systemctl restart arve-agent
 ```
+- **Isi arsip divalidasi saat restore:** arsip dengan path absolut, `..`, symlink, atau device ditolak.
+- **Data lama tidak dihapus:** data sebelumnya dipindahkan ke `~/.arve.bak-…`, jadi tidak ada yang hilang.
+- **Teruji otomatis:** backup dan restore diuji di CI.
+- **Backup rutin:** contoh crontab root, `0 3 * * * sudo -u arve -H arve --backup /home/arve/backup-$(date +\%u).tgz` (menyimpan 7 hari).
 
 **Uninstall:**
 ```bash
@@ -435,7 +484,10 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 | Tugas otomatis tidak jalan | cek `/usage` (batas harian habis?) dan `/jobs` |
 | Agent "File rahasia diblokir" | memang disengaja; isi nilai yang dibutuhkan langsung di chat, atau set `ARVE_ALLOW_SECRET_READ=1` (tidak disarankan) |
 | `fetch_url` "alamat internal diblokir" | disengaja (anti-SSRF); untuk server di jaringanmu sendiri set `ARVE_ALLOW_PRIVATE_FETCH=1` |
-| Divisi coding tidak bisa membuka repo di `/root/...` | pindahkan repo ke `/home/arve/` (lihat bagian 14) |
+| Divisi coding tidak bisa membuka repo di `/root/...` | pindahkan repo ke `/home/arve/` dan cantumkan di `ARVE_WORKSPACES` (lihat bagian 14) |
+| "Di luar workspace yang diizinkan" | disengaja; tambahkan folder ke `ARVE_WORKSPACES` (dipisah `:`) bila memang boleh |
+| "Program '…' tidak ada di allowlist" | disengaja; tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2` |
+| Doctor: "Sandbox shell TIDAK aktif" | `sudo apt install bubblewrap`. Di Ubuntu 24.04+ kalau `bwrap --ro-bind / / true` gagal karena AppArmor: `echo 'kernel.apparmor_restrict_unprivileged_userns=0' \| sudo tee /etc/sysctl.d/60-userns.conf && sudo sysctl --system` (pertimbangkan dampaknya di servermu) |
 | `systemctl --user` error "Failed to connect to bus" | jalankan install sebagai root, atau `sudo loginctl enable-linger $USER` lalu login ulang |
 | `arve: command not found` | `source ~/.bashrc`, atau pakai `python3 ~/arve-agent/arve_agent.py` |
 
@@ -443,27 +495,41 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 
 ## 14. Keamanan
 
-**Perlindungan bawaan:**
-- **User khusus:** kalau dipasang sebagai root, agent berjalan sebagai user `arve` (bukan root), dengan hardening systemd: `NoNewPrivileges`, `ProtectSystem=full`, dan `PrivateTmp`.
-  Perintah `arve` yang dijalankan root otomatis pindah ke user itu. Kalau terpaksa jalan sebagai root: `ARVE_RUN_AS_ROOT=1` saat instalasi (tidak disarankan).
-- **File rahasia tidak bisa dibaca agent:** `.env` (kecuali `.env.example`), `*.pem`, `*.key`, `id_rsa`, `~/.ssh`, `~/.aws`, `.netrc`, `.git-credentials`.
-- **API key & token tidak diwariskan** ke perintah shell yang dijalankan agent, jadi skrip atau tes tidak bisa membocorkannya.
-- **Alamat internal diblokir di `fetch_url`:** localhost, jaringan privat, dan metadata cloud `169.254.169.254`.
-- **Daftar perintah aman** (`safe_shell`) di mode perusahaan tidak memuat perintah baca file. Perintah yang menyebut `.env`, `.arve`, `.ssh`, `/etc/`, `~`, atau memakai `; & | $ < >` selalu butuh izin.
+Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandbox, systemd) ada di **[SECURITY.md](SECURITY.md)**, dan laporan audit di **[AUDIT.md](AUDIT.md)**.
 
-**Proyek untuk divisi Coding** taruh di home user agent supaya bisa diakses:
+- **Bukan root:** agent berjalan sebagai user khusus `arve`.
+  - Seluruh sistem read-only kecuali `/home/arve`.
+  - `/var/www`, `/srv`, dan `/root` tidak terlihat.
+  - RAM dibatasi 1 GB, CPU 1 core, dan prioritasnya rendah, jadi layanan produksi selalu didahulukan.
+- **File:** agent hanya bisa membaca dan menulis di workspace yang diizinkan.
+  - Symlink yang keluar ditolak.
+  - `.env`, kunci, kredensial, data agent (`~/.arve`), dan folder `.git/` dilindungi.
+- **Shell:** tanpa `shell=True`, hanya program di allowlist, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
+  - Setiap perintah shell **selalu** minta izin.
+- **Tidak ada auto-approve global.** Izin sementara hanya berlaku untuk menulis file, di satu folder, selama 10 menit.
+- **Otomatis (jadwal & perusahaan):** aksi di luar izin masuk antrean persetujuan. Antrean ini kedaluwarsa dalam 24 jam.
+
+**Repo untuk divisi Coding** taruh di home user agent, lalu izinkan foldernya:
 ```bash
-sudo -u arve git clone git@github.com:kamu/proyek.git /home/arve/proyek
+sudo -u arve -H git clone git@github.com:kamu/proyek.git /home/arve/proyek
+# di /home/arve/.arve/.env:
+ARVE_WORKSPACES=/home/arve/proyek
 /role coding workdir /home/arve/proyek
 ```
-Untuk `git push`, buat SSH key khusus untuk user `arve`: `sudo -u arve ssh-keygen -t ed25519`, lalu daftarkan sebagai *deploy key* di repo.
+Untuk `git push`, buat SSH key khusus untuk user `arve` (`sudo -u arve ssh-keygen -t ed25519`) dan daftarkan sebagai *deploy key*. Agent sendiri tidak bisa membaca kunci itu, tapi git bisa memakainya.
+
+**Memasang di VPS yang juga menjalankan layanan produksi:**
+- Pasang sebagai instalasi terpisah (`sudo bash install.sh`). Pemasang **tidak** menyentuh layanan lain, `/var/www`, Nginx, OpenClaw, Hermes, atau 9Router.
+- Gunakan bot Telegram **baru**; jangan memakai token bot yang sudah dipakai agent lain.
+- Jangan masukkan direktori produksi ke `ARVE_WORKSPACES`.
+- Cek setelah pasang:
+  - `sudo -u arve ls /var/www` harus gagal.
+  - `systemctl show arve-agent -p MemoryMax,CPUQuotaPerSecUSec` harus menampilkan batasnya.
 
 **Yang tetap jadi tanggung jawabmu:**
-- Isi **`TELEGRAM_ALLOWED_USERS`**. Bot bisa menjalankan perintah di server, jadi jangan biarkan orang lain memakainya.
-- File `~/.arve/.env` berisi semua key. Biarkan izinnya 600 dan **jangan** di-commit ke Git.
-- Pakai `/yes` (auto-setuju) hanya sementara.
-- Agent hanya boleh menulis di folder kerjanya. Perintah shell tetap minta izin, kecuali yang sudah kamu masukkan ke daftar aman.
-- Sebaiknya jalankan di VPS khusus, bukan di server produksi yang berisi data penting.
+- Isi **`TELEGRAM_ALLOWED_USERS`**.
+- Biarkan `~/.arve/.env` berizin 600, dan jangan di-commit.
+- Jangan buka admin panel ke internet tanpa HTTPS atau jaringan privat.
 
 ---
 

@@ -1,0 +1,124 @@
+# Laporan Audit Keamanan — ARVE AGENT
+
+- **Versi yang diaudit:** 1.3.1 (commit `2ae4f27`)
+- **Versi hasil perbaikan:** 1.4.0
+- **Metode:**
+  - Pemeriksaan kode baris demi baris pada `arve_agent.py`, `install.sh`, dan unit systemd.
+  - Pemeriksaan statis (nama tak terdefinisi, kecocokan skema tool).
+  - Proof-of-concept (PoC) untuk setiap temuan berat.
+  - Tes regresi otomatis.
+- **Bukan:** penetration test eksternal atau audit pihak ketiga.
+
+## Ringkasan
+
+| Severity | Jumlah | Status di 1.4.0 |
+|---|---|---|
+| Critical | 2 | diperbaiki |
+| High | 6 | diperbaiki |
+| Medium | 7 | diperbaiki |
+| Low | 4 | 3 diperbaiki, 1 diterima (didokumentasikan) |
+
+---
+
+## Critical
+
+### C1. Agent bisa mengubah "pusat kendalinya" sendiri → semua approval bisa dilewati
+Kalau folder kerja berisi `~/.arve` (misalnya agent dijalankan dari home), tool tulis bisa mengubah data kendali agent:
+- `jobs.json`, sehingga bisa membuat tugas terjadwal dengan izin aksi.
+- `company/settings.json`, sehingga bisa menambah `run_shell` ke `auto_allow`.
+- `AGENTS.md`, `memory.md`, dan file divisi.
+
+Pada instalasi user biasa, agent juga bisa menimpa program `arve_agent.py` miliknya sendiri. Di mode perusahaan, `write_file` termasuk `auto_allow`, jadi hal ini bisa terjadi **tanpa persetujuan**.
+
+- **PoC:** `_path(".arve/jobs.json", write=True)` diterima ketika folder kerja = home.
+- **Perbaikan:** satu validator path untuk semua operasi. Data agent (`~/.arve`) dan folder program selalu diblokir untuk baca maupun tulis lewat tool. Folder `.git/` juga diblokir untuk ditulis, karena hook git bisa berisi kode.
+
+### C2. Perintah "aman" bisa menulis di luar workspace
+Daftar `safe_shell` (dijalankan tanpa izin di mode perusahaan) mencocokkan awalan teks.
+
+- **PoC:** `git diff --output=../arve-agent/arve_agent.py` lolos pengecekan dan menulis file di luar workspace. Ini sudah dicoba manual: file `poc.txt` tertulis di luar folder kerja.
+- **Varian lain:**
+  - `git -c core.sshCommand=…` dan alias git `!cmd` bisa menjalankan perintah apa pun.
+  - Hook di `.git/hooks` yang ditulis agent ikut tereksekusi saat `git commit`.
+  - `pytest` menjalankan `conftest.py` tulisan agent.
+- **Perbaikan:**
+  - Shell tanpa `shell=True`. Perintah dipecah menjadi argumen, ada allowlist program, dan operator shell (`; | & > <` serta substitusi) ditolak.
+  - Semua argumen yang berupa path divalidasi. `git -c`, `--upload-pack`, dan sejenisnya diblokir.
+  - Ada batas waktu, ukuran output, CPU, dan ukuran file.
+  - **Shell tanpa izin hanya diizinkan bila sandbox bubblewrap aktif.** Di dalam sandbox, hanya folder kerja yang bisa ditulis, dan `/home`, `/root`, `/var/www`, serta `/srv` tidak terlihat. Tanpa sandbox, **setiap** perintah shell wajib disetujui.
+
+## High
+
+### H1. Baca file tidak dibatasi ke workspace
+Sebelumnya, pembatasan baca hanya berupa daftar nama file rahasia. File lain di server tetap bisa dibaca, termasuk konfigurasi proyek produksi.
+
+- **PoC:** `read_file("/…/var/www/projects/arvepos/config.php")` berhasil.
+- **Perbaikan:**
+  - Baca dan tulis memakai validator yang sama: harus di dalam workspace yang diizinkan, yaitu folder kerja plus `ARVE_WORKSPACES`.
+  - Symlink di-resolve dulu, sehingga symlink yang mengarah keluar ditolak.
+  - `/etc`, `/root`, `/var/www`, `/srv`, `/var/lib`, `/usr`, `/boot`, `/proc`, `/sys`, dan `/opt` selalu ditolak.
+
+### H2. Shell dijalankan dengan `shell=True` tanpa batas sumber daya
+- **Perbaikan:** lihat C2. Ditambah `RLIMIT_CPU`, `RLIMIT_FSIZE`, dan `RLIMIT_CORE`, process group yang dibunuh saat timeout, serta output dibatasi.
+
+### H3. Auto-approve global
+`/yes`, tombol "♾ Selalu", flag `-y`, dan toggle "Auto-setuju" di panel mematikan **semua** persetujuan, termasuk shell dan posting MCP, tanpa batas waktu.
+
+- **Perbaikan:**
+  - Auto-approve global dihapus.
+  - Penggantinya izin sementara: **hanya untuk tool file, hanya di folder kerja yang sama, dan berlaku 10 menit**.
+  - Shell, integrasi MCP yang menulis, Claude CLI, jadwal, dan skill selalu minta izin per aksi.
+
+### H4. Tugas terjadwal dengan `allow_actions` menyetujui semuanya
+Termasuk posting ke media sosial lewat MCP, membuat tugas baru, dan menyimpan skill.
+
+- **Perbaikan:**
+  - Izin per tugas yang granular: `write` (tulis file di workspace) dan `shell` (hanya bila sandbox aktif).
+  - Aksi lain, termasuk MCP yang menulis, masuk antrean persetujuan.
+  - Tugas tidak bisa membuat, menghapus, atau mengubah tugas lain maupun skill.
+  - Maksimal 20 tugas aktif.
+
+### H5. `readOnlyHint` dari server MCP dipercaya mentah
+Server MCP pihak luar bisa menandai tool penulis (misalnya `create_post`) sebagai "read-only", sehingga tool itu lolos tanpa izin.
+
+- **Perbaikan:**
+  - Tool hanya dianggap read-only kalau server menandainya read-only **dan** namanya berpola baca (`get_`, `list_`, `search` …), atau terdaftar di `readonly_tools` milik pemilik.
+  - Deskripsi dan instruksi dari server ditandai sebagai teks tidak tepercaya.
+
+### H6. Service systemd belum melindungi layanan produksi
+Dengan `ProtectSystem=full`, agent masih bisa menulis ke semua lokasi yang bisa ditulis user-nya, dan tidak ada batas RAM/CPU, sehingga bisa mengganggu ARVEPoS, Lirasa, 9Router, dan WA Gateway.
+
+- **Perbaikan:**
+  - `ProtectSystem=strict` dengan `ReadWritePaths` hanya home user agent.
+  - `InaccessiblePaths` untuk `/var/www`, `/srv`, dan `/root`.
+  - `MemoryMax` 1G, `CPUQuota` 100%, `TasksMax` 128.
+  - Prioritas rendah (`Nice=10`, `IOSchedulingClass=idle`), sehingga produksi selalu didahulukan.
+
+## Medium
+
+| # | Temuan | Perbaikan |
+|---|---|---|
+| M1 | Antrean persetujuan tidak kedaluwarsa, sehingga aksi lama bisa disetujui berhari-hari kemudian | Kedaluwarsa 24 jam (`ARVE_APPROVAL_TTL_HOURS`) |
+| M2 | `delete_task` tanpa izin; `remember` tanpa batas, sehingga memori bisa diracuni prompt injection | `delete_task` wajib izin; catatan memori maks. 300 karakter dan ditandai sebagai data, bukan perintah |
+| M3 | Panel belum memeriksa header `Host` (DNS rebinding) dan cookie belum `Secure` di HTTPS | Allowlist Host (`localhost`, `127.0.0.1`, `ARVE_PANEL_HOSTNAMES`); `Secure` otomatis bila HTTPS/`X-Forwarded-Proto: https` |
+| M4 | `workdir` divisi dan `cwd` tugas bisa menunjuk ke direktori produksi | Harus berada di workspace yang diizinkan; kalau tidak, dipakai `workspace/divisi/<nama>` |
+| M5 | CEO punya semua tool, dan semua divisi berbagi satu workspace | Izin tool per divisi (`tools:`); CEO hanya baca, web, memori, dan delegasi; workspace terpisah per divisi |
+| M6 | Deskripsi tool MCP disuntikkan ke prompt tanpa label | Diberi label "tidak tepercaya" |
+| M7 | Approval tidak menampilkan folder kerja dan dampaknya | Pesan izin memuat aksi, folder, status sandbox, jaringan, dan tingkat risiko |
+
+## Low
+
+| # | Temuan | Status |
+|---|---|---|
+| L1 | Pembersih env menghapus `GIT_CONFIG_KEY_*` tapi tidak `GIT_CONFIG_COUNT`, sehingga git rusak di lingkungan tertentu | diperbaiki (semua `GIT_CONFIG_*` dibuang bersamaan) |
+| L2 | `/role <nama> <kunci> <nilai>` bisa menyisipkan baris baru ke frontmatter (hanya pemilik) | diperbaiki (baris baru ditolak) |
+| L3 | Tidak ada batas jumlah tugas terjadwal | diperbaiki (maks. 20 aktif) |
+| L4 | `fetch_url`: celah TOCTOU DNS rebinding antara pengecekan IP dan koneksi | **diterima**, karena risikonya kecil setelah H6 dan sandbox. Didokumentasikan di SECURITY.md |
+
+## Di luar cakupan / risiko yang diterima
+- **Instalasi `curl | bash`:** mempercayai repo GitHub pemilik. Dokumentasi menyarankan memeriksa script sebelum menjalankannya.
+- **Tanpa sandbox:** kalau bubblewrap tidak tersedia, keamanan shell bergantung pada persetujuan manusia per perintah dan pembatasan systemd. `arve --doctor` akan memperingatkan.
+- **Prompt injection dari web:** konten web bisa mencoba memengaruhi agent. Mitigasinya adalah semua aksi berisiko melewati approval dan sandbox. Risiko ini tidak bisa dihilangkan sepenuhnya.
+
+## Hasil pengujian & penilaian kesiapan
+Lihat bagian akhir `CHANGELOG.md` (1.4.0) untuk hasil tes dan pengukuran sumber daya.

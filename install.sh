@@ -128,6 +128,18 @@ else
   ok "$(git --version)"
 fi
 
+# sandbox untuk perintah shell agent (bubblewrap): ringan, tanpa daemon
+if ! command -v bwrap >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; }; then
+    $SUDO apt-get install -y -qq bubblewrap >/dev/null 2>&1 && ok "bubblewrap (sandbox shell) terpasang" \
+      || warn "bubblewrap gagal dipasang: setiap perintah shell agent akan selalu minta izin"
+  else
+    warn "bubblewrap belum ada (sudo apt install bubblewrap): perintah shell agent akan selalu minta izin"
+  fi
+else
+  ok "bubblewrap (sandbox shell) tersedia"
+fi
+
 # ---------------------------------------------------------------- 2. salin program
 step "2/6 Pasang program ke $APP_DIR"
 if [ "$SEP_USER" = "1" ]; then
