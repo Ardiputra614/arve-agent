@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0 — Penyedia AI "URL sendiri" (custom), mis. 9Router
+
+- Penyedia baru `custom`: endpoint apa pun yang kompatibel OpenAI (9Router, LiteLLM, vLLM, LM Studio, proxy). Isi `ARVE_BASE_URL`, `ARVE_API_KEY` (opsional), `ARVE_MODEL` (opsional: kosong = model pertama dari endpoint).
+- Installer: pilihan nomor 8 "URL sendiri"; tanpa tanya lewat `ARVE_PROVIDER=custom ARVE_BASE_URL=... ARVE_MODEL=... bash install.sh`. URL divalidasi sebelum ada yang diubah.
+- `/models custom` dan panel admin bisa memilih penyedia custom; `ARVE_API_KEY` bisa diisi lewat panel.
+- Key penyedia lain tidak dikirim ke URL custom.
+- Tes: 5 tes baru (`TestCustomProvider`), CI installer menguji konfigurasi tanpa tanya dan penolakan URL tidak valid.
+
 ## 1.6.0 — Akses penuh gaya Hermes (opt-in, tanpa root)
 
 - `ARVE_FULL_ACCESS=1`: agent bisa menyentuh semua yang bisa diakses user OS-nya, seperti Hermes. Dipasang dengan `sudo ARVE_FULL_ACCESS=1 bash install.sh`, agent berjalan sebagai user yang menjalankan sudo (bukan user khusus `arve`).
