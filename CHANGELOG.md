@@ -53,8 +53,8 @@ Perbaikan atas temuan di [AUDIT.md](AUDIT.md). Detail kebijakan keamanan ada di 
 ### Pengujian (dijalankan, bukan diasumsikan)
 | Pengujian | Hasil |
 |---|---|
-| Test suite (63 tes: fungsional + 42 keamanan), Python 3.13 | ✅ lolos (1 dilewati: sandbox, karena bubblewrap tidak ada di mesin uji lokal) |
-| Test suite yang sama, Python 3.9 | ✅ lolos |
+| Test suite (63 tes: 22 fungsional + 41 keamanan), Python 3.13 | ✅ lolos (1 dilewati: sandbox, karena bubblewrap tidak ada di mesin uji lokal) |
+| Test suite yang sama, Python 3.9–3.12 (GitHub Actions + lokal) | ✅ lolos |
 | Uji keamanan: path traversal, symlink, file rahasia, data agent, `.git` | ✅ |
 | Uji injeksi perintah, allowlist, opsi git, argumen path, env bersih, timeout, batas output | ✅ |
 | Uji approval tidak bisa dilewati (izin sementara, kedaluwarsa, antrean persis & sekali pakai) | ✅ |
@@ -65,8 +65,8 @@ Perbaikan atas temuan di [AUDIT.md](AUDIT.md). Detail kebijakan keamanan ada di 
 | Uji backup/restore (round-trip, izin file, 5 jenis arsip berbahaya ditolak) | ✅ |
 | Uji Claude CLI (dengan izin, di workspace, tanpa API key lain, tersembunyi kecuali diminta) | ✅ (CLI tiruan) |
 | Uji browser panel (semua halaman, alur izin, buat jadwal) | ✅ tanpa error JavaScript |
-| Sandbox bubblewrap (isolasi tulis & home) | ⏳ dijalankan **wajib** di GitHub Actions (job `sandbox`) |
-| Pemasang + systemd + backup/restore di Ubuntu sungguhan | ⏳ GitHub Actions (job `installer`) |
+| Sandbox bubblewrap (isolasi tulis & home) | ✅ lolos di GitHub Actions, Ubuntu (job `sandbox`, wajib jalan, tidak boleh dilewati) |
+| Pemasang + systemd + backup/restore di Ubuntu sungguhan | ✅ lolos di GitHub Actions: user `arve`, `.env` 600, service aktif sebagai `arve`, `ProtectSystem=strict`, `MemoryMax`, sandbox aktif, backup & restore |
 
 ### Konsumsi sumber daya (diukur)
 Mode Telegram, admin panel, dan penjadwal menyala bersamaan, di Python 3.13:
@@ -91,7 +91,7 @@ Kriteria pada dokumen audit yang **sudah terpenuhi dan teruji** di level kode:
 - konsumsi sumber daya terukur.
 
 Yang **masih harus dibuktikan** sebelum dinyatakan siap produksi:
-1. **CI hijau:** job `sandbox` (bubblewrap di Ubuntu sungguhan) dan job `installer` (systemd, user `arve`, backup/restore).
+1. ~~CI hijau~~ ✅ **sudah**: semua 7 job lolos (commit `55898db`).
 2. **Di VPS target (dengan persetujuan pemilik):**
    - `arve --doctor` semua ✓, termasuk "Sandbox shell: aktif";
    - `sudo -u arve ls /var/www` gagal;
