@@ -13,7 +13,7 @@ Pakai:
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -309,6 +309,7 @@ class ConsoleUI:
         first = result.splitlines()[0] if result else ""
         print(cyan(f"  ▸ {name}") + dim(f" {short}") + "\n" + dim(f"    {first[:150]}"))
     def info(self, text): print(dim(f"  {text}"))
+    def retry(self, text): print(yellow(f"  {text}"))
     def confirm(self, what):
         try:
             ans = input(yellow(f"  ? {what}\n    izinkan? [y/N" + ("/f=file 10 mnt" if (CURRENT_CALL or ("",))[0] in GRANT_TOOLS else "") + "] ")).strip().lower()
@@ -873,6 +874,13 @@ class MCPClient:
 
     def connect(self):
         self.sid = self.proto = None
+        full, self.timeout = self.timeout, min(self.timeout, 20)   # sambung cepat; pemanggilan tool tetap 180 s
+        try:
+            self._connect()
+        finally:
+            self.timeout = full
+
+    def _connect(self):
         res = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                       "clientInfo": {"name": "arve-agent", "version": VERSION}})
         self.proto = res.get("protocolVersion", "2025-06-18")
@@ -1489,6 +1497,7 @@ class LLM:
     def __init__(self, base, key, model, provider="custom"):
         self.base, self.key, self.model, self.provider = base.rstrip("/"), key, model, provider
         self.listed = []          # hasil /models terakhir (untuk memilih pakai nomor)
+        self.retries = self.timeout = None   # None = ARVE_LLM_RETRIES / ARVE_LLM_TIMEOUT
         self.exclude = set()      # tool yang tidak boleh dipakai (mis. delegate untuk staf)
 
     def clone(self, model=None):
@@ -1522,7 +1531,7 @@ class LLM:
                 h.update({"x-api-key": self.key, "anthropic-version": "2023-06-01"})
         req = urllib.request.Request(self.base + "/models", headers=h)
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=15) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"Gagal ambil daftar model: HTTP {e.code}")
@@ -1544,15 +1553,19 @@ class LLM:
         headers = {"Content-Type": "application/json", "User-Agent": f"arve-agent/{VERSION}"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
-        for attempt in range(5):
+        tries = max(1, self.retries if self.retries is not None else _env_int("ARVE_LLM_RETRIES", 3))
+        timeout = self.timeout or _env_int("ARVE_LLM_TIMEOUT", 180)
+        for attempt in range(tries):
+            last = attempt == tries - 1
             req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=300) as r:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
                     data = json.loads(r.read())
                 if not isinstance(data, dict) or not data.get("choices"):
                     err = data.get("error") if isinstance(data, dict) else None
                     msg = (err.get("message") if isinstance(err, dict) else err) or str(data)[:300]
-                    if attempt < 4 and any(w in str(msg).lower() for w in ("overloaded", "rate", "timeout", "temporar", "unavailable")):
+                    if not last and any(w in str(msg).lower() for w in ("overloaded", "rate", "timeout", "temporar", "unavailable")):
+                        _retry_notice(f"⏳ {self.label}: {str(msg)[:120]} — mencoba lagi ({attempt + 2}/{tries})")
                         time.sleep(2 ** attempt)
                         continue
                     raise RuntimeError(f"API mengembalikan error: {str(msg)[:300]}")
@@ -1562,17 +1575,32 @@ class LLM:
                 return data["choices"][0]["message"], u
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]
-                if e.code in (429, 500, 502, 503, 504) and attempt < 4:
-                    wait = 2 ** attempt
-                    print(dim(f"  (HTTP {e.code}, coba lagi {wait}s)"))
-                    time.sleep(wait)
+                if e.code in (429, 500, 502, 503, 504) and not last:
+                    _retry_notice(f"⏳ {self.label}: HTTP {e.code} — mencoba lagi ({attempt + 2}/{tries})")
+                    time.sleep(2 ** attempt)
                     continue
                 raise RuntimeError(f"HTTP {e.code}: {msg}")
             except (urllib.error.URLError, OSError, ValueError) as e:   # termasuk koneksi putus/timeout
-                if attempt < 4:
+                reason = getattr(e, "reason", e)
+                if isinstance(reason, ConnectionRefusedError) or "refused" in str(reason).lower() \
+                        or "Name or service not known" in str(reason):
+                    # salah alamat / server mati: mencoba ulang tidak menolong → langsung beri tahu
+                    raise RuntimeError(f"Tidak bisa konek ke {self.base}: {reason}. Cek URL/port penyedia AI "
+                                       f"(arve setup) atau jalankan arve doctor.")
+                if not last:
+                    _retry_notice(f"⏳ {self.label}: {str(reason)[:100]} — mencoba lagi ({attempt + 2}/{tries})")
                     time.sleep(2 ** attempt)
                     continue
-                raise RuntimeError(f"Tidak bisa konek ke {self.base}: {getattr(e, 'reason', e)}")
+                raise RuntimeError(f"Tidak bisa konek ke {self.base}: {reason}")
+
+def _retry_notice(text):
+    """Kabari pengguna (Telegram/terminal) saat agent menunggu penyedia AI, supaya tidak tampak macet."""
+    fn = getattr(UI, "retry", None)
+    if fn:
+        try:
+            fn(text)
+        except Exception:
+            pass
 
 def cmd_models(llm, arg):
     """/models            -> daftar model provider aktif
@@ -2284,6 +2312,9 @@ class TelegramUI:
 
     def busy(self):
         self.bot.call("sendChatAction", chat_id=self.chat, action="typing")
+
+    def retry(self, text):
+        self.bot.send(self.chat, text)
 
     def say(self, text):
         self.status_id, self.lines = None, []   # pesan tool berikutnya mulai blok baru
@@ -3190,14 +3221,18 @@ def doctor(llm, env, key):
             f"{os.environ.get('USER', '?')}, kecuali root; setiap aksi di luar folder kerja tetap minta izin"
             if full_access() else "DITOLAK karena agent berjalan sebagai root"))
     # AI
-    if env and not key:
+    llm.retries, llm.timeout = 1, 30      # cek cepat: tanpa coba ulang
+    info(f"Penyedia AI: {llm.provider} · {llm.base} · model {llm.model or '-'}")
+    if env and not key and llm.provider != "custom":
         bad(f"API key AI kosong: isi {env} di .env")
     else:
+        print(dim("  … mengecek koneksi AI"), flush=True)
         try:
             n = len(llm.models())
             ok(f"AI {llm.label} tersambung ({n} model tersedia)")
         except RuntimeError as e:
             bad(f"AI {llm.label}: {e}")
+        print(dim("  … tes jawaban model"), flush=True)
         try:
             msg, _ = llm.chat([{"role": "system", "content": "Jawab satu kata."}, {"role": "user", "content": "Tes: balas OK"}])
             ok(f"Model menjawab: {(msg.get('content') or '(memanggil tool)').strip()[:40]}")

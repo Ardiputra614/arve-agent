@@ -379,6 +379,53 @@ class TestCustomProvider(unittest.TestCase):
         finally:
             srv.close()
 
+
+class TestFastFail(unittest.TestCase):
+    """Penyedia AI salah alamat/mati harus cepat diberitahu, bukan menunggu lama."""
+
+    def test_connection_refused_fails_fast(self):
+        llm = A.LLM(f"http://127.0.0.1:{free_port()}/v1", None, "m", "custom")
+        t0 = time.time()
+        with self.assertRaises(RuntimeError) as cm:
+            llm.chat([{"role": "system", "content": "x"}, {"role": "user", "content": "y"}])
+        self.assertLess(time.time() - t0, 2)
+        self.assertIn("arve setup", str(cm.exception))
+
+    def test_retries_limited_and_announced(self):
+        calls = []
+        def h(method, path, headers, body):
+            calls.append(1)
+            return 503, {}, {"error": "busy"}
+        srv = Mock(h)
+        notes = []
+        class UI:
+            def retry(self, t): notes.append(t)
+        saved, A.UI = A.UI, UI()
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "m", "custom")
+            t0 = time.time()
+            with self.assertRaises(RuntimeError):
+                llm.chat([{"role": "system", "content": "x"}, {"role": "user", "content": "y"}])
+            self.assertEqual(len(calls), 3)                    # default ARVE_LLM_RETRIES=3
+            self.assertLess(time.time() - t0, 8)
+            self.assertEqual(len(notes), 2)
+            self.assertIn("HTTP 503", notes[0])
+        finally:
+            A.UI = saved
+            srv.close()
+
+    def test_doctor_quick_when_ai_down(self):
+        home = TMP / "home-doctor-fast"
+        (home / ".arve").mkdir(parents=True, exist_ok=True)
+        (home / ".arve" / ".env").write_text(f"ARVE_BASE_URL=http://127.0.0.1:{free_port()}/v1\nARVE_MODEL=m\n")
+        e = {k: v for k, v in os.environ.items() if not k.startswith("ARVE_") and not k.endswith("_API_KEY")}
+        e["HOME"] = str(home)
+        t0 = time.time()
+        r = subprocess.run([sys.executable, str(SCRIPT), "--doctor"], cwd=workdir("doc"), env=e,
+                           capture_output=True, text=True, timeout=60)
+        self.assertLess(time.time() - t0, 10, r.stdout)
+        self.assertIn("Tidak bisa konek", r.stdout + r.stderr)
+
 def importlib_reload_presets():
     A.MCP_PRESETS["buffer"][1]["url"] = os.environ.get("ARVE_BUFFER_URL", "https://mcp.buffer.com/mcp")
 
