@@ -9,6 +9,7 @@ import re
 import http.server
 import json
 import os
+os.environ.setdefault("ARVE_UPDATE_CHECK", "0")     # tes tidak memeriksa GitHub (kecuali tes khusus)
 import pathlib
 import shutil
 import socket
@@ -689,7 +690,7 @@ class TestFormatting(unittest.TestCase):
         self.assertIn("<code>kode</code>", h)
         self.assertIn("&lt;script&gt;", h)                  # HTML dari AI tidak pernah lolos mentah
         self.assertIn("• satu", h)
-        self.assertIn("<pre>x = 1 &lt; 2</pre>", h)
+        self.assertIn('<pre><code class="language-py">x = 1 &lt; 2</code></pre>', h)   # tombol Copy di Telegram
         self.assertNotIn("**", h)
 
     def test_unclosed_code_fence_safe(self):
@@ -704,6 +705,40 @@ class TestFormatting(unittest.TestCase):
         self.assertEqual(A.tool_step("run_shell", '{"command": "go test"}', "exit=0\nok")[3], "✓")
         self.assertEqual(A.tool_step("x", "bukan json", "")[3], "✓")
         self.assertTrue(A._short_path("/var/www/projects/lirasa/server/internal/store/postgres.go").startswith("…/"))
+
+
+class TestUpdateCheck(unittest.TestCase):
+    def test_newer_version_detected_and_cached(self):
+        hits = []
+        def h(method, path, headers, body):
+            hits.append(1)
+            return 200, {}, '#!/usr/bin/env python3\nVERSION = "99.0.0"\n'
+        srv = Mock(h)
+        os.environ.update(ARVE_UPDATE_CHECK="1")
+        saved = A.UPDATE_URL
+        A.UPDATE_URL = srv.url + "/arve_agent.py"
+        try:
+            (A.HOME / "update.json").unlink(missing_ok=True)
+            self.assertEqual(A.check_update(force=True), "99.0.0")
+            self.assertEqual(A.check_update(), "99.0.0")
+            self.assertEqual(len(hits), 1)                       # disimpan, tidak memanggil GitHub tiap kali
+            self.assertIn("arve update", A.update_notice())
+            self.assertIn("arve update", A.status_text(A.LLM("http://x/v1", None, "m", "custom")))
+        finally:
+            A.UPDATE_URL = saved
+            os.environ["ARVE_UPDATE_CHECK"] = "0"
+            (A.HOME / "update.json").unlink(missing_ok=True)
+            srv.close()
+
+    def test_same_or_older_version_no_notice(self):
+        self.assertGreater(A._vt("1.10.0"), A._vt("1.9.9"))
+        self.assertFalse(A._vt("1.4.0") > A._vt(A.VERSION))
+        self.assertIsNone(A.check_update(force=True))           # ARVE_UPDATE_CHECK=0 di tes
+
+    def test_status_shows_copyable_command(self):
+        os.environ["ARVE_UPDATE_CHECK"] = "0"
+        t = A.status_text(A.LLM("http://x/v1", None, "m", "custom"))
+        self.assertIn(A.VERSION, t)
 
 
 class TestNetwork(unittest.TestCase):

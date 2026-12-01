@@ -4,7 +4,8 @@
 
 > **English:** ARVE AGENT is a lightweight, self-hosted AI agent for coding, research and marketing:
 > a single Python file with **zero dependencies** (stdlib only), around 30 MB of RAM.
-> It works with any OpenAI-compatible API (OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Groq, Ollama).
+> It works with any OpenAI-compatible API (OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Groq, Ollama,
+> or your own URL such as 9Router / LiteLLM).
 > Features: terminal & Telegram bot, web admin panel, scheduled tasks, skills (`SKILL.md`), MCP integrations
 > (Buffer, Composio, any Streamable-HTTP server), token-saving, and an optional "company mode"
 > (CEO agent delegating to sub-agents).
@@ -202,8 +203,13 @@ sudo systemctl restart arve-agent       # restart setelah mengubah .env
 - "Riset 5 aplikasi kasir UMKM terpopuler dan bandingkan fiturnya"
 - "Buat 3 draf caption Instagram tentang stok barang"
 
-Setiap kali agent ingin menulis file, menjalankan perintah, atau memposting, muncul tombol **✅ Izinkan / ❌ Tolak**. Persetujuan hanya berlaku untuk aksi itu saja.
-Khusus menulis atau mengedit file, ada tombol **📁 File 10 mnt**. Tombol ini mengizinkan penulisan file di folder yang sama selama 10 menit, sedangkan shell dan posting tetap ditanya satu per satu.
+Bot hanya mengirim **jawaban akhir** yang ringkas; langkah kerja (cari file, edit, dll.) tidak ditampilkan. Ingin melihatnya? Set `ARVE_TG_STEPS=1`. Perintah yang perlu kamu jalankan dikirim dalam blok kode dengan tombol **Copy**.
+
+Membaca file dan perintah baca (`cat`, `ls`, `grep`, `find`, `journalctl`, …) langsung jalan. Saat agent ingin **mengubah** sesuatu (tulis file, perintah shell, posting), muncul tombol **✅ Izinkan / ❌ Tolak / ⏹ Stop**:
+- **Tolak** membatalkan aksi itu saja; **Stop** menghentikan seluruh tugas.
+- Khusus tulis/edit file ada **📁 File 10 mnt**: penulisan file di folder yang sama diizinkan 10 menit.
+- Kirim **`stop`** (atau `/stop`, `berhenti`, `batal`) kapan saja untuk menghentikan tugas yang sedang berjalan.
+- Tidak mau ditanya terus? Aktifkan **`ARVE_AUTO=1`** (bagian 14): edit di home langsung jalan, dengan cadangan otomatis dan **`/undo`**.
 
 ### Konfigurasi Telegram
 1. Chat **@BotFather**, kirim `/newbot`, lalu ikuti langkahnya dan salin **token** yang diberikan.
@@ -213,7 +219,7 @@ Khusus menulis atau mengedit file, ada tombol **📁 File 10 mnt**. Tombol ini m
    TELEGRAM_BOT_TOKEN=123456:ABC...
    TELEGRAM_ALLOWED_USERS=123456789          # pisahkan koma untuk beberapa orang
    ```
-4. Restart dengan `sudo systemctl restart arve-agent`, lalu kirim `/start` ke bot-mu.
+4. Restart dengan `arve restart`, lalu kirim `/start` ke bot-mu. `/status` menampilkan versi, model, dan mode aktif.
 5. **Satu token hanya boleh dipakai satu proses.** Kalau token yang sama dipakai bot lain (OpenClaw/Hermes), keduanya akan saling berebut pesan. Buat bot baru khusus untuk ARVE AGENT.
 
 Orang lain yang mencoba memakai bot akan ditolak, dan ID mereka dicatat di log.
@@ -423,6 +429,9 @@ Yang bisa kamu lakukan:
 | `/models [kata\|nomor\|provider]` | lihat / cari / ganti model |
 | `/model <id>` | pakai nama model persis |
 | `/reset` | mulai percakapan baru |
+| `/stop` (atau `stop`, `berhenti`, `batal`) | hentikan tugas yang sedang berjalan |
+| `/undo [n]` | batalkan n perubahan file terakhir (default 1) |
+| `/status` | versi, model, mode aktif, dan notifikasi versi baru |
 | `/yes` | izin tulis/edit file 10 menit di folder ini (shell & integrasi tetap ditanya) |
 | `/claude <tugas>` | kerjakan tugas coding dengan Claude CLI (dengan izin) |
 | `/skills`, `/memory`, `/rules` | lihat skill, memori, aturan aktif |
@@ -436,17 +445,25 @@ Yang bisa kamu lakukan:
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |
 | `/mcp [reload]` | status integrasi |
 
-Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--backup [FILE]`, `--restore FILE`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y` (izinkan tulis file saja; shell tetap ditanya).
+Perintah server (`arve setup`, `arve restart`, `arve update`, dll.): lihat bagian [Perintah `arve`](#perintah-arve).
+Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--list-models`, `--backup [FILE]`, `--restore FILE`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y` (izinkan tulis file saja; shell tetap ditanya).
 
 ---
 
 ## 12. Update, backup, uninstall
 
+**Notifikasi versi baru:** agent memeriksa GitHub (paling sering tiap 6 jam, ±4 KB) lalu memberi tahu:
+- **Admin panel:** kartu "🔔 Versi baru tersedia" dengan tombol **Update sekarang**. Agent restart sendiri ±1 menit, halaman memuat ulang.
+- **Terminal:** saran `arve update` saat `arve` dibuka dan di `arve doctor`.
+- **Telegram:** baris di `/status`, dengan perintah siap salin.
+Matikan dengan `ARVE_UPDATE_CHECK=0`.
+
 **Prosedur update yang aman:**
 1. Pastikan tab **Actions** di GitHub hijau untuk commit terbaru. Jangan update dari commit yang tesnya merah.
-2. Backup dulu: `sudo -u arve -H arve --backup ~/arve-sebelum-update.tgz`
-3. Update: `sudo arve update`. Perintah ini menarik kode, memasang ulang, dan me-restart service. Konfigurasi dan data tidak disentuh.
-4. Cek: `sudo arve --doctor`, lalu `/start` di Telegram.
+2. Backup dulu: `arve backup ~/arve-sebelum-update.tgz`
+3. Update: `arve update` (atau tombol di panel). Perintah ini menarik kode, memasang ulang, dan me-restart service. Konfigurasi dan data tidak disentuh.
+   - Pada instalasi sistem (`sudo`), kode update diambil **hanya dari repo yang dikunci saat instalasi** ke folder milik root (`/opt/arve-agent/src`), bukan dari folder sumber yang bisa diubah agent.
+4. Cek: `arve doctor`, lalu `/status` di Telegram.
 5. Kalau ada masalah, kembali ke versi sebelumnya:
    ```bash
    cd ~/.arve-src && git log --oneline -5            # pilih commit sebelumnya
@@ -499,6 +516,10 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 | Doctor: "Sandbox shell TIDAK aktif" | `sudo apt install bubblewrap`. Di Ubuntu 24.04+ kalau `bwrap --ro-bind / / true` gagal karena AppArmor: `echo 'kernel.apparmor_restrict_unprivileged_userns=0' \| sudo tee /etc/sysctl.d/60-userns.conf && sudo sysctl --system` (pertimbangkan dampaknya di servermu) |
 | `systemctl --user` error "Failed to connect to bus" | jalankan install sebagai root, atau `sudo loginctl enable-linger $USER` lalu login ulang |
 | `arve: command not found` | `source ~/.bashrc`, atau pakai `python3 ~/arve-agent/arve_agent.py` |
+| Bot telat ±1 menit & membalas pesan sebelumnya | biasanya IPv6 server rusak; sejak 1.8.4 IPv4 diutamakan (`arve update`). Cek: `curl -6 -m 10 https://api.telegram.org` |
+| Bot menjawab dari konfigurasi lama / dobel | ada dua agent berjalan: `ps -eo user,pid,args \| grep [a]rve_agent` harus satu baris; matikan yang lain |
+| `Expecting value` / "balasan bukan JSON" dari 9Router | `arve update` (1.8.2+ membaca balasan streaming); pakai URL lokal `http://127.0.0.1:PORT/v1` |
+| Pilihan model lama tetap dipakai setelah ganti `.env` | `arve setup` (otomatis), atau hapus `~/.arve/state.json` lalu `arve restart` |
 
 ---
 
@@ -532,6 +553,9 @@ Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandb
   - Symlink yang keluar ditolak, termasuk symlink yang muncul setelah pengecekan (operasi file memakai `openat` + `O_NOFOLLOW`).
   - `.env`, kunci, kredensial, data agent (`~/.arve`), dan folder `.git/` dilindungi.
 - **Shell:** tanpa `shell=True`, hanya program di allowlist, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
+  - Allowlist default: git, python/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, perintah file dasar, jq, tar/zip, **grep, find, sed, awk, curl, journalctl, ss, rsvg-convert**. Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`.
+  - Opsi berbahaya diblokir: `find -exec/-delete/-fprint…`, `journalctl --vacuum…/--rotate`, `ss -K`; `sed` selalu dijalankan dengan `--sandbox` (tanpa `e`/`r`/`w`).
+  - Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `grep`, `find`, `journalctl`, `ss`, `git status/log/diff/show`) tanpa izin, dijalankan baca-saja di sandbox. `curl`, `sed -i`, `awk`, dan lainnya tetap minta izin.
   - Setiap perintah shell **selalu** minta izin.
 - **Tidak ada auto-approve global.** Izin sementara hanya berlaku untuk menulis file, di satu folder, selama 10 menit.
 - **Otomatis (jadwal & perusahaan):** aksi di luar izin masuk antrean persetujuan. Antrean ini kedaluwarsa dalam 24 jam.

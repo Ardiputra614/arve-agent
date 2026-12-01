@@ -194,7 +194,6 @@ fi
 # ---------------------------------------------------------------- 0. ambil kode dari GitHub (kalau dijalankan via curl)
 if [ -z "$SRC_DIR" ]; then
   step "0/6 Ambil kode dari GitHub ($REPO)"
-  [ "$REPO" = "Ardiputra614/arve-agent" ] && [ -z "${ARVE_REPO_URL:-}" ] && die "Set dulu repo-mu: ARVE_REPO=user/repo (atau ganti baris REPO= di install.sh)"
   if ! command -v git >/dev/null 2>&1; then
     command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; } \
       && { $SUDO apt-get update -qq && $SUDO apt-get install -y -qq git; } || die "Butuh git: sudo apt install git"
@@ -270,6 +269,17 @@ for f in README.md .env.example; do [ -f "$SRC_DIR/$f" ] && cp "$SRC_DIR/$f" "$A
 chmod +x "$APP_DIR/arve_agent.py"
 if [ "$IS_ROOT" = "1" ]; then BIN=/usr/local/bin/arve; else BIN="$HOME/.local/bin/arve"; mkdir -p "$HOME/.local/bin"; fi
 echo "$SRC_DIR" > "$APP_DIR/.source"
+# asal update dikunci saat instalasi (file milik root/pemasang). Update berikutnya mengambil kode HANYA dari sini,
+# bukan dari folder sumber yang bisa diubah agent — agar agent tidak bisa menyelipkan kode yang dijalankan root.
+if [ "$IS_ROOT" = "1" ]; then
+  ORIGIN_URL="$(cat "$APP_DIR/.origin" 2>/dev/null | head -1)"
+  if [ -z "$ORIGIN_URL" ]; then
+    ORIGIN_URL="${ARVE_REPO_URL:-https://github.com/${REPO}.git}"
+    case "$ORIGIN_URL" in *@*) ORIGIN_URL="https://github.com/${REPO}.git";; esac     # token tidak disimpan
+  fi
+  printf '%s\n%s\n' "$ORIGIN_URL" "$BRANCH" > "$APP_DIR/.origin"
+  chmod 644 "$APP_DIR/.origin"
+fi
 if [ "$IS_ROOT" = "1" ]; then SVC_CTL="systemctl"; SVC_LOG="journalctl -u arve-agent"; else SVC_CTL="systemctl --user"; SVC_LOG="journalctl --user -u arve-agent"; fi
 cat > "$BIN" <<EOF
 #!/bin/sh
@@ -313,7 +323,22 @@ HELP
   update|setup)
     need_root "\$@"
     [ -f "\$SRC/install.sh" ] || { echo "Sumber instalasi tidak ditemukan (\$SRC). Clone repo lalu jalankan install.sh"; exit 1; }
-    if [ "\$1" = "update" ]; then
+    if [ "\$1" = "update" ] && [ "\$(id -u)" = "0" ] && [ -f "\$APP_DIR/.origin" ]; then
+      # layanan sistem: ambil kode dari asal yang dikunci ke folder milik root, lalu pasang dari sana
+      ORIGIN="\$(sed -n 1p "\$APP_DIR/.origin")"; BR="\$(sed -n 2p "\$APP_DIR/.origin")"; BR="\${BR:-main}"
+      RSRC="\$APP_DIR/src"
+      if [ -n "\$GITHUB_TOKEN" ]; then
+        AUTH="\$(printf 'x-access-token:%s' "\$GITHUB_TOKEN" | base64 | tr -d '\n')"; set -- -c http.extraHeader="Authorization: Basic \$AUTH"
+      else set --; fi
+      if [ -d "\$RSRC/.git" ]; then
+        git -C "\$RSRC" remote set-url origin "\$ORIGIN"
+        git "\$@" -C "\$RSRC" fetch -q --depth 1 origin "\$BR" && git -C "\$RSRC" reset -q --hard "origin/\$BR" || exit 1
+      else
+        rm -rf "\$RSRC"; git "\$@" clone -q --depth 1 -b "\$BR" "\$ORIGIN" "\$RSRC" || exit 1
+      fi
+      echo "kode terbaru: \$(git -C "\$RSRC" log -1 --format='%h %s')"
+      SRC="\$RSRC"; export ARVE_SKIP_CONFIG=1 ARVE_NONINTERACTIVE=1
+    elif [ "\$1" = "update" ]; then
       if [ -d "\$SRC/.git" ]; then
         if [ -n "\$GITHUB_TOKEN" ]; then   # repo private
           AUTH="\$(printf 'x-access-token:%s' "\$GITHUB_TOKEN" | base64 | tr -d '\n')"
@@ -480,7 +505,28 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   if [ "$INTERACTIVE" = "0" ] || [ "${ARVE_SKIP_CONFIG:-0}" = "1" ] || yes_no "Pasang sebagai service agar jalan terus & otomatis hidup setelah reboot?" "Y"; then
     ( cd "$WORK_DIR" && HOME="$RUN_HOME" ARVE_SERVICE_USER="$RUN_USER" python3 "$APP_DIR/arve_agent.py" --install-service ) >/dev/null
     if [ "$IS_ROOT" = "1" ]; then
+      # tombol "Update" di admin panel: agent membuat file permintaan, systemd (root) menjalankan 'arve update'
+      # (kode diambil dari asal yang dikunci; isi file permintaan diabaikan)
+      cat > /etc/systemd/system/arve-update.path <<UNIT
+[Unit]
+Description=ARVE AGENT: permintaan update dari admin panel
+[Path]
+PathExists=$CONF_DIR/update-request
+Unit=arve-update.service
+[Install]
+WantedBy=multi-user.target
+UNIT
+      cat > /etc/systemd/system/arve-update.service <<UNIT
+[Unit]
+Description=ARVE AGENT: update (ambil versi terbaru & pasang ulang)
+[Service]
+Type=oneshot
+ExecStartPre=$(command -v runuser) -u $RUN_USER -- rm -f $CONF_DIR/update-request
+ExecStart=$BIN update
+Environment=ARVE_NONINTERACTIVE=1
+UNIT
       systemctl daemon-reload && systemctl enable --now arve-agent >/dev/null 2>&1 && systemctl restart arve-agent
+      systemctl enable --now arve-update.path >/dev/null 2>&1 || warn "update dari panel tidak aktif (arve-update.path)"
       CTL="systemctl"; LOGS="journalctl -u arve-agent -f"
     else
       systemctl --user daemon-reload && systemctl --user enable --now arve-agent >/dev/null 2>&1 && systemctl --user restart arve-agent

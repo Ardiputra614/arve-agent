@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.11.0 — Telegram ringkas, perintah default, notifikasi update
+
+- **Allowlist default** ditambah: `grep`, `find`, `sed`, `awk`, `curl`, `journalctl`, `ss`, `rsvg-convert` (`go` sudah ada). Opsi berbahaya diblokir (`find -exec/-delete/-fprint*`, `journalctl --vacuum*/--rotate/…`, `ss -K`), `sed` dipaksa `--sandbox`. `grep/find/journalctl/ss` termasuk perintah baca (tanpa izin, baca-saja di sandbox); `curl` selalu memakai jaringan dan tetap minta izin.
+- **Telegram ringkas:** langkah kerja tidak ditampilkan (hanya jawaban akhir; `ARVE_TG_STEPS=1` untuk menampilkan). Instruksi gaya: jawaban pendek, tanpa menceritakan langkah.
+- **Blok perintah siap salin:** blok kode dikirim dengan bahasa (`language-bash`), Telegram menampilkan tombol **Copy**. AI diminta menulis perintah dalam blok ```bash.
+- **Notifikasi versi baru:** cek GitHub (tersimpan 6 jam). Panel: kartu + tombol **Update sekarang**. Terminal: saran `arve update` saat membuka `arve` dan di `arve doctor`. Telegram: `/status` (baru). `ARVE_UPDATE_CHECK=0` untuk mematikan.
+- **Update dari panel aman:** instalasi sistem memasang `arve-update.path/.service` (root). Kode update diambil hanya dari repo yang dikunci saat instalasi (`/opt/arve-agent/.origin`) ke folder milik root (`/opt/arve-agent/src`), bukan dari folder sumber yang bisa diubah agent; `sudo arve update` juga memakai jalur ini (sekaligus menghindari error "dubious ownership" git).
+- Perbaikan: pemasangan lewat `curl … | bash` tidak lagi berhenti dengan "Set dulu repo-mu".
+- README diperbarui (Telegram, `/stop`, `/undo`, `/status`, `ARVE_AUTO`, update, masalah umum baru).
+
 ## 1.10.0 — Pesan rapi di Telegram & terminal
 
 - Jawaban AI ditampilkan dengan format: judul, **tebal**, *miring*, `kode`, blok kode, daftar, kutipan, tautan (Telegram: HTML; terminal: warna). HTML dari AI selalu di-escape; bila Telegram menolak format, pesan dikirim sebagai teks biasa. Pesan panjang dipecah per paragraf.
