@@ -46,11 +46,80 @@ CONF_DIR="$RUN_HOME/.arve"
 ENV_FILE="$CONF_DIR/.env"
 WORK_DIR="${ARVE_WORK_DIR:-$RUN_HOME/arve-workspace}"
 
-as_user() {   # jalankan perintah sebagai user agent
+# ---------------------------------------------------------------- validasi lokasi (KEAMANAN)
+# Installer berjalan sebagai root. Semua operasi di home agent dijalankan SEBAGAI USER AGENT (as_user),
+# jadi symlink yang ditanam di sana tidak bisa membuat root menulis/chmod/chown file sistem.
+# Tidak ada chown rekursif. Path diperiksa dalam bentuk kanonik (symlink di-resolve).
+SYSTEM_DIRS=" / /bin /boot /dev /etc /home /lib /lib32 /lib64 /libx32 /media /mnt /opt /proc /root /run /sbin /snap /srv /sys /tmp /usr /usr/local /var /var/www /var/lib /var/log /var/tmp "
+PROTECTED="/bin /boot /dev /etc /lib /lib32 /lib64 /libx32 /proc /run /sbin /snap /srv /sys /usr /var"
+
+canon() {   # path kanonik: symlink di-resolve, '..' dinormalisasi (komponen yang belum ada dibiarkan)
+  realpath -m -- "$1" 2>/dev/null || python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$1"
+}
+under() { [ "$1" = "$2" ] || [[ "$1" == "$2"/* ]]; }          # under PATH BASE
+is_system() {                                                 # direktori sistem/produksi (atau di dalamnya)?
+  local p="$1" d
+  [[ "$SYSTEM_DIRS" == *" $p "* ]] && return 0
+  for d in $PROTECTED; do under "$p" "$d" && return 0; done
+  return 1
+}
+check_home() {   # check_home PATH SEP_USER IS_ROOT RUN_AS_ROOT  -> 0 aman / 1 + pesan
+  local p="$1" sep="$2" root="$3" asroot="${4:-0}" c
+  [[ "$p" == /* ]] || { echo "home agent harus path absolut: '$p'"; return 1; }
+  [[ "$p" == *$'\n'* ]] && { echo "home agent mengandung baris baru"; return 1; }
+  c="$(canon "$p")"
+  if [ "$c" = "/root" ] && [ "$root" = "1" ] && [ "$asroot" = "1" ]; then return 0; fi
+  if [ "$sep" = "1" ]; then
+    [[ "$c" == /home/?* ]] || { echo "home user agent harus di /home/<nama> (sekarang: $c)"; return 1; }
+    [ "$c" = "$p" ] || [ "$c/" = "$p" ] || { echo "home user agent tidak boleh lewat symlink ($p -> $c)"; return 1; }
+  fi
+  is_system "$c" && { echo "home agent menunjuk ke direktori sistem/produksi: $c"; return 1; }
+  return 0
+}
+check_workdir() {   # check_workdir PATH HOME
+  local p="$1" h c
+  [[ "$p" == /* ]] || { echo "folder kerja harus path absolut: '$p'"; return 1; }
+  [[ "$p" == *$'\n'* ]] && { echo "folder kerja mengandung baris baru"; return 1; }
+  h="$(canon "$2")"; c="$(canon "$p")"
+  is_system "$c" && { echo "folder kerja menunjuk ke direktori sistem/produksi: $c"; return 1; }
+  [[ "$c" == "$h"/?* ]] || { echo "folder kerja harus di dalam home agent ($h), sekarang: $c"; return 1; }
+  under "$c" "$h/.arve" && { echo "folder kerja tidak boleh di dalam data agent ($h/.arve)"; return 1; }
+  return 0
+}
+check_appdir() {   # check_appdir PATH HOME IS_ROOT
+  local p="$1" h c
+  [[ "$p" == /* ]] || { echo "folder program harus path absolut: '$p'"; return 1; }
+  h="$(canon "$2")"; c="$(canon "$p")"
+  [[ "$SYSTEM_DIRS" == *" $c "* ]] && { echo "folder program tidak boleh direktori sistem: $c"; return 1; }
+  for d in $PROTECTED; do under "$c" "$d" && { echo "folder program di direktori sistem: $c"; return 1; }; done
+  if [ "$3" = "1" ]; then   # root: program dijalankan root -> tidak boleh di lokasi yang bisa ditulis user lain
+    for d in /home /tmp /var/tmp /dev/shm "$h"; do under "$c" "$d" && { echo "folder program (dijalankan root) tidak boleh di $d: $c"; return 1; }; done
+  fi
+  return 0
+}
+
+# Mode uji tanpa efek samping (dipakai tes regresi):
+#   bash install.sh --check home    PATH SEP_USER IS_ROOT RUN_AS_ROOT
+#   bash install.sh --check workdir PATH HOME
+#   bash install.sh --check appdir  PATH HOME IS_ROOT
+if [ "${1:-}" = "--check" ]; then
+  case "${2:-}" in
+    home)    check_home "$3" "${4:-1}" "${5:-1}" "${6:-0}" ;;
+    workdir) check_workdir "$3" "${4:-}" ;;
+    appdir)  check_appdir "$3" "${4:-}" "${5:-1}" ;;
+    *) echo "jenis tidak dikenal"; exit 2 ;;
+  esac
+  exit $?
+fi
+
+as_user() {   # jalankan perintah sebagai user agent (bukan root)
   if [ "$SEP_USER" = "1" ]; then runuser -u "$RUN_USER" -- env HOME="$RUN_HOME" "$@"; else "$@"; fi
 }
-fix_owner() {
-  [ "$SEP_USER" = "1" ] && chown -R "$RUN_USER:$RUN_USER" "$CONF_DIR" "$WORK_DIR" 2>/dev/null || true
+user_write() {   # user_write FILE  (isi dari stdin) — ditulis oleh user agent, umask 077
+  as_user sh -c 'umask 077; cat > "$1"' sh "$1"
+}
+owned_by_agent() {   # path ada & dimiliki user agent, bukan symlink
+  [ -e "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %U "$1")" = "$RUN_USER" ]
 }
 
 ask() {  # ask "Pertanyaan" "default" [secret]  -> echo jawaban
@@ -66,9 +135,9 @@ ask() {  # ask "Pertanyaan" "default" [secret]  -> echo jawaban
 yes_no() {  # yes_no "Pertanyaan" Y|N
   local a; a="$(ask "$1 (y/n)" "$2")"; [[ "$a" =~ ^[YyJj] ]]
 }
-get_env() { [ -f "$ENV_FILE" ] && grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true; }
-set_env() {  # set_env KEY VALUE  (aman untuk karakter khusus)
-  python3 - "$ENV_FILE" "$1" "$2" <<'PY'
+get_env() { [ -f "$ENV_FILE" ] && as_user grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
+set_env() {  # set_env KEY VALUE  (aman untuk karakter khusus; ditulis oleh user agent, bukan root)
+  as_user python3 - "$ENV_FILE" "$1" "$2" <<'PY'
 import re, sys, pathlib
 f, k, v = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 lines = f.read_text().splitlines() if f.exists() else []
@@ -83,6 +152,38 @@ PY
 
 echo "${c_b}ARVE AGENT — instalasi${c_0}"
 [ "$(uname -s)" = "Linux" ] || warn "Script ini dibuat untuk Linux. Di Mac/Windows lihat README bagian 'Instalasi manual'."
+
+# ---------------------------------------------------------------- validasi lokasi (SEBELUM operasi filesystem apa pun)
+unsafe() { die "Tidak aman: $1
+  Instalasi dihentikan. Tidak ada file yang diubah, dipindah, atau dihapus."; }
+msg="$(check_home "$RUN_HOME" "$SEP_USER" "$IS_ROOT" "${ARVE_RUN_AS_ROOT:-0}")" || unsafe "$msg (user: $RUN_USER)"
+msg="$(check_appdir "$APP_DIR" "$RUN_HOME" "$IS_ROOT")" || unsafe "$msg"
+if [ "$IS_ROOT" = "1" ] && [ -e "$APP_DIR" ] && { [ -L "$APP_DIR" ] || [ "$(stat -c %U "$APP_DIR")" != "root" ]; }; then
+  unsafe "folder program $APP_DIR sudah ada tetapi bukan milik root (atau symlink)"
+fi
+if [ "$SEP_USER" = "1" ] && id "$RUN_USER" >/dev/null 2>&1 && [ -e "$RUN_HOME" ] && ! owned_by_agent "$RUN_HOME"; then
+  unsafe "home $RUN_HOME bukan milik user $RUN_USER (atau symlink)"
+fi
+for f in "$CONF_DIR" "$ENV_FILE" "$CONF_DIR/workdir"; do
+  [ -L "$f" ] && unsafe "$f adalah symlink"
+done
+if [ -e "$CONF_DIR" ]; then
+  owned_by_agent "$CONF_DIR" || unsafe "$CONF_DIR bukan milik user $RUN_USER"
+  bad="$(find "$CONF_DIR" -xdev ! -user "$RUN_USER" -print -quit 2>/dev/null || true)"
+  [ -n "$bad" ] && unsafe "ada file di $CONF_DIR yang bukan milik $RUN_USER ($bad).
+  Periksa isinya, lalu bila memang milik agent: sudo chown -R $RUN_USER:$RUN_USER $CONF_DIR"
+fi
+OLD_WORK=""
+if [ -f "$CONF_DIR/workdir" ]; then OLD_WORK="$(as_user head -c 4096 "$CONF_DIR/workdir" | head -1)"; fi
+WORK_DIR="${ARVE_WORK_DIR:-${OLD_WORK:-$RUN_HOME/arve-workspace}}"
+WORK_DIR="${WORK_DIR/#\~/$RUN_HOME}"
+msg="$(check_workdir "$WORK_DIR" "$RUN_HOME")" || unsafe "$msg
+  Sumber: $( [ -n "${ARVE_WORK_DIR:-}" ] && echo "ARVE_WORK_DIR" || { [ -n "$OLD_WORK" ] && echo "$CONF_DIR/workdir (konfigurasi lama)" || echo default; } ).
+  Perbaiki konfigurasi tersebut atau set ARVE_WORK_DIR=$RUN_HOME/arve-workspace"
+WORK_DIR="$(canon "$WORK_DIR")"
+if [ -e "$WORK_DIR" ] && { [ "$SEP_USER" = "1" ] || [ "$IS_ROOT" = "1" ]; } && ! owned_by_agent "$WORK_DIR"; then
+  unsafe "folder kerja $WORK_DIR sudah ada tetapi bukan milik $RUN_USER"
+fi
 
 # ---------------------------------------------------------------- 0. ambil kode dari GitHub (kalau dijalankan via curl)
 if [ -z "$SRC_DIR" ]; then
@@ -149,8 +250,12 @@ if [ "$SEP_USER" = "1" ]; then
   else
     ok "agent berjalan sebagai user '$RUN_USER' (bukan root)"
   fi
-  if [ -f /root/.arve/.env ] && [ ! -f "$CONF_DIR/.env" ]; then
-    cp -a /root/.arve "$CONF_DIR" && ok "data lama /root/.arve dipindah ke $CONF_DIR"
+  if [ -f /root/.arve/.env ] && [ ! -e "$CONF_DIR" ]; then
+    # salin (bukan pindah) data instalasi lama mode-root; diekstrak OLEH user agent. /root/.arve tidak diubah.
+    # 'workdir' lama (di /root) tidak dibawa karena tidak bisa diakses user agent.
+    tar -C /root --exclude=.arve/workdir -cf - .arve | as_user tar -C "$RUN_HOME" -xf -
+    as_user chmod 700 "$CONF_DIR"
+    ok "data lama /root/.arve disalin ke $CONF_DIR (aslinya tetap ada). Salin proyek lama dari /root secara manual bila perlu."
   fi
 fi
 mkdir -p "$APP_DIR"
@@ -188,15 +293,9 @@ case ":$PATH:" in *":$(dirname "$BIN"):"*) ;; *) warn "Tambahkan ke PATH: echo '
 
 # ---------------------------------------------------------------- 3. konfigurasi
 step "3/6 Konfigurasi ($ENV_FILE)"
-mkdir -p "$CONF_DIR"; chmod 700 "$CONF_DIR"
-if [ ! -f "$ENV_FILE" ]; then cp "$SRC_DIR/.env.example" "$ENV_FILE"; ok "file konfigurasi dibuat"; else ok "file konfigurasi lama dipakai"; fi
-chmod 600 "$ENV_FILE"
-
-[ -f "$CONF_DIR/workdir" ] && WORK_DIR="$(cat "$CONF_DIR/workdir")"
-if [ "$SEP_USER" = "1" ] && [[ "$WORK_DIR" == /root* ]]; then
-  warn "folder kerja lama $WORK_DIR tidak bisa diakses user '$RUN_USER'; dipindah ke $RUN_HOME/arve-workspace (salin proyekmu ke sana)"
-  WORK_DIR="$RUN_HOME/arve-workspace"
-fi
+as_user mkdir -p "$CONF_DIR"; as_user chmod 700 "$CONF_DIR"
+if [ ! -f "$ENV_FILE" ]; then user_write "$ENV_FILE" < "$SRC_DIR/.env.example"; ok "file konfigurasi dibuat"; else ok "file konfigurasi lama dipakai"; fi
+as_user chmod 600 "$ENV_FILE"
 if [ "${ARVE_SKIP_CONFIG:-0}" = "1" ] && [ -n "$(get_env ARVE_PROVIDER)" ]; then
   ok "update: konfigurasi lama dipakai tanpa pertanyaan"
 elif [ "$INTERACTIVE" = "1" ]; then
@@ -248,16 +347,17 @@ elif [ "$INTERACTIVE" = "1" ]; then
 else
   warn "mode tanpa pertanyaan: isi $ENV_FILE secara manual (nano $ENV_FILE)"
 fi
-WORK_DIR="${WORK_DIR/#\~/$HOME}"
-mkdir -p "$WORK_DIR"
-echo "$WORK_DIR" > "$CONF_DIR/workdir"
-fix_owner
+WORK_DIR="${WORK_DIR/#\~/$RUN_HOME}"
+msg="$(check_workdir "$WORK_DIR" "$RUN_HOME")" || unsafe "$msg"     # validasi ulang jawaban pengguna
+WORK_DIR="$(canon "$WORK_DIR")"
+if [ -e "$WORK_DIR" ] && ! owned_by_agent "$WORK_DIR"; then unsafe "folder kerja $WORK_DIR bukan milik $RUN_USER"; fi
+as_user mkdir -p "$WORK_DIR"
+printf '%s\n' "$WORK_DIR" | user_write "$CONF_DIR/workdir"
 ok "folder kerja: $WORK_DIR"
 
 # ---------------------------------------------------------------- 4. cek
 step "4/6 Cek koneksi"
 ( cd "$WORK_DIR" && as_user python3 "$APP_DIR/arve_agent.py" --doctor ) || warn "ada yang perlu dibenahi (lihat ✗ di atas)"
-fix_owner
 
 # ---------------------------------------------------------------- 5. service 24/7
 step "5/6 Jalan 24/7 (systemd)"
@@ -265,7 +365,6 @@ SERVICE_DONE=0
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   if [ "$INTERACTIVE" = "0" ] || [ "${ARVE_SKIP_CONFIG:-0}" = "1" ] || yes_no "Pasang sebagai service agar jalan terus & otomatis hidup setelah reboot?" "Y"; then
     ( cd "$WORK_DIR" && HOME="$RUN_HOME" ARVE_SERVICE_USER="$RUN_USER" python3 "$APP_DIR/arve_agent.py" --install-service ) >/dev/null
-    fix_owner
     if [ "$IS_ROOT" = "1" ]; then
       systemctl daemon-reload && systemctl enable --now arve-agent >/dev/null 2>&1 && systemctl restart arve-agent
       CTL="systemctl"; LOGS="journalctl -u arve-agent -f"

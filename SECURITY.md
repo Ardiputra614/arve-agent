@@ -96,11 +96,31 @@ Unit yang dipasang sebagai root memuat pengaturan berikut:
 ```
 User=arve  NoNewPrivileges=yes  PrivateTmp=yes  ProtectSystem=strict  ReadWritePaths=/home/arve
 InaccessiblePaths=-/var/www -/srv -/root   ProtectKernel*/ControlGroups=yes  RestrictSUIDSGID=yes
-MemoryMax=1G  CPUQuota=100%  TasksMax=128  Nice=10  IOSchedulingClass=idle   UMask=0077
+MemoryHigh=384M  MemoryMax=640M  MemorySwapMax=256M  CPUQuota=50%  TasksMax=64  OOMScoreAdjust=500
+Nice=10  IOSchedulingClass=idle   UMask=0077
 ```
-Akibatnya, walaupun agent disusupi, ia tidak bisa melihat, menulis, atau menghentikan ARVEPoS, Lirasa, 9Router, WA Gateway, atau proyek di `/var/www`. Ia juga tidak bisa merebut RAM/CPU mereka. Batasnya bisa diubah lewat `ARVE_MEMORY_MAX` dan `ARVE_CPU_QUOTA` sebelum `--install-service`.
+Akibatnya, walaupun agent disusupi, ia tidak bisa melihat, menulis, atau menghentikan ARVEPoS, Lirasa, 9Router, WA Gateway, atau proyek di `/var/www`. Ia juga tidak bisa merebut RAM/CPU mereka. Batasnya bisa diubah lewat `ARVE_MEMORY_HIGH`, `ARVE_MEMORY_MAX`, `ARVE_SWAP_MAX`, `ARVE_CPU_QUOTA`, dan `ARVE_TASKS_MAX` sebelum `--install-service`.
+
+Dasar angka default (VPS 2,2 GiB RAM + 4 GiB swap, dipakai bersama layanan produksi), hasil pengukuran:
+- agent diam (Telegram + panel + scheduler): ±36 MB RAM, CPU ±0%;
+- proses anak: python ±13 MB, node ±34 MB, tes kecil ±28 MB, build node berat ±275 MB;
+- Claude CLI berhenti (abort) bila memori datanya dibatasi 512 MB, jadi batas memori per proses **tidak** diterapkan pada Claude CLI; ia tetap dibatasi cgroup service (640 MB) dan batas waktu `ARVE_CLAUDE_TIMEOUT` (900 detik). Pemakaian memori Claude CLI saat bekerja sungguhan belum terukur.
+
+Batas per proses anak shell (`setrlimit`): CPU = batas waktu + 5 detik, data `ARVE_CHILD_MEM_MB` (768 MB), ukuran file `ARVE_CHILD_FSIZE_MB` (256 MB), core dump 0, batas waktu maksimum `ARVE_SHELL_MAX_TIMEOUT` (900 detik).
+
+## 9a. Installer
+- Semua path divalidasi dalam bentuk kanonik (`realpath`) **sebelum** operasi filesystem apa pun: folder kerja harus di dalam home agent dan bukan `~/.arve`; home agent terpisah harus `/home/<user>` dan bukan symlink; folder program (saat root) tidak boleh di direktori sistem, `/home`, `/tmp`, atau home agent.
+- Konfigurasi lama diperiksa juga (`~/.arve/workdir`). Bila berbahaya, instalasi berhenti dengan pesan yang menyebut sumbernya; tidak ada file yang diubah, dipindah, atau dihapus.
+- `~/.arve`, `.env`, dan `workdir` tidak boleh symlink; semua isi `~/.arve` harus milik user agent.
+- Tidak ada `chown -R`. Semua operasi di home agent dijalankan **sebagai user agent** (`runuser`), sehingga root tidak pernah mengikuti symlink yang ditanam agent.
+- Migrasi data lama dari `/root/.arve` menyalin (bukan memindah) dan hanya bila tujuan belum ada.
+
+## 9b. Operasi file tahan symlink race
+`check_path` menetapkan kebijakan; operasi sebenarnya (`read_file`, `write_file`, `edit_file`, `multi_edit`, `grep`) menelusuri path komponen demi komponen dari file descriptor root workspace dengan `O_NOFOLLOW`, lalu menulis atomik (file sementara `O_EXCL` + `rename` via dir fd). Komponen yang diganti symlink setelah validasi membuat operasi gagal, bukan keluar workspace. Diuji dengan penukaran deterministik dan race berulir (±2 detik) — lihat `tests/test_security.py::TestSymlinkRace`. Batasan: perintah **shell** yang diizinkan (mis. `cp`, `tar`) tidak memakai mekanisme ini; isolasinya bergantung pada sandbox bubblewrap dan approval.
 
 ## 10. Risiko yang tersisa
+- **Rate limit login panel di belakang reverse proxy:** IP yang dipakai adalah IP koneksi (proxy), bukan `X-Forwarded-For`, agar header itu tidak bisa dipalsukan. Akibatnya 8 percobaan gagal dari siapa pun mengunci login untuk semua orang selama 15 menit (bisa dipakai untuk mengganggu, bukan membobol).
+- **Heuristik read-only MCP** tetap heuristik: nama tool yang tidak mengandung kata kerja tulis tetapi sebenarnya menulis tetap bisa lolos bila server menandainya read-only. Untuk server yang tidak dipercaya, kosongkan `readonly_tools` dan semua aksi akan ditanya.
 - **Tanpa bubblewrap:** keamanan shell bergantung pada persetujuan manusia dan pembatasan systemd. Pasang `bubblewrap`; `arve --doctor` akan memberi tahu. Di Ubuntu 24.04+, AppArmor bisa memblokir user namespace. Kalau `bwrap --ro-bind / / true` gagal, lihat README bagian "Masalah umum".
 - **Program yang diizinkan tetap menjalankan kode:** `python`, `npm`, dan `pytest` menjalankan kode di dalam workspace. Isolasinya bergantung pada sandbox. Tanpa sandbox, setiap perintah ditanya.
 - **`fetch_url`:** ada celah waktu antara pengecekan IP dan koneksi (DNS rebinding). Risikonya rendah karena layanan internal tetap butuh kredensial dan service dibatasi systemd.
