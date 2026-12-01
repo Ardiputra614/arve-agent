@@ -186,3 +186,16 @@ jobs:
           if sudo env SUDO_USER=budi ARVE_NONINTERACTIVE=1 ARVE_BASE_URL='ftp://x y' bash install.sh; then
             echo "URL tidak valid seharusnya ditolak"; exit 1
           fi
+      - name: Perintah arve (help, status, restart, setup, version)
+        run: |
+          arve help | grep -q "arve setup"
+          arve version | grep -q "ARVE AGENT"
+          sudo arve status --no-pager | head -5
+          OLD=$(systemctl show -p MainPID --value arve-agent)
+          sudo arve restart
+          sleep 3
+          NEW=$(systemctl show -p MainPID --value arve-agent)
+          test "$NEW" != "$OLD" && test "$NEW" != "0"
+          sudo ARVE_NONINTERACTIVE=1 arve setup                        # pasang ulang: user agent tetap budi
+          sudo grep -q '^User=budi' /etc/systemd/system/arve-agent.service
+          sudo systemctl is-active arve-agent
