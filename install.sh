@@ -11,6 +11,7 @@
 #  tidak ditimpa.
 # ==============================================================
 set -euo pipefail
+HOME="${HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}"; export HOME   # mis. dijalankan systemd tanpa HOME
 
 # >>> GANTI dengan repo GitHub kamu sebelum push (atau set ARVE_REPO=user/repo saat menjalankan) <<<
 REPO="${ARVE_REPO:-Ardiputra614/arve-agent}"
@@ -523,7 +524,7 @@ Description=ARVE AGENT: update (ambil versi terbaru & pasang ulang)
 Type=oneshot
 ExecStartPre=$(command -v runuser) -u $RUN_USER -- rm -f $CONF_DIR/update-request
 ExecStart=$BIN update
-Environment=ARVE_NONINTERACTIVE=1
+Environment=ARVE_NONINTERACTIVE=1 HOME=/root
 UNIT
       systemctl daemon-reload && systemctl enable --now arve-agent >/dev/null 2>&1 && systemctl restart arve-agent
       systemctl enable --now arve-update.path >/dev/null 2>&1 || warn "update dari panel tidak aktif (arve-update.path)"
