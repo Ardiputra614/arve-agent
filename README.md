@@ -573,6 +573,12 @@ Yang tetap berlaku di folder produksi:
 - Direktori sistem (`/`, `/etc`, `/usr`, `/root`, `/var/lib` …) dan folder terlalu luas (`/var/www`, `/srv`, `/home`) selalu ditolak; sebutkan folder proyeknya.
 - Mencabut akses: hapus barisnya dari `.env`, lalu `sudo arve update`.
 
+**Kerja tanpa banyak izin (`ARVE_AUTO=1`)** — tambahkan ke `.env` (`arve config`), lalu `arve restart`:
+- Membaca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `git status/log/diff/show`, `read_file`, `grep`) selalu langsung jalan, juga tanpa `ARVE_AUTO`; di sandbox dikunci baca-saja.
+- Edit file di home/folder kerja langsung jalan. Isi lama dicadangkan (200 perubahan terakhir); batalkan dengan `/undo` atau `/undo 3`.
+- Tes, build, `git add`/`commit` di sandbox langsung jalan.
+- Tetap ditanya: edit di luar home (mis. `/var/www`), hapus/pindah, `git push`, install paket, MCP, jadwal. Tugas terjadwal & mode perusahaan tidak memakai `ARVE_AUTO`.
+
 **Akses penuh gaya Hermes (`ARVE_FULL_ACCESS`)** — agent berjalan sebagai user yang kamu pakai login, dan bisa menyentuh semua yang bisa diakses user itu:
 ```bash
 # login sebagai user-mu (mis. budi), lalu:

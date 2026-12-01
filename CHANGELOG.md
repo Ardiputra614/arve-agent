@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0 — Lebih sedikit izin: baca bebas, ARVE_AUTO, /undo
+
+- Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `git status/log/diff/show` bila sandbox aktif) tidak lagi minta izin — setara `read_file`. Di sandbox dijalankan baca-saja (tidak ada folder yang bisa ditulis). `tail -f` tetap ditanya.
+- `ARVE_AUTO=1` (opt-in): edit file di home/folder kerja dan perintah aman (tes, build, `git add/commit`) di sandbox langsung jalan, untuk sesi dengan pemilik (terminal, Telegram, panel). Tetap ditanya: luar home (produksi), perintah berisiko, MCP, jadwal. Tugas terjadwal & mode perusahaan tidak terpengaruh.
+- Cadangan otomatis sebelum setiap edit file (200 terakhir, di `~/.arve/undo`) dan perintah `/undo [n]` di Telegram & terminal.
+- Deskripsi `run_shell` memberi tahu AI: satu perintah tanpa operator; untuk membaca pakai `read_file/grep/list_files`.
+- Tes: `TestAutoMode` (6 tes).
+
 ## 1.8.4 — Telegram cepat di server dengan IPv6 rusak
 
 - Koneksi keluar mengutamakan IPv4 (IPv6 tetap sebagai cadangan; `ARVE_IPV6_FIRST=1` untuk urutan asli). Di VPS yang IPv6-nya terdaftar tapi tidak tersambung, setiap panggilan Telegram sebelumnya menunggu ±70 detik → bot tertinggal dan membalas pesan sebelumnya.

@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.8.4"
+VERSION = "1.9.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -307,7 +307,77 @@ def _confirm(what):
     name = (CURRENT_CALL or ("", ""))[0]
     if name in GRANT_TOOLS and grant_active() and not risky(what):
         return True
+    if _auto_ok(name, what) and not isinstance(UI, (JobUI, CompanyUI, SubUI)):   # hanya sesi dengan pemilik
+        return True
     return UI.confirm(f"{what}\n📁 {ROOT}")
+
+def auto_mode():
+    """ARVE_AUTO=1: kerja tanpa banyak izin — edit di home langsung jalan (dengan cadangan & /undo),
+    perintah aman (tes/build/git commit) di sandbox langsung jalan. Produksi & perintah berisiko tetap ditanya."""
+    return os.environ.get("ARVE_AUTO") == "1"
+
+def _auto_ok(name, what):
+    """Boleh disetujui otomatis oleh ARVE_AUTO? (bukan untuk tugas terjadwal/perusahaan: itu punya aturan sendiri)"""
+    if not auto_mode() or risky(what):
+        return False
+    if name in GRANT_TOOLS:
+        return True
+    if name == "run_shell":
+        try:
+            cmd = json.loads((CURRENT_CALL or ("", "{}"))[1] or "{}").get("command", "")
+        except ValueError:
+            return False
+        return shell_auto_ok(cmd)
+    return False
+
+UNDO_MAX = 200
+
+def _undo_dir():
+    return HOME / "undo"
+
+def undo_record(full):
+    """Simpan isi lama sebuah file (atau tanda 'file baru') sebelum ditulis, untuk /undo."""
+    try:
+        d = _undo_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        os.chmod(d, 0o700)
+        entry = {"path": str(full), "time": time.time()}
+        try:
+            entry["content"] = safe_read_text(full)
+        except FileNotFoundError:
+            entry["created"] = True
+        except (PermissionError, OSError, UnicodeError):
+            return
+        f = d / f"{time.time_ns()}.json"
+        f.write_text(json.dumps(entry, ensure_ascii=False))
+        os.chmod(f, 0o600)
+        old = sorted(d.glob("*.json"))
+        for x in old[:-UNDO_MAX]:
+            x.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+def undo(n=1):
+    """Batalkan n perubahan file terakhir (terbaru dulu)."""
+    items = sorted(_undo_dir().glob("*.json"))[-max(1, n):][::-1] if _undo_dir().exists() else []
+    if not items:
+        return "Tidak ada perubahan yang bisa dibatalkan."
+    out = []
+    for f in items:
+        try:
+            e = json.loads(f.read_text())
+            p = pathlib.Path(e["path"])
+            check_path(p, write=True)
+            if e.get("created"):
+                p.unlink(missing_ok=True)
+                out.append(f"🗑 {p} (file baru) dihapus")
+            else:
+                safe_write_text(p, e["content"])
+                out.append(f"↩️ {p} dikembalikan")
+        except (OSError, ValueError, KeyError, PermissionError) as ex:
+            out.append(f"⚠️ {f.name}: {ex}")
+        f.unlink(missing_ok=True)
+    return "\n".join(out)
 
 def _where(full):
     return f"\n   {PROD_MARK}: {full}" if outside_home(full) else ""
@@ -351,6 +421,7 @@ def t_write_file(path, content):
     full = check_path(path, write=True)
     if not _confirm(f"✏️ tulis {path} ({len(content)} karakter)" + _where(full)):
         return "Ditolak oleh pengguna."
+    undo_record(full)
     safe_write_text(path, content)
     return f"OK: {path} ditulis ({len(content.splitlines())} baris)."
 
@@ -364,6 +435,7 @@ def t_edit_file(path, old, new, replace_all=False):
         return f"GAGAL: 'old' muncul {n} kali. Tambah konteks agar unik, atau pakai replace_all."
     if not _confirm(f"✏️ edit {path} ({n} tempat)" + _where(full)):
         return "Ditolak oleh pengguna."
+    undo_record(full)
     safe_write_text(path, text.replace(old, new) if replace_all else text.replace(old, new, 1))
     return f"OK: {path} diedit ({n if replace_all else 1} penggantian)."
 
@@ -380,6 +452,7 @@ def t_multi_edit(path, edits):
         text = text.replace(e["old"], e["new"], 1)
     if not _confirm(f"✏️ edit {path} ({len(edits)} perubahan)" + _where(full)):
         return "Ditolak oleh pengguna."
+    undo_record(full)
     safe_write_text(path, text)
     return f"OK: {path} diedit ({len(edits)} perubahan, {len(orig.splitlines())}→{len(text.splitlines())} baris)."
 
@@ -432,6 +505,15 @@ NET_CMDS = {("git", "clone"), ("git", "fetch"), ("git", "pull"), ("git", "push")
 SHELL_OPERATORS = re.compile(r"[;&|<>`]|\$\(|\$\{|\n")
 GIT_BAD = re.compile(r"^(-c|--config-env|--exec-path|--upload-pack|--receive-pack|--exec|-u.+|--ext-diff|--textconv|"
                      r"--output|--git-dir|--work-tree|--namespace|--template|--separate-git-dir)(=.*)?$")
+# Perintah yang HANYA membaca: jalan tanpa izin (sama seperti read_file/list_files), selalu baca-saja di sandbox.
+READ_ONLY_CMDS = {"cat", "ls", "head", "tail", "wc", "pwd", "echo", "true", "false", "test", "diff"}
+READ_ONLY_GIT = {"status", "log", "diff", "show"}        # git: hanya bila sandbox aktif (config repo bisa menjalankan kode)
+
+def read_only_cmd(argv):
+    if argv[0] in READ_ONLY_CMDS:
+        return not any(a in ("-f", "-F", "--follow") or a.startswith("--follow") for a in argv[1:])  # tail -f
+    return argv[0] == "git" and len(argv) > 1 and argv[1] in READ_ONLY_GIT and sandbox_ok()
+
 SAFE_AUTO = {("git", "status"), ("git", "diff"), ("git", "log"), ("git", "show"),
              ("git", "add"), ("git", "commit"), ("ls", None), ("wc", None),
              ("pwd", None), ("python3", "-m"), ("python", "-m"), ("pytest", None), ("npm", "test"), ("npm", "run"),
@@ -503,7 +585,7 @@ def _limits(timeout):
             pass
     return apply
 
-def run_argv(argv, net, timeout=120):
+def run_argv(argv, net, timeout=120, readonly=False):
     """Jalankan argv di ROOT: env bersih, batas sumber daya, output dibatasi, sandbox bila ada."""
     timeout = max(1, min(int(timeout), _env_int("ARVE_SHELL_MAX_TIMEOUT", 900)))
     env = _clean_env()
@@ -531,16 +613,20 @@ def run_argv(argv, net, timeout=120):
                 rw = r not in ro and not (LAST_AUTO and outside_home(r))   # otomatis: produksi baca-saja
                 binds += ["--bind" if rw else "--ro-bind", str(r), str(r)]
         base = ["--ro-bind", "/", "/"]
-        if full_access() and not LAST_AUTO:
-            # akses penuh (disetujui manusia): seluruh sistem file dengan izin OS user agent, kecuali root,
-            # data agent, dan folder kredensial di home. Perintah otomatis tetap memakai sandbox ketat di atas.
-            base, binds, hide = ["--bind", "/", "/"], [], []
+        if full_access() and (readonly or not LAST_AUTO):
+            # akses penuh: seluruh sistem file dengan izin OS user agent, kecuali root, data agent, dan folder
+            # kredensial di home. Tulis hanya bila disetujui manusia; perintah baca-saja melihatnya read-only.
+            base, binds, hide = (["--ro-bind", "/", "/"] if readonly else ["--bind", "/", "/"]), [], []
             home = pathlib.Path.home().resolve()
             for d in ["/root", str(HOME.resolve())] + [str(home / x) for x in SECRET_DIRS]:
                 if os.path.isdir(d) and not _under(ROOT, pathlib.Path(d)):
                     hide += ["--tmpfs", d]
+        elif readonly:
+            # perintah baca-saja: tidak ada yang bisa ditulis, termasuk folder kerja dan folder tambahan
+            binds = ["--ro-bind" if b == "--bind" else b for b in binds]
         cmd = (["bwrap"] + base + ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide + binds +
-               ["--bind", str(ROOT), str(ROOT), "--chdir", str(ROOT), "--unshare-pid", "--unshare-ipc",
+               ["--ro-bind" if readonly else "--bind", str(ROOT), str(ROOT), "--chdir", str(ROOT),
+                "--unshare-pid", "--unshare-ipc",
                 "--unshare-uts", "--die-with-parent", "--new-session"] + ([] if net else ["--unshare-net"]) +
                ["--"] + cmd)
     with tempfile.TemporaryFile() as out:
@@ -567,6 +653,8 @@ def t_run_shell(command, timeout=120):
         argv, net = parse_command(command)
     except PermissionError as e:
         return f"DITOLAK: {e}"
+    if read_only_cmd(argv) and not net:
+        return run_argv(argv, False, timeout, readonly=True)      # hanya membaca: tanpa izin, seperti read_file
     box = "sandbox ✓" if sandbox_ok() else "TANPA sandbox ⚠"
     prod = [str(r) for r in allowed_roots() if outside_home(r) and r not in readonly_roots()]
     if full_access():
@@ -1384,7 +1472,8 @@ TOOLS = {
         {"path": "string?", "pattern": "string?"}),
     "grep": (t_grep, "Cari regex di isi file.",
         {"pattern": "string", "path": "string?", "glob": "string?"}),
-    "run_shell": (t_run_shell, "Jalankan perintah shell di folder kerja (tes, build, git, dll).",
+    "run_shell": (t_run_shell, "Jalankan SATU perintah di folder kerja (tes, build, git, dll). Tanpa operator shell "
+                  "(| > 2>&1 && ;). Untuk membaca/mencari/mendaftar file pakai read_file/grep/list_files.",
         {"command": "string", "timeout": "integer?"}),
     "remember": (t_remember, "Simpan fakta penting tentang pengguna/proyek untuk sesi berikutnya.",
         {"note": "string"}),
@@ -2530,7 +2619,9 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/models · /usage · /reset · /yes · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                elif cmd == "/undo":
+                    bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
                     sessions.pop(chat, None); sessions.pop(("ceo", chat), None)
                     ENABLED_MCP.clear()
@@ -3516,6 +3607,7 @@ Log:   journalctl {'' if root else '--user '}-u arve-agent -f""")
 
 HELP = """Perintah:
   /reset     mulai percakapan baru
+  /undo [n]  batalkan n perubahan file terakhir (default 1)
   /models    daftar & ganti model (/models 3, /models claude, /models openrouter)
   /model X   pakai nama model persis
   /memory    lihat memori tersimpan
@@ -3637,6 +3729,8 @@ def main():
                 continue
             if cmd in ("/exit", "/quit"):
                 break
+            elif cmd == "/undo":
+                print(undo(int(arg) if arg.strip().isdigit() else 1))
             elif cmd == "/reset":
                 messages = [{"role": "system", "content": system_prompt()}]
                 ceo_msgs = None
