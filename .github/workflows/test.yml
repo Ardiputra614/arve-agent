@@ -58,6 +58,62 @@ jobs:
           grep -q "MemoryMax=" /etc/systemd/system/arve-agent.service
           arve --version
           sudo arve --version
+      - name: Batas resource systemd sesuai
+        run: |
+          systemctl show arve-agent -p MemoryMax -p MemoryHigh -p TasksMax -p CPUQuotaPerSecUSec -p OOMScoreAdjust -p MemorySwapMax
+          test "$(systemctl show -p MemoryMax --value arve-agent)" = "$((640*1024*1024))"
+          test "$(systemctl show -p TasksMax --value arve-agent)" = "64"
+          test "$(systemctl show -p OOMScoreAdjust --value arve-agent)" = "500"
+      - name: Service tidak bisa melihat/menulis direktori produksi (namespace sungguhan)
+        run: |
+          sudo mkdir -p /var/www/produksi && echo RAHASIA | sudo tee /var/www/produksi/.env >/dev/null
+          PID=$(systemctl show -p MainPID --value arve-agent)
+          must_fail() { if "$@"; then echo "SEHARUSNYA GAGAL: $*"; exit 1; fi; }
+          AS_SVC="sudo nsenter -t $PID -m -S $(id -u arve) -G $(id -g arve)"
+          must_fail $AS_SVC cat /var/www/produksi/.env
+          must_fail $AS_SVC touch /etc/arve-pwn
+          must_fail $AS_SVC ls /root
+          must_fail sudo nsenter -t "$PID" -m test -e /var/www/produksi/.env      # disembunyikan, bahkan untuk root di namespace
+          test ! -e /etc/arve-pwn
+      - name: Crash & pemulihan service (kill -9)
+        run: |
+          OLD=$(systemctl show -p MainPID --value arve-agent)
+          sudo kill -9 "$OLD"
+          for i in $(seq 1 30); do
+            sleep 1
+            NEW=$(systemctl show -p MainPID --value arve-agent)
+            if [ "$NEW" != "0" ] && [ "$NEW" != "$OLD" ] && systemctl is-active --quiet arve-agent; then break; fi
+          done
+          echo "lama=$OLD baru=$NEW"
+          test "$NEW" != "0" && test "$NEW" != "$OLD"
+          sudo systemctl is-active arve-agent
+      - name: Update dengan konfigurasi lama berbahaya → berhenti, tidak ada yang berubah
+        run: |
+          echo CANARY | sudo tee /etc/arve-canary >/dev/null && sudo chmod 640 /etc/arve-canary
+          sudo cp -a /home/arve/.arve/workdir /tmp/workdir.ok
+          must_fail() { if "$@"; then echo "SEHARUSNYA GAGAL: $*"; exit 1; fi; }
+          echo /var/www | sudo -u arve tee /home/arve/.arve/workdir >/dev/null
+          must_fail sudo ARVE_NONINTERACTIVE=1 bash install.sh > /tmp/out1 2>&1; cat /tmp/out1
+          grep -q "Tidak aman" /tmp/out1
+          test "$(sudo stat -c '%U' /var/www/produksi /var/www/produksi/.env | sort -u)" = "root"
+          sudo cp -a /tmp/workdir.ok /home/arve/.arve/workdir
+          must_fail sudo ARVE_NONINTERACTIVE=1 ARVE_WORK_DIR=/var/www bash install.sh
+          must_fail sudo ARVE_NONINTERACTIVE=1 ARVE_WORK_DIR=/ bash install.sh
+          sudo -u arve mv /home/arve/.arve/.env /home/arve/.arve/.env.asli
+          sudo -u arve ln -s /etc/arve-canary /home/arve/.arve/.env
+          must_fail sudo ARVE_NONINTERACTIVE=1 bash install.sh > /tmp/out2 2>&1; cat /tmp/out2
+          grep -q "symlink" /tmp/out2
+          test "$(sudo cat /etc/arve-canary)" = "CANARY"
+          test "$(sudo stat -c '%U %a' /etc/arve-canary)" = "root 640"
+          sudo -u arve rm /home/arve/.arve/.env
+          sudo -u arve mv /home/arve/.arve/.env.asli /home/arve/.arve/.env
+      - name: Update normal (konfigurasi aman) tetap berhasil
+        run: |
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh
+          sudo systemctl is-active arve-agent
+          test "$(sudo stat -c '%U %a' /home/arve/.arve/.env)" = "arve 600"
+      - name: Tes regresi installer (root)
+        run: sudo python3 -m unittest tests.test_installer -v
       - name: Backup & restore teruji
         run: |
           sudo -u arve -H bash -c 'cd ~ && python3 /opt/arve-agent/arve_agent.py --backup /home/arve/b.tgz'

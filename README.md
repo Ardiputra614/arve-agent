@@ -500,9 +500,10 @@ Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandb
 - **Bukan root:** agent berjalan sebagai user khusus `arve`.
   - Seluruh sistem read-only kecuali `/home/arve`.
   - `/var/www`, `/srv`, dan `/root` tidak terlihat.
-  - RAM dibatasi 1 GB, CPU 1 core, dan prioritasnya rendah, jadi layanan produksi selalu didahulukan.
+  - RAM dibatasi 640 MB (mulai ditekan di 384 MB), swap 256 MB, CPU 50% satu core, maksimal 64 proses, dan prioritas rendah. Kalau RAM VPS habis, kernel mematikan agent lebih dulu, bukan layanan produksi (`OOMScoreAdjust=500`).
+  - Setiap proses anak shell dibatasi: memori data 768 MB, file 256 MB, waktu maksimal 15 menit, tanpa core dump. Bisa diubah lewat `ARVE_CHILD_MEM_MB`, `ARVE_CHILD_FSIZE_MB`, `ARVE_SHELL_MAX_TIMEOUT`.
 - **File:** agent hanya bisa membaca dan menulis di workspace yang diizinkan.
-  - Symlink yang keluar ditolak.
+  - Symlink yang keluar ditolak, termasuk symlink yang muncul setelah pengecekan (operasi file memakai `openat` + `O_NOFOLLOW`).
   - `.env`, kunci, kredensial, data agent (`~/.arve`), dan folder `.git/` dilindungi.
 - **Shell:** tanpa `shell=True`, hanya program di allowlist, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
   - Setiap perintah shell **selalu** minta izin.
@@ -520,11 +521,13 @@ Untuk `git push`, buat SSH key khusus untuk user `arve` (`sudo -u arve ssh-keyge
 
 **Memasang di VPS yang juga menjalankan layanan produksi:**
 - Pasang sebagai instalasi terpisah (`sudo bash install.sh`). Pemasang **tidak** menyentuh layanan lain, `/var/www`, Nginx, OpenClaw, Hermes, atau 9Router.
+  - Pemasang memvalidasi semua path (folder kerja, home agent, folder program) sebelum mengubah apa pun. Path sistem/produksi (`/`, `/var/www`, `/home`, `/root`, `/etc` …), symlink, atau file di `~/.arve` yang bukan milik agent membuat instalasi **berhenti** tanpa mengubah, memindah, atau menghapus file.
+  - Pemasang tidak memakai `chown -R`. File milik agent ditulis sebagai user agent, sehingga symlink yang ditanam di `~/.arve` tidak bisa dipakai untuk menulis file sistem saat `arve update`.
 - Gunakan bot Telegram **baru**; jangan memakai token bot yang sudah dipakai agent lain.
 - Jangan masukkan direktori produksi ke `ARVE_WORKSPACES`.
 - Cek setelah pasang:
   - `sudo -u arve ls /var/www` harus gagal.
-  - `systemctl show arve-agent -p MemoryMax,CPUQuotaPerSecUSec` harus menampilkan batasnya.
+  - `systemctl show arve-agent -p MemoryMax,MemoryHigh,TasksMax,CPUQuotaPerSecUSec,OOMScoreAdjust` harus menampilkan batasnya.
 
 **Yang tetap jadi tanggung jawabmu:**
 - Isi **`TELEGRAM_ALLOWED_USERS`**.

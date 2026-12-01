@@ -1,7 +1,7 @@
 # Laporan Audit Keamanan — ARVE AGENT
 
 - **Versi yang diaudit:** 1.3.1 (commit `2ae4f27`)
-- **Versi hasil perbaikan:** 1.4.0
+- **Versi hasil perbaikan:** 1.4.0, ditambah 1.4.1 (review lanjutan: installer & race)
 - **Metode:**
   - Pemeriksaan kode baris demi baris pada `arve_agent.py`, `install.sh`, dan unit systemd.
   - Pemeriksaan statis (nama tak terdefinisi, kecocokan skema tool).
@@ -115,10 +115,25 @@ Dengan `ProtectSystem=full`, agent masih bisa menulis ke semua lokasi yang bisa 
 | L3 | Tidak ada batas jumlah tugas terjadwal | diperbaiki (maks. 20 aktif) |
 | L4 | `fetch_url`: celah TOCTOU DNS rebinding antara pengecekan IP dan koneksi | **diterima**, karena risikonya kecil setelah H6 dan sandbox. Didokumentasikan di SECURITY.md |
 
+## Review lanjutan (1.4.1) — installer & race
+
+| ID | Severity | Temuan | Status |
+|---|---|---|---|
+| R1 | High | Installer (root) menjalankan `chown -R` pada WORK_DIR/CONF_DIR tanpa validasi. `~/.arve/workdir` berisi `/` atau `/var/www` membuat `arve update` mengubah pemilik seluruh sistem/proyek produksi. | diperbaiki |
+| R2 | High | Installer (root) menulis, `chmod`, dan membaca file di `~/.arve` (milik agent) sambil mengikuti symlink (`set_env`, `chmod 600 .env`, `workdir`, salin `.env.example`). Symlink yang ditanam agent → root menulis file sistem → eskalasi hak akses. | diperbaiki: semua operasi sebagai user agent, symlink ditolak |
+| R3 | Medium | `ARVE_USER` dengan home di luar `/home` (mis. `/var/www`) menyebabkan `chown -R` di sana. | diperbaiki: home divalidasi |
+| R4 | Medium | `ARVE_APP_DIR` di bawah home agent → root menjalankan kode yang bisa ditulis agent. | diperbaiki: ditolak saat root |
+| R5 | Medium | Symlink race (TOCTOU) antara `check_path` dan open/write pada tool file. | diperbaiki untuk tool file (openat + O_NOFOLLOW), diuji; shell bergantung pada sandbox |
+| R6 | Medium | Sandbox tidak menyembunyikan data agent bila HOME agent di luar `/home`. | diperbaiki: home user & data agent selalu disembunyikan |
+| R7 | Low | Tool MCP bernama pola baca tetapi berisi kata kerja tulis (`list_and_delete_all`) dianggap read-only bila server menandainya. | diperbaiki: kata kerja tulis membatalkan status read-only |
+| R8 | Low | File JSON status yang rusak (crash saat menulis versi lama) diabaikan lalu bisa tertimpa. | diperbaiki: salinan dikarantina (`*.rusak-<waktu>`) |
+| R10 | Medium | Nilai `ARVE_MEMORY_MAX` dll. dari `.env` milik agent ditulis root ke unit systemd tanpa validasi; `\` di akhir nilai menggabungkan baris berikutnya. | diperbaiki: format divalidasi |
+| R9 | Low | Batas sumber daya terlalu longgar untuk VPS 2,2 GiB bersama produksi (1G/100%/128). | disetel ulang: 384M/640M/swap 256M/50%/64, OOMScoreAdjust 500; batas per proses anak |
+
 ## Di luar cakupan / risiko yang diterima
 - **Instalasi `curl | bash`:** mempercayai repo GitHub pemilik. Dokumentasi menyarankan memeriksa script sebelum menjalankannya.
 - **Tanpa sandbox:** kalau bubblewrap tidak tersedia, keamanan shell bergantung pada persetujuan manusia per perintah dan pembatasan systemd. `arve --doctor` akan memperingatkan.
 - **Prompt injection dari web:** konten web bisa mencoba memengaruhi agent. Mitigasinya adalah semua aksi berisiko melewati approval dan sandbox. Risiko ini tidak bisa dihilangkan sepenuhnya.
 
 ## Hasil pengujian & penilaian kesiapan
-Lihat bagian akhir `CHANGELOG.md` (1.4.0) untuk hasil tes dan pengukuran sumber daya.
+Lihat `CHANGELOG.md` (1.4.0 dan 1.4.1) untuk hasil tes, tes yang tidak dijalankan, dan pengukuran sumber daya. Status 1.4.1: **siap untuk uji staging**, belum dinyatakan siap produksi sebelum diuji di VPS sungguhan dengan persetujuan pemilik.
