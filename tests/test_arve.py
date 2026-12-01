@@ -628,6 +628,34 @@ class TestTelegram(unittest.TestCase):
             bot.close()
 
 
+class TestNetwork(unittest.TestCase):
+    def test_ipv4_first(self):
+        import socket
+        fake = [(socket.AF_INET6, 1, 6, "", ("::1", 80, 0, 0)), (socket.AF_INET, 1, 6, "", ("127.0.0.1", 80))]
+        saved = A._orig_getaddrinfo
+        A._orig_getaddrinfo = lambda *a, **k: list(fake)
+        try:
+            self.assertEqual(socket.getaddrinfo("x", 80)[0][0], socket.AF_INET)
+            self.assertEqual(len(socket.getaddrinfo("x", 80)), 2)          # IPv6 tetap ada sebagai cadangan
+            os.environ["ARVE_IPV6_FIRST"] = "1"
+            self.assertEqual(socket.getaddrinfo("x", 80)[0][0], socket.AF_INET6)
+        finally:
+            os.environ.pop("ARVE_IPV6_FIRST", None)
+            A._orig_getaddrinfo = saved
+
+    def test_models_number_after_restart(self):
+        def h(method, path, headers, body):
+            return 200, {}, {"data": [{"id": "b-model"}, {"id": "a-model"}]}
+        srv = Mock(h)
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "x", "custom")
+            self.assertEqual(llm.listed, [])
+            text, _ = A.cmd_models(llm, "2")
+            self.assertEqual(llm.model, "b-model", text)
+        finally:
+            srv.close()
+
+
 class TestPanel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

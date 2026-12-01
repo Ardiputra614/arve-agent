@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.4 — Telegram cepat di server dengan IPv6 rusak
+
+- Koneksi keluar mengutamakan IPv4 (IPv6 tetap sebagai cadangan; `ARVE_IPV6_FIRST=1` untuk urutan asli). Di VPS yang IPv6-nya terdaftar tapi tidak tersambung, setiap panggilan Telegram sebelumnya menunggu ±70 detik → bot tertinggal dan membalas pesan sebelumnya.
+- Batas tunggu Telegram: kirim pesan 20 detik (dulu 70); peringatan di log bila panggilan Telegram lambat (>5 detik).
+- `/models <nomor>` setelah restart tidak lagi menjawab "Nomor tidak ada": daftar diambil ulang otomatis.
+
 ## 1.8.3 — Pesan Telegram lama tidak dijalankan ulang
 
 - Pesan yang dikirim saat bot mati/restart (disimpan Telegram hingga 24 jam) tidak lagi dijalankan otomatis setelah bot menyala — mis. `/models 15` lama yang memilih model salah. Bot memberi tahu pesan mana yang dilewati. Batas usia: `ARVE_TG_MAX_AGE` (default 120 detik).
