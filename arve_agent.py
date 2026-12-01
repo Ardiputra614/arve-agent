@@ -484,7 +484,8 @@ def run_argv(argv, net, timeout=120):
         binds = []          # folder tambahan yang diizinkan pemilik dibuka lagi di dalam sandbox
         ro = readonly_roots()
         for r in allowed_roots():
-            if r.is_dir() and not _under(r, ROOT) and any(_under(r, h) for h in hidden):
+            if (r.is_dir() and not _under(r, ROOT) and not _under(HOME.resolve(), r)
+                    and not _under(pathlib.Path.home().resolve(), r)):        # jangan buka lagi data agent
                 rw = r not in ro and not (LAST_AUTO and outside_home(r))   # otomatis: produksi baca-saja
                 binds += ["--bind" if rw else "--ro-bind", str(r), str(r)]
         cmd = (["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide + binds +
