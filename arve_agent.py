@@ -13,7 +13,7 @@ Pakai:
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.8.1"
+VERSION = "1.8.2"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -1537,6 +1537,8 @@ class LLM:
             raise RuntimeError(f"Gagal ambil daftar model: HTTP {e.code}")
         except (urllib.error.URLError, OSError) as e:
             raise RuntimeError(f"Gagal ambil daftar model: {e}")
+        except ValueError:
+            raise RuntimeError("Gagal ambil daftar model: balasan bukan JSON (cek URL, harus diakhiri /v1)")
         items = data.get("data") or data.get("models") or [] if isinstance(data, dict) else data
         ids = [(x.get("id") or x.get("name") or "") if isinstance(x, dict) else str(x) for x in items]
         return sorted({i.removeprefix("models/") for i in ids if i})
@@ -1548,7 +1550,7 @@ class LLM:
             # prompt caching Anthropic: tools + system dibaca ulang ±10% harga
             msgs[0] = {"role": "system", "content": [{"type": "text", "text": msgs[0]["content"],
                                                       "cache_control": {"type": "ephemeral"}}]}
-        body = json.dumps({"model": self.model, "messages": msgs,
+        body = json.dumps({"model": self.model, "messages": msgs, "stream": False,
                            "tools": tools, "tool_choice": "auto"}).encode()
         headers = {"Content-Type": "application/json", "User-Agent": f"arve-agent/{VERSION}"}
         if self.key:
@@ -1560,7 +1562,7 @@ class LLM:
             req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as r:
-                    data = json.loads(r.read())
+                    data = _parse_completion(r.read(), r.headers.get("Content-Type", ""))
                 if not isinstance(data, dict) or not data.get("choices"):
                     err = data.get("error") if isinstance(data, dict) else None
                     msg = (err.get("message") if isinstance(err, dict) else err) or str(data)[:300]
@@ -1592,6 +1594,51 @@ class LLM:
                     time.sleep(2 ** attempt)
                     continue
                 raise RuntimeError(f"Tidak bisa konek ke {self.base}: {reason}")
+
+class BadResponse(RuntimeError):
+    pass
+
+def _parse_completion(raw, ctype=""):
+    """JSON biasa, atau SSE (data: …) dari router yang tetap streaming walau diminta stream=false."""
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise BadResponse("balasan kosong dari penyedia AI")
+    if "event-stream" in ctype or text.startswith(("data:", "event:", ":")):
+        msg, calls, usage, err = {"role": "assistant", "content": ""}, {}, {}, None
+        for line in text.splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+            try:
+                ev = json.loads(payload)
+            except ValueError:
+                continue
+            err = ev.get("error") or err
+            usage = ev.get("usage") or usage
+            for ch in ev.get("choices") or []:
+                d = ch.get("delta") or ch.get("message") or {}
+                msg["content"] += d.get("content") or ""
+                for tc in d.get("tool_calls") or []:
+                    slot = calls.setdefault(tc.get("index", len(calls)), {"id": "", "type": "function",
+                                                                         "function": {"name": "", "arguments": ""}})
+                    slot["id"] = tc.get("id") or slot["id"]
+                    f = tc.get("function") or {}
+                    slot["function"]["name"] += f.get("name") or ""
+                    slot["function"]["arguments"] += f.get("arguments") or ""
+        if calls:
+            msg["tool_calls"] = [calls[k] for k in sorted(calls)]
+        if not msg["content"] and not calls:
+            if err:
+                return {"error": err}
+            raise BadResponse(f"stream tanpa isi: {text[:200]}")
+        return {"choices": [{"message": msg}], "usage": usage}
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise BadResponse(f"balasan bukan JSON (Content-Type: {ctype or '-'}): {text[:200]}")
 
 def _retry_notice(text):
     """Kabari pengguna (Telegram/terminal) saat agent menunggu penyedia AI, supaya tidak tampak macet."""

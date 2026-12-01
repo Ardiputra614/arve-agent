@@ -426,6 +426,54 @@ class TestFastFail(unittest.TestCase):
         self.assertLess(time.time() - t0, 10, r.stdout)
         self.assertIn("Tidak bisa konek", r.stdout + r.stderr)
 
+
+class TestResponseFormats(unittest.TestCase):
+    """Router (mis. 9Router) yang membalas streaming / format aneh."""
+
+    def run_with(self, status, headers, body):
+        seen = {}
+        def h(method, path, hdrs, b):
+            seen["body"] = b
+            return status, headers, body
+        srv = Mock(h)
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "combo-first", "custom")
+            return llm.chat([{"role": "system", "content": "x"}, {"role": "user", "content": "tes"}]), seen
+        finally:
+            srv.close()
+
+    def test_requests_non_stream(self):
+        _, seen = self.run_with(200, {}, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]})
+        self.assertIs(seen["body"]["stream"], False)
+
+    def test_sse_text(self):
+        sse = ('data: {"choices":[{"delta":{"role":"assistant","content":"O"}}]}\n\n'
+               'data: {"choices":[{"delta":{"content":"K"}}]}\n\n'
+               'data: {"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\ndata: [DONE]\n\n')
+        (msg, usage), _ = self.run_with(200, {"Content-Type": "text/event-stream"}, sse)
+        self.assertEqual(msg["content"], "OK")
+        self.assertEqual(usage.get("prompt_tokens"), 3)
+
+    def test_sse_tool_calls(self):
+        sse = ('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"read_file","arguments":"{\\"pa"}}]}}]}\n\n'
+               'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"th\\": \\"a.py\\"}"}}]}}]}\n\n'
+               'data: [DONE]\n\n')
+        (msg, _), _ = self.run_with(200, {"Content-Type": "text/event-stream"}, sse)
+        tc = msg["tool_calls"][0]
+        self.assertEqual((tc["id"], tc["function"]["name"]), ("c1", "read_file"))
+        self.assertEqual(json.loads(tc["function"]["arguments"]), {"path": "a.py"})
+
+    def test_html_reply_clear_error(self):
+        t0 = time.time()
+        with self.assertRaises(RuntimeError) as cm:
+            self.run_with(200, {"Content-Type": "text/html"}, "<html>Bad Gateway</html>")
+        self.assertIn("bukan JSON", str(cm.exception))
+        self.assertIn("Bad Gateway", str(cm.exception))
+        self.assertLess(time.time() - t0, 2)                   # tidak dicoba ulang
+        with self.assertRaises(RuntimeError) as cm:
+            self.run_with(200, {}, "")
+        self.assertIn("kosong", str(cm.exception))
+
 def importlib_reload_presets():
     A.MCP_PRESETS["buffer"][1]["url"] = os.environ.get("ARVE_BUFFER_URL", "https://mcp.buffer.com/mcp")
 
