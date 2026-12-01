@@ -366,6 +366,7 @@ fi
 for k in ARVE_PROVIDER ARVE_MODEL ARVE_API_KEY; do
   if [ -n "${!k:-}" ]; then set_env "$k" "${!k}"; fi
 done
+if [ -n "${ARVE_PROVIDER:-}${ARVE_MODEL:-}${ARVE_BASE_URL:-}" ]; then as_user rm -f "$CONF_DIR/state.json"; fi
 if [ "$(get_env ARVE_FULL_ACCESS)" = "1" ]; then
   if [ "$RUN_USER" = "root" ]; then
     warn "ARVE_FULL_ACCESS diabaikan: agent berjalan sebagai root (akses penuh hanya untuk user biasa)"
@@ -401,6 +402,7 @@ elif [ "$INTERACTIVE" = "1" ]; then
     *) PROV=openrouter; KEYVAR=OPENROUTER_API_KEY;;
   esac
   set_env ARVE_PROVIDER "$PROV"
+  as_user rm -f "$CONF_DIR/state.json"     # pilihan lama dari /models tidak menimpa konfigurasi baru
   if [ -n "$KEYVAR" ]; then
     v="$(ask "API key $PROV" "$(get_env "$KEYVAR")" secret)"; [ -n "$v" ] && set_env "$KEYVAR" "$v"
   fi

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 — Cepat gagal, tidak tampak macet
+
+- Penyedia AI salah alamat / mati (koneksi ditolak, nama host salah): langsung diberi tahu dengan saran `arve setup`, tanpa coba ulang (sebelumnya 5 percobaan, jeda ±15 detik per pesan).
+- Coba ulang untuk error sementara (429/5xx/timeout) dibatasi 3× (`ARVE_LLM_RETRIES`), batas tunggu 180 detik (`ARVE_LLM_TIMEOUT`); setiap coba ulang dikabarkan di Telegram/terminal ("⏳ … mencoba lagi").
+- `arve doctor` cepat: satu percobaan, batas 30 detik, menampilkan penyedia/URL/model dan progres. Sambung ke MCP maksimal 20 detik; daftar model 15 detik.
+- `arve setup` (dan konfigurasi lewat variabel lingkungan) menghapus pilihan model lama dari `/models`, sehingga penyedia baru (mis. 9Router) langsung dipakai.
+
 ## 1.8.0 — Perintah `arve` lengkap
 
 - `arve setup` seperti `hermes setup`: pilih penyedia → isi key/URL → daftar model diambil dari penyedia → cari (mis. "claude") → pilih nomor. Daftar diambil sekali saat setup, tidak menambah beban saat agent berjalan. Opsi baru `--list-models`.
