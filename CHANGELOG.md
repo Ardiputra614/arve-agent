@@ -2,7 +2,8 @@
 
 ## 1.8.0 — Perintah `arve` lengkap
 
-- Baru: `arve setup` (konfigurasi ulang kapan saja, seperti `hermes setup`), `arve config`, `arve restart|start|stop|status|logs`, `arve doctor`, `arve backup|restore`, `arve version`, `arve help`. Perintah service/setup/update otomatis memakai sudo bila perlu.
+- `arve setup` seperti `hermes setup`: pilih penyedia → isi key/URL → daftar model diambil dari penyedia → cari (mis. "claude") → pilih nomor. Daftar diambil sekali saat setup, tidak menambah beban saat agent berjalan. Opsi baru `--list-models`.
+- Baru: `arve setup` (konfigurasi ulang kapan saja), `arve config`, `arve restart|start|stop|status|logs`, `arve doctor`, `arve backup|restore`, `arve version`, `arve help`. Perintah service/setup/update otomatis memakai sudo bila perlu.
 - Perbaikan: `arve update` dan `arve setup` mempertahankan user agent yang sama (sebelumnya update pada mode akses penuh akan kembali ke user `arve`).
 - `arve config` membuka `.env` sebagai user agent, bukan root.
 - CI menguji `help`, `version`, `status`, `restart` (PID baru), dan `setup` (user agent tetap).

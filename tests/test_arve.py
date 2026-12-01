@@ -339,6 +339,20 @@ class TestCustomProvider(unittest.TestCase):
         finally:
             srv.close()
 
+    def test_list_models_flag_for_setup(self):
+        """`arve setup` memakai --list-models untuk menampilkan pilihan model setelah key diisi."""
+        srv, _ = self.make(need_key="sk-9r")
+        try:
+            e = self.env("d", ARVE_BASE_URL=srv.url + "/v1", ARVE_API_KEY="sk-9r")
+            r = self.run_env(e, ["--list-models", "-p", "custom"])
+            self.assertEqual(r.stdout.split(), ["gh/gpt-5", "kr/claude-sonnet"], r.stderr)
+            r = self.run_env(self.env("e", ARVE_BASE_URL=srv.url + "/v1", ARVE_API_KEY="salah"),
+                             ["--list-models", "-p", "custom"])
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("Gagal mengambil daftar model", r.stderr)
+        finally:
+            srv.close()
+
     def test_custom_without_url_rejected(self):
         llm = A.LLM("https://openrouter.ai/api/v1", "k", "m", "openrouter")
         os.environ.pop("ARVE_BASE_URL", None)

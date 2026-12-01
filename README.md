@@ -508,7 +508,7 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 |---|---|
 | `arve` | chat di terminal (folder saat ini) |
 | `arve "tugas"` | kerjakan satu tugas lalu keluar |
-| `arve setup` | ulangi pertanyaan konfigurasi: penyedia AI (termasuk URL custom/9Router), key, model, Telegram, panel |
+| `arve setup` | konfigurasi ulang seperti `hermes setup`: pilih penyedia (termasuk URL custom/9Router) → isi key → pilih model dari daftar yang diambil langsung dari penyedia → Telegram, panel |
 | `arve config` | edit `.env` langsung, lalu `arve restart` |
 | `arve restart` · `arve start` · `arve stop` | kendalikan service 24/7 |
 | `arve status` · `arve logs` | status & log service (live) |

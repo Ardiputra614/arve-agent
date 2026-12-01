@@ -405,12 +405,34 @@ elif [ "$INTERACTIVE" = "1" ]; then
     v="$(ask "API key $PROV" "$(get_env "$KEYVAR")" secret)"; [ -n "$v" ] && set_env "$KEYVAR" "$v"
   fi
   defm="$(get_env ARVE_MODEL)"; [ -z "$defm" ] && [ "$PROV" = "openrouter" ] && defm="anthropic/claude-sonnet-4.5"
-  if [ "$PROV" = "custom" ]; then
-    v="$(ask "Nama model persis di endpoint itu (kosong = model pertama dari daftar endpoint)" "${defm}")"
+  # seperti 'hermes setup': ambil daftar model dari penyedia (sekali, saat setup saja) lalu pilih nomor
+  echo "  mengambil daftar model dari $PROV ..."
+  MODELS="$(as_user python3 "$APP_DIR/arve_agent.py" --list-models -p "$PROV" 2>/dev/null | head -2000 || true)"
+  v=""
+  if [ -n "$MODELS" ]; then
+    total="$(printf '%s\n' "$MODELS" | wc -l | tr -d ' ')"
+    ok "$total model tersedia"
+    while :; do
+      q="$(ask "Cari model (mis. claude, gpt, gemini; Enter = tampilkan semua)" "")"
+      LIST="$(printf '%s\n' "$MODELS" | grep -i -F -- "$q" | head -40 || true)"
+      if [ -z "$LIST" ]; then warn "tidak ada yang cocok dengan '$q'"; continue; fi
+      printf '%s\n' "$LIST" | nl -w3 -s'. ' | sed 's/^/  /'
+      n="$(printf '%s\n' "$LIST" | wc -l | tr -d ' ')"
+      [ "$n" -ge 40 ] && echo "  … (maks. 40 ditampilkan; persempit pencarian)"
+      a="$(ask "Nomor model (atau ketik nama persis; c = cari lagi)" "${defm}")"
+      if [ "$a" = "c" ]; then continue; fi
+      if [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -ge 1 ] && [ "$a" -le "$n" ]; then
+        v="$(printf '%s\n' "$LIST" | sed -n "${a}p")"
+      else
+        v="$a"
+      fi
+      break
+    done
   else
-    v="$(ask "Model awal (Enter = bawaan; bisa diganti nanti dengan /models)" "${defm}")"
+    warn "daftar model tidak bisa diambil (cek key/URL); ketik nama model manual"
+    v="$(ask "Nama model (Enter = bawaan; bisa diganti nanti dengan /models)" "${defm}")"
   fi
-  [ -n "$v" ] && set_env ARVE_MODEL "$v"
+  [ -n "$v" ] && set_env ARVE_MODEL "$v" && ok "model: $v"
 
   echo
   if yes_no "Pakai bot Telegram (chat dari HP, laporan, tombol persetujuan)?" "Y"; then
