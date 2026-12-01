@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import sys
@@ -930,6 +931,105 @@ class TestExtraPaths(Base):
         self.assertFalse((self.logs / "x").exists(), out)
         out = A.run_argv(["python3", "-c", f"print(open({str(self.logs / 'error.log')!r}).read())"], False, 30)
         self.assertIn("ERR 500", out)
+
+
+# ====================================================================== akses penuh (ARVE_FULL_ACCESS)
+class TestFullAccess(Base):
+    """Gaya Hermes: semua yang bisa diakses user OS agent, kecuali root/sistem inti; aksi luar tetap ditanya."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["ARVE_FULL_ACCESS"] = "1"
+        self._geteuid = A.os.geteuid
+        A.os.geteuid = lambda: 1000                     # agent = user biasa (tes ini bisa jalan sebagai root)
+        self.other = (TMP / "data-lain").resolve()
+        self.other.mkdir(exist_ok=True)
+        (self.other / "catatan.txt").write_text("ISI-LAIN")
+        (self.other / ".env").write_text("DB_PASSWORD=x")
+
+    def tearDown(self):
+        A.os.geteuid = self._geteuid
+        os.environ.pop("ARVE_FULL_ACCESS", None)
+        super().tearDown()
+
+    def test_reads_and_writes_anywhere_user_can(self):
+        self.assertTrue(A.full_access())
+        self.assertIn("ISI-LAIN", self.call("read_file", path=str(self.other / "catatan.txt")))
+        self.assertIn("OK", self.call("write_file", path=str(self.other / "baru.txt"), content="x"))
+        self.assertTrue(any("DI LUAR HOME AGENT" in a for a in self.ui.asked))
+        self.assertIn("RAHASIA-LUAR", self.call("read_file", path=str(self.outside / "secret.txt")))
+
+    def test_root_and_core_dirs_blocked(self):
+        for p in ("/root/.bashrc", "/proc/1/environ", "/sys/kernel", "/dev/sda", "/boot/grub", "/run/secrets"):
+            with self.assertRaises(PermissionError, msg=p):
+                A.check_path(p)
+        for p in ("/etc/hosts", "/usr/bin/x", "/var/lib/dpkg/x"):
+            with self.assertRaises(PermissionError, msg=p):
+                A.check_path(p, write=True)
+        A.check_path("/etc/hosts")                          # membaca file sistem biasa boleh (seperti user)
+
+    def test_agent_data_secrets_git_still_protected(self):
+        self.assertIn("rahasia", self.call("read_file", path=str(self.other / ".env")))
+        self.assertIn("dilindungi", self.call("read_file", path=str(A.HOME / "jobs.json")))
+        with self.assertRaises(PermissionError):
+            A.check_path(str(self.other / ".git" / "hooks" / "pre-commit"), write=True)
+
+    def test_never_when_running_as_root(self):
+        A.os.geteuid = lambda: 0
+        self.assertFalse(A.full_access())
+        self.assertIn("Di luar workspace", self.call("read_file", path=str(self.other / "catatan.txt")))
+
+    def test_off_by_default(self):
+        os.environ.pop("ARVE_FULL_ACCESS")
+        self.assertFalse(A.full_access())
+        self.assertIn("Di luar workspace", self.call("read_file", path=str(self.other / "catatan.txt")))
+
+    def test_no_auto_approval_outside_workspace(self):
+        A.grant_files()
+        self.ui.answer = False
+        self.assertIn("Ditolak", self.call("write_file", path=str(self.other / "g.txt"), content="x"))
+        self.assertIn("OK", self.call("write_file", path="lokal.txt", content="x"))
+        job = {"id": 98, "prompt": "x", "perms": ["write", "shell"]}
+        saved_ui, A.UI = A.UI, A.JobUI(job)
+        saved_ap, saved_n = A.approval_create, A.NOTIFY_APPROVAL
+        A.approval_create, A.NOTIFY_APPROVAL = (lambda *a, **k: 1), (lambda aid: None)
+        try:
+            A.CURRENT_CALL = ("write_file", "{}")
+            with self.assertRaises(A.NeedsApproval):
+                A.t_write_file(str(self.other / "job.txt"), "x")
+        finally:
+            A.UI, A.approval_create, A.NOTIFY_APPROVAL = saved_ui, saved_ap, saved_n
+        self.assertFalse((self.other / "job.txt").exists())
+
+    def test_shell_paths_follow_full_policy(self):
+        A.parse_command(f"cat {self.other / 'catatan.txt'}")
+        for c in ("cat /root/.bashrc", "cat /proc/1/environ", f"cat {self.other / '.env'}"):
+            with self.assertRaises(PermissionError, msg=c):
+                A.parse_command(c)
+
+    def test_sandbox_full(self):
+        if not A.sandbox_ok():
+            if os.environ.get("ARVE_REQUIRE_SANDBOX") == "1":
+                self.fail("ARVE_REQUIRE_SANDBOX=1 tetapi bubblewrap tidak bisa dipakai")
+            self.skipTest("bubblewrap tidak tersedia (diuji di CI job sandbox)")
+        A.LAST_AUTO = False
+        self.other = pathlib.Path(__file__).resolve().parent / ".tmp-full-access"   # di luar /tmp (privat di sandbox)
+        self.other.mkdir(exist_ok=True)
+        self.addCleanup(shutil.rmtree, self.other, True)
+        w = f"open({str(self.other / 'dari-sandbox.txt')!r},'w').write('ok')"
+        out = A.run_argv(["python3", "-c", w], False, 30)
+        self.assertTrue((self.other / "dari-sandbox.txt").exists(), out)
+        (self.other / "dari-sandbox.txt").unlink()
+        A.HOME.mkdir(parents=True, exist_ok=True)
+        (A.HOME / "probe").write_text("DATA-AGENT")
+        out = A.run_argv(["python3", "-c", f"print(open({str(A.HOME / 'probe')!r}).read())"], False, 30)
+        self.assertNotIn("DATA-AGENT", out)
+        A.LAST_AUTO = True                                # disetujui otomatis → sandbox ketat
+        try:
+            A.run_argv(["python3", "-c", w], False, 30)
+        finally:
+            A.LAST_AUTO = False
+        self.assertFalse((self.other / "dari-sandbox.txt").exists())
 
 # ====================================================================== crash & pemulihan
 class TestCrashRecovery(unittest.TestCase):

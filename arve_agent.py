@@ -13,7 +13,7 @@ Pakai:
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -91,6 +91,14 @@ def readonly_roots():
     rw = [WORKSPACE] + _roots_from("ARVE_WORKSPACES")
     return [r for r in _roots_from("ARVE_WORKSPACES_RO") if not any(_under(r, w) for w in rw)]
 
+# Mode akses penuh (gaya Hermes, opt-in ARVE_FULL_ACCESS=1): agent boleh menyentuh SEMUA yang bisa diakses
+# user OS-nya — kecuali root. Tidak pernah aktif bila agent berjalan sebagai root. Tetap diblokir: /root,
+# /proc, /sys, /dev, /boot, /run, data agent, folder program, file rahasia; menulis ke direktori sistem.
+FULL_DENY = ("/root", "/proc", "/sys", "/dev", "/boot", "/run")
+
+def full_access():
+    return os.environ.get("ARVE_FULL_ACCESS") == "1" and not (hasattr(os, "geteuid") and os.geteuid() == 0)
+
 def outside_home(full):
     """Path di luar home agent (mis. proyek produksi) — ditandai jelas di permintaan izin."""
     full = pathlib.Path(full)
@@ -114,6 +122,8 @@ def check_path(p, write=False):
     - file rahasia (.env, kunci, kredensial) diblokir; folder .git tidak boleh ditulis (hook = kode)"""
     raw = pathlib.Path(os.path.expanduser(str(p)))
     full = (raw if raw.is_absolute() else ROOT / raw).resolve()
+    if full_access():
+        return _check_full(full, write)
     roots = allowed_roots() + ([ROOT] if any(_under(ROOT, r) for r in allowed_roots()) else [])
     if not any(_under(full, r) for r in roots):
         raise PermissionError(f"Di luar workspace yang diizinkan: {full}")
@@ -129,6 +139,19 @@ def check_path(p, write=False):
     if write and any(_under(full, r) for r in readonly_roots()):
         raise PermissionError(f"Folder ini baca-saja untuk agent (ARVE_WORKSPACES_RO): {full}")
     if write and ".git" in full.relative_to(next(r for r in roots if _under(full, r))).parts:
+        raise PermissionError("Folder .git tidak boleh ditulis langsung (pakai perintah git).")
+    return full
+
+def _check_full(full, write):
+    if any(_under(full, pathlib.Path(d)) for d in FULL_DENY):
+        raise PermissionError(f"Diblokir (root/sistem inti): {full}")
+    if _under(full, HOME.resolve()) or _under(full, PROGRAM_DIR):
+        raise PermissionError(f"Data/program agent dilindungi: {full}")
+    if write and any(_under(full, pathlib.Path(d)) for d in NEVER_EXTRA):
+        raise PermissionError(f"Direktori sistem tidak boleh ditulis: {full}")
+    if _is_secret(full):
+        raise PermissionError(f"File rahasia diblokir: {full.name}. Minta pengguna bila benar-benar perlu.")
+    if write and ".git" in full.parts:
         raise PermissionError("Folder .git tidak boleh ditulis langsung (pakai perintah git).")
     return full
 
@@ -151,7 +174,8 @@ def _walk_dirs(p, create=False):
     """Kembalikan (fd direktori induk, nama komponen terakhir) tanpa mengikuti symlink."""
     lex = _lexical(p)
     check_path(lex, write=create)                       # kebijakan (resolve) — tetap wajib
-    roots = sorted({r for r in allowed_roots() + [ROOT] if any(_under(r, a) for a in allowed_roots())},
+    base = allowed_roots() + ([pathlib.Path("/")] if full_access() else [])
+    roots = sorted({r for r in base + [ROOT] if any(_under(r, a) for a in base)},
                    key=lambda r: len(str(r)), reverse=True)
     root = next((r for r in roots if _under(lex, r)), None)
     if root is None or lex == root:
@@ -488,7 +512,16 @@ def run_argv(argv, net, timeout=120):
                     and not _under(pathlib.Path.home().resolve(), r)):        # jangan buka lagi data agent
                 rw = r not in ro and not (LAST_AUTO and outside_home(r))   # otomatis: produksi baca-saja
                 binds += ["--bind" if rw else "--ro-bind", str(r), str(r)]
-        cmd = (["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide + binds +
+        base = ["--ro-bind", "/", "/"]
+        if full_access() and not LAST_AUTO:
+            # akses penuh (disetujui manusia): seluruh sistem file dengan izin OS user agent, kecuali root,
+            # data agent, dan folder kredensial di home. Perintah otomatis tetap memakai sandbox ketat di atas.
+            base, binds, hide = ["--bind", "/", "/"], [], []
+            home = pathlib.Path.home().resolve()
+            for d in ["/root", str(HOME.resolve())] + [str(home / x) for x in SECRET_DIRS]:
+                if os.path.isdir(d) and not _under(ROOT, pathlib.Path(d)):
+                    hide += ["--tmpfs", d]
+        cmd = (["bwrap"] + base + ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide + binds +
                ["--bind", str(ROOT), str(ROOT), "--chdir", str(ROOT), "--unshare-pid", "--unshare-ipc",
                 "--unshare-uts", "--die-with-parent", "--new-session"] + ([] if net else ["--unshare-net"]) +
                ["--"] + cmd)
@@ -518,7 +551,10 @@ def t_run_shell(command, timeout=120):
         return f"DITOLAK: {e}"
     box = "sandbox ✓" if sandbox_ok() else "TANPA sandbox ⚠"
     prod = [str(r) for r in allowed_roots() if outside_home(r) and r not in readonly_roots()]
-    where = f"\n   {PROD_MARK}: perintah bisa mengubah {', '.join(prod)}" if prod and (outside_home(ROOT) or not sandbox_ok()) else ""
+    if full_access():
+        prod = ["semua folder yang bisa diakses user agent (ARVE_FULL_ACCESS)"]
+    where = (f"\n   {PROD_MARK}: perintah bisa mengubah {', '.join(prod)}"
+             if prod and (outside_home(ROOT) or not sandbox_ok() or full_access()) else "")
     if not _confirm(f"⚙️ jalankan: {shlex.join(argv)}\n   {box} · jaringan: {'ya' if net else 'tidak'} · timeout {timeout}s" + where):
         return "Ditolak oleh pengguna."
     return run_argv(argv, net, timeout)
@@ -3140,6 +3176,10 @@ def doctor(llm, env, key):
     (ok if sys.version_info >= (3, 9) else bad)(f"Python {sys.version.split()[0]}")
     (ok if (HOME / ".env").exists() else bad)(f"File konfigurasi {HOME/'.env'}")
     info(f"Folder kerja: {ROOT}")
+    if os.environ.get("ARVE_FULL_ACCESS") == "1":
+        (info if full_access() else bad)("Akses penuh (ARVE_FULL_ACCESS): " + ("aktif — semua yang bisa diakses user "
+            f"{os.environ.get('USER', '?')}, kecuali root; setiap aksi di luar folder kerja tetap minta izin"
+            if full_access() else "DITOLAK karena agent berjalan sebagai root"))
     # AI
     if env and not key:
         bad(f"API key AI kosong: isi {env} di .env")
@@ -3283,6 +3323,10 @@ def install_service(args):
         unit = pathlib.Path("/etc/systemd/system/arve-agent.service")
         svc_user = os.environ.get("ARVE_SERVICE_USER") or os.environ.get("USER", "root")
         home = pathlib.Path.home()
+        full = os.environ.get("ARVE_FULL_ACCESS") == "1"
+        if full and svc_user == "root":
+            print(red("  ⚠ ARVE_FULL_ACCESS diabaikan: service berjalan sebagai root (akses penuh hanya untuk user biasa)"))
+            full = False
         rw_x, ro_x = unit_extra_paths(home)
         hidden = [d for d in ("/var/www", "/srv", "/root") if not _under(home, pathlib.Path(d))]
         # direktori produksi tidak terlihat; bila pemilik memberi akses ke proyek di dalamnya, direktori induk
@@ -3293,10 +3337,16 @@ def install_service(args):
         access += "".join(f"BindPaths={x}\n" for x in rw_x if any(_under(x, pathlib.Path(d)) for d in tmpfs))
         access += "".join(f"BindReadOnlyPaths={x}\n" for x in ro_x if any(_under(x, pathlib.Path(d)) for d in tmpfs))
         access += "".join(f"ReadWritePaths={x}\n" for x in rw_x)
+        if full:
+            # akses penuh gaya Hermes: izin file mengikuti user OS agent; /usr /boot /etc tetap read-only,
+            # /root tidak terlihat, NoNewPrivileges mencegah sudo/setuid → tidak bisa menjadi root
+            fs = "ProtectSystem=full\nInaccessiblePaths=-/root\n"
+        else:
+            # hardening: seluruh sistem read-only kecuali home agent; direktori produksi tidak terlihat
+            fs = (f"ProtectSystem=strict\nReadWritePaths={home}\n"
+                  + (f"InaccessiblePaths={hide}\n" if hide else "") + access)
         user_line = (f"User={svc_user}\nGroup={svc_user}\nEnvironment=HOME={home}\n"
-                     # hardening: seluruh sistem read-only kecuali home agent; direktori produksi tidak terlihat
-                     f"NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nReadWritePaths={home}\n"
-                     + (f"InaccessiblePaths={hide}\n" if hide else "") + access +
+                     "NoNewPrivileges=yes\nPrivateTmp=yes\n" + fs +
                      "ProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\n"
                      "RestrictSUIDSGID=yes\nLockPersonality=yes\nUMask=0077\n"
                      # batas sumber daya untuk VPS kecil (diukur: agent idle ~35 MB; anak 13–275 MB).

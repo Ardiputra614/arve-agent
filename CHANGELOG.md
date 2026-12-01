@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0 — Akses penuh gaya Hermes (opt-in, tanpa root)
+
+- `ARVE_FULL_ACCESS=1`: agent bisa menyentuh semua yang bisa diakses user OS-nya, seperti Hermes. Dipasang dengan `sudo ARVE_FULL_ACCESS=1 bash install.sh`, agent berjalan sebagai user yang menjalankan sudo (bukan user khusus `arve`).
+- Tidak pernah root: mode mati bila agent berjalan sebagai root; `/root` tak terlihat; `NoNewPrivileges` memblokir sudo/setuid; `/etc`, `/usr`, `/boot` read-only; `/proc`, `/sys`, `/dev`, `/run` diblokir.
+- Tetap dilindungi: file rahasia, data agent, folder program, `.git/`. Tidak ada mode YOLO: aksi di luar folder kerja selalu ditanya manusia; jadwal & mode perusahaan tidak menyetujuinya otomatis; perintah otomatis tetap di sandbox ketat.
+- Tes: 8 tes baru (`TestFullAccess`); CI menguji dengan systemd sungguhan: service berjalan sebagai `budi`, bisa menulis folder milik budi, tidak bisa membaca `/root`, menulis `/etc`/`/usr`, atau file milik root; `NoNewPrivs=1`.
+
 ## 1.5.0 — Akses proyek di luar home (gaya Hermes, opt-in)
 
 - `ARVE_WORKSPACES` kini bisa berisi proyek produksi (mis. `/var/www/projects/toko`), dan `ARVE_WORKSPACES_RO` baru untuk akses baca-saja (log, proyek lain). Default tidak berubah: tanpa pengaturan, `/var/www` tetap tak terlihat.

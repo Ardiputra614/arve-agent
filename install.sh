@@ -35,7 +35,10 @@ SUDO=""; [ "$IS_ROOT" = "0" ] && command -v sudo >/dev/null 2>&1 && SUDO="sudo"
 RUN_USER="$(id -un)"; RUN_HOME="$HOME"
 if [ "$IS_ROOT" = "1" ] && [ "${ARVE_RUN_AS_ROOT:-0}" != "1" ]; then
   if command -v useradd >/dev/null 2>&1 && command -v runuser >/dev/null 2>&1; then
-    RUN_USER="${ARVE_USER:-arve}"; RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6 || true)"; RUN_HOME="${RUN_HOME:-/home/$RUN_USER}"
+    # akses penuh (gaya Hermes): agent berjalan sebagai user yang menjalankan sudo, bukan user khusus
+    DEF_USER=arve
+    if [ "${ARVE_FULL_ACCESS:-0}" = "1" ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then DEF_USER="$SUDO_USER"; fi
+    RUN_USER="${ARVE_USER:-$DEF_USER}"; RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6 || true)"; RUN_HOME="${RUN_HOME:-/home/$RUN_USER}"
   else
     echo "! useradd/runuser tidak tersedia: agent akan jalan sebagai root" >&2
   fi
@@ -296,6 +299,16 @@ step "3/6 Konfigurasi ($ENV_FILE)"
 as_user mkdir -p "$CONF_DIR"; as_user chmod 700 "$CONF_DIR"
 if [ ! -f "$ENV_FILE" ]; then user_write "$ENV_FILE" < "$SRC_DIR/.env.example"; ok "file konfigurasi dibuat"; else ok "file konfigurasi lama dipakai"; fi
 as_user chmod 600 "$ENV_FILE"
+if [ "${ARVE_FULL_ACCESS:-}" = "1" ] || [ "${ARVE_FULL_ACCESS:-}" = "0" ]; then
+  set_env ARVE_FULL_ACCESS "$ARVE_FULL_ACCESS"
+fi
+if [ "$(get_env ARVE_FULL_ACCESS)" = "1" ]; then
+  if [ "$RUN_USER" = "root" ]; then
+    warn "ARVE_FULL_ACCESS diabaikan: agent berjalan sebagai root (akses penuh hanya untuk user biasa)"
+  else
+    warn "AKSES PENUH aktif: agent bisa menyentuh semua yang bisa diakses user '$RUN_USER' (bukan root). Setiap aksi di luar folder kerja tetap minta izin."
+  fi
+fi
 if [ "${ARVE_SKIP_CONFIG:-0}" = "1" ] && [ -n "$(get_env ARVE_PROVIDER)" ]; then
   ok "update: konfigurasi lama dipakai tanpa pertanyaan"
 elif [ "$INTERACTIVE" = "1" ]; then
