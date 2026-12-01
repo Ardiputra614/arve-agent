@@ -628,6 +628,59 @@ class TestTelegram(unittest.TestCase):
             bot.close()
 
 
+class TestStop(unittest.TestCase):
+    def test_stop_message_interrupts_task(self):
+        """/stop yang dikirim saat agent bekerja menghentikan tugas di langkah berikutnya."""
+        calls = {"llm": 0}
+
+        def ai(method, path, headers, body):
+            calls["llm"] += 1
+            return chat_reply({"role": "assistant", "content": None, "tool_calls": [
+                tool_call(f"t{calls['llm']}", "list_files", {"path": "."})]})        # tidak pernah selesai sendiri
+        sent, state = [], {"k": 0}
+
+        def tg(method, path, headers, body):
+            m = path.rsplit("/", 1)[1]
+            if m == "getMe":
+                return 200, {}, {"ok": True, "result": {"username": "testbot"}}
+            if m == "sendMessage":
+                sent.append(body["text"])
+                return 200, {}, {"ok": True, "result": {"message_id": len(sent)}}
+            if m == "getUpdates":
+                state["k"] += 1
+                now = int(time.time())
+                mk = lambda i, t: {"update_id": i, "message": {"message_id": i, "date": now, "chat": {"id": 111},
+                                                              "from": {"id": 111}, "text": t}}
+                if state["k"] == 1:
+                    return 200, {}, {"ok": True, "result": [mk(1, "cek keamanan semua proyek")]}
+                if state["k"] == 4:
+                    return 200, {}, {"ok": True, "result": [mk(2, "stop")]}
+                if body.get("timeout"):
+                    time.sleep(0.2)
+                return 200, {}, {"ok": True, "result": []}
+            return 200, {}, {"ok": True, "result": True}
+        llm, bot = Mock(ai), Mock(tg)
+        try:
+            try:
+                run_cli(["--telegram", "-p", "ollama", "--base-url", llm.url + "/v1"], workdir("tg-stop"), {
+                    "HOME": str(TMP / "home-tg-stop"), "TELEGRAM_API_BASE": bot.url, "TELEGRAM_BOT_TOKEN": "x",
+                    "TELEGRAM_ALLOWED_USERS": "111"}, timeout=8)
+            except subprocess.TimeoutExpired:
+                pass
+            self.assertTrue(any("Menghentikan" in t for t in sent), sent)
+            self.assertTrue(any("Tugas dihentikan" in t for t in sent), sent)
+            self.assertLess(calls["llm"], 8)                     # berhenti, tidak terus sampai batas langkah
+        finally:
+            llm.close()
+            bot.close()
+
+    def test_stop_word_detection(self):
+        for t in ("/stop", "stop", "STOP", " berhenti ", "/stop@testbot", "batal"):
+            self.assertTrue(A.is_stop(t), t)
+        for t in ("stop server nginx", "jangan berhenti", "", None):
+            self.assertFalse(A.is_stop(t), t)
+
+
 class TestNetwork(unittest.TestCase):
     def test_ipv4_first(self):
         import socket

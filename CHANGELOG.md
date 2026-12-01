@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1 — /stop benar-benar menghentikan tugas
+
+- Saat agent bekerja, pesan Telegram dicek di setiap langkah: `/stop`, `stop`, `berhenti`, `hentikan`, `batal` langsung menghentikan tugas (sebelumnya pesan baru dibaca setelah tugas selesai).
+- Tombol izin kini punya **⏹ Stop** selain Izinkan/Tolak; menolak satu aksi tidak lagi berarti agent lanjut mencoba cara lain bila kamu menekan Stop.
+- Percakapan tetap valid setelah dihentikan (tool call yang belum dijawab dilengkapi).
+
 ## 1.9.0 — Lebih sedikit izin: baca bebas, ARVE_AUTO, /undo
 
 - Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `git status/log/diff/show` bila sandbox aktif) tidak lagi minta izin — setara `read_file`. Di sandbox dijalankan baca-saja (tidak ada folder yang bisa ditulis). `tail -f` tetap ditanya.
