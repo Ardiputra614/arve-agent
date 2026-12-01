@@ -272,7 +272,7 @@ echo "$SRC_DIR" > "$APP_DIR/.source"
 # asal update dikunci saat instalasi (file milik root/pemasang). Update berikutnya mengambil kode HANYA dari sini,
 # bukan dari folder sumber yang bisa diubah agent — agar agent tidak bisa menyelipkan kode yang dijalankan root.
 if [ "$IS_ROOT" = "1" ]; then
-  ORIGIN_URL="$(cat "$APP_DIR/.origin" 2>/dev/null | head -1)"
+  ORIGIN_URL="$(head -n 1 "$APP_DIR/.origin" 2>/dev/null || true)"
   if [ -z "$ORIGIN_URL" ]; then
     ORIGIN_URL="${ARVE_REPO_URL:-https://github.com/${REPO}.git}"
     case "$ORIGIN_URL" in *@*) ORIGIN_URL="https://github.com/${REPO}.git";; esac     # token tidak disimpan
