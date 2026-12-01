@@ -502,6 +502,23 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 
 ---
 
+## Perintah `arve`
+
+| Perintah | Fungsi |
+|---|---|
+| `arve` | chat di terminal (folder saat ini) |
+| `arve "tugas"` | kerjakan satu tugas lalu keluar |
+| `arve setup` | ulangi pertanyaan konfigurasi: penyedia AI (termasuk URL custom/9Router), key, model, Telegram, panel |
+| `arve config` | edit `.env` langsung, lalu `arve restart` |
+| `arve restart` · `arve start` · `arve stop` | kendalikan service 24/7 |
+| `arve status` · `arve logs` | status & log service (live) |
+| `arve doctor` | cek koneksi AI, Telegram, integrasi, folder |
+| `arve update` | tarik versi terbaru dari GitHub & pasang ulang (konfigurasi & user agent tetap) |
+| `arve backup [FILE]` · `arve restore FILE` | backup / pulihkan data agent |
+| `arve version` · `arve help` | versi & daftar perintah |
+
+Perintah service, `setup`, dan `update` otomatis memakai `sudo` bila agent dipasang sebagai layanan sistem.
+
 ## 14. Keamanan
 
 Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandbox, systemd) ada di **[SECURITY.md](SECURITY.md)**, dan laporan audit di **[AUDIT.md](AUDIT.md)**.

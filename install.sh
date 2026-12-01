@@ -270,28 +270,80 @@ for f in README.md .env.example; do [ -f "$SRC_DIR/$f" ] && cp "$SRC_DIR/$f" "$A
 chmod +x "$APP_DIR/arve_agent.py"
 if [ "$IS_ROOT" = "1" ]; then BIN=/usr/local/bin/arve; else BIN="$HOME/.local/bin/arve"; mkdir -p "$HOME/.local/bin"; fi
 echo "$SRC_DIR" > "$APP_DIR/.source"
+if [ "$IS_ROOT" = "1" ]; then SVC_CTL="systemctl"; SVC_LOG="journalctl -u arve-agent"; else SVC_CTL="systemctl --user"; SVC_LOG="journalctl --user -u arve-agent"; fi
 cat > "$BIN" <<EOF
 #!/bin/sh
-# arve update  -> tarik versi terbaru & pasang ulang (konfigurasi tetap)
-if [ "\$1" = "update" ]; then
-  SRC="\$(cat "$APP_DIR/.source" 2>/dev/null)"
-  if [ -d "\$SRC/.git" ]; then
-    if [ -n "\$GITHUB_TOKEN" ]; then   # repo private
-      AUTH="\$(printf 'x-access-token:%s' "\$GITHUB_TOKEN" | base64 | tr -d '\n')"
-      git -C "\$SRC" -c http.extraHeader="Authorization: Basic \$AUTH" pull --ff-only || exit 1
-    else
-      git -C "\$SRC" pull --ff-only || exit 1
-    fi
-    ARVE_SKIP_CONFIG=1 exec bash "\$SRC/install.sh"
+# Perintah ARVE AGENT. Ketik 'arve help' untuk daftar lengkap.
+APP_DIR="$APP_DIR"; RUN_USER="$RUN_USER"; RUN_HOME="$RUN_HOME"; WORK_DIR="$WORK_DIR"
+ENV_FILE="$ENV_FILE"; SEP_USER="$SEP_USER"; SYSTEM_SVC="$IS_ROOT"
+SRC="\$(cat "\$APP_DIR/.source" 2>/dev/null)"
+need_root() {   # layanan sistem butuh root: ulangi perintah dengan sudo bila perlu
+  if [ "\$SYSTEM_SVC" = "1" ] && [ "\$(id -u)" != "0" ]; then
+    if [ -n "\$GITHUB_TOKEN" ]; then exec sudo GITHUB_TOKEN="\$GITHUB_TOKEN" "\$0" "\$@"; fi
+    exec sudo "\$0" "\$@"
   fi
-  echo "Sumber instalasi bukan repo git. Ekstrak versi baru lalu jalankan install.sh"; exit 1
-fi
-if [ "$SEP_USER" = "1" ] && [ "\$(id -u)" = "0" ] && [ -z "\$ARVE_AS_ROOT" ]; then
+}
+as_agent() {    # jalankan sebagai user agent (root tidak pernah membuka file milik agent)
+  if [ "\$SEP_USER" = "1" ] && [ "\$(id -un)" != "\$RUN_USER" ]; then
+    if [ "\$(id -u)" = "0" ]; then exec runuser -u "\$RUN_USER" -- env HOME="\$RUN_HOME" "\$@"; fi
+    exec sudo -u "\$RUN_USER" -H "\$@"
+  fi
+  exec "\$@"
+}
+case "\$1" in
+  help|-h|--help)
+    cat <<'HELP'
+ARVE AGENT — perintah
+  arve                  chat di terminal (folder saat ini)
+  arve "tugas"          kerjakan satu tugas lalu keluar
+  arve setup            ulangi pertanyaan konfigurasi (penyedia AI, URL custom/9Router, key, model, Telegram, panel)
+  arve config           edit file .env langsung (lalu: arve restart)
+  arve restart          restart service 24/7 (wajib setelah mengubah .env)
+  arve start | stop     nyalakan / matikan service
+  arve status           status service
+  arve logs             log service live (Ctrl+C untuk keluar)
+  arve doctor           cek koneksi AI, Telegram, integrasi, folder
+  arve update           tarik versi terbaru dari GitHub & pasang ulang (konfigurasi tetap)
+  arve backup [FILE]    backup data & konfigurasi agent
+  arve restore FILE     pulihkan dari backup
+  arve version          versi terpasang
+Di dalam chat / Telegram: /help, /models, /approvals, /jobs, /skills, /mcp
+HELP
+    exit 0;;
+  update|setup)
+    need_root "\$@"
+    [ -f "\$SRC/install.sh" ] || { echo "Sumber instalasi tidak ditemukan (\$SRC). Clone repo lalu jalankan install.sh"; exit 1; }
+    if [ "\$1" = "update" ]; then
+      if [ -d "\$SRC/.git" ]; then
+        if [ -n "\$GITHUB_TOKEN" ]; then   # repo private
+          AUTH="\$(printf 'x-access-token:%s' "\$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          git -C "\$SRC" -c http.extraHeader="Authorization: Basic \$AUTH" pull --ff-only || exit 1
+        else
+          git -C "\$SRC" pull --ff-only || exit 1
+        fi
+      else
+        echo "Sumber instalasi bukan repo git: versi baru tidak ditarik, hanya dipasang ulang."
+      fi
+      export ARVE_SKIP_CONFIG=1
+    fi
+    # user agent tetap sama (mis. mode akses penuh berjalan sebagai user login)
+    if [ "\$RUN_USER" = "root" ]; then export ARVE_RUN_AS_ROOT=1; fi
+    ARVE_USER="\${ARVE_USER:-\$RUN_USER}" ARVE_APP_DIR="\${ARVE_APP_DIR:-\$APP_DIR}" exec bash "\$SRC/install.sh";;
+  restart|start|stop) need_root "\$@"; exec $SVC_CTL "\$1" arve-agent;;
+  status) need_root "\$@"; shift; exec $SVC_CTL status arve-agent "\$@";;
+  logs) need_root "\$@"; exec $SVC_LOG -f -n 100;;
+  config) as_agent "\${EDITOR:-nano}" "\$ENV_FILE";;
+  doctor) shift; set -- --doctor "\$@";;
+  backup) shift; set -- --backup "\$@";;
+  restore) shift; set -- --restore "\$@";;
+  version) set -- --version;;
+esac
+if [ "\$SEP_USER" = "1" ] && [ "\$(id -u)" = "0" ] && [ -z "\$ARVE_AS_ROOT" ]; then
   # root memanggil 'arve' -> jalankan sebagai user agent (bukan root)
-  runuser -u "$RUN_USER" -- test -w "\$PWD" 2>/dev/null || cd "$WORK_DIR"
-  exec runuser -u "$RUN_USER" -- env HOME="$RUN_HOME" python3 "$APP_DIR/arve_agent.py" "\$@"
+  runuser -u "\$RUN_USER" -- test -w "\$PWD" 2>/dev/null || cd "\$WORK_DIR"
+  exec runuser -u "\$RUN_USER" -- env HOME="\$RUN_HOME" python3 "\$APP_DIR/arve_agent.py" "\$@"
 fi
-exec python3 "$APP_DIR/arve_agent.py" "\$@"
+exec python3 "\$APP_DIR/arve_agent.py" "\$@"
 EOF
 chmod +x "$BIN"
 ok "program terpasang · perintah: arve"
@@ -429,9 +481,10 @@ Kerja   : $WORK_DIR
 
 Langkah berikutnya:
   • Chat di terminal     : cd $WORK_DIR && arve
-  • Cek ulang koneksi    : arve --doctor
+  • Semua perintah       : arve help
+  • Ubah konfigurasi     : arve setup  (tanya ulang)  atau  arve config  (edit .env), lalu arve restart
+  • Cek ulang koneksi    : arve doctor
   • Update ke versi baru : arve update
-  • Ubah konfigurasi     : nano $ENV_FILE   lalu restart service
 EOF
 if [ "$SERVICE_DONE" = "1" ]; then
 cat <<EOF

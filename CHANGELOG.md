@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0 — Perintah `arve` lengkap
+
+- Baru: `arve setup` (konfigurasi ulang kapan saja, seperti `hermes setup`), `arve config`, `arve restart|start|stop|status|logs`, `arve doctor`, `arve backup|restore`, `arve version`, `arve help`. Perintah service/setup/update otomatis memakai sudo bila perlu.
+- Perbaikan: `arve update` dan `arve setup` mempertahankan user agent yang sama (sebelumnya update pada mode akses penuh akan kembali ke user `arve`).
+- `arve config` membuka `.env` sebagai user agent, bukan root.
+- CI menguji `help`, `version`, `status`, `restart` (PID baru), dan `setup` (user agent tetap).
+
 ## 1.7.0 — Penyedia AI "URL sendiri" (custom), mis. 9Router
 
 - Penyedia baru `custom`: endpoint apa pun yang kompatibel OpenAI (9Router, LiteLLM, vLLM, LM Studio, proxy). Isi `ARVE_BASE_URL`, `ARVE_API_KEY` (opsional), `ARVE_MODEL` (opsional: kosong = model pertama dari endpoint).
