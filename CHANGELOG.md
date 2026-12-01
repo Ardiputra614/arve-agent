@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0 — Pesan rapi di Telegram & terminal
+
+- Jawaban AI ditampilkan dengan format: judul, **tebal**, *miring*, `kode`, blok kode, daftar, kutipan, tautan (Telegram: HTML; terminal: warna). HTML dari AI selalu di-escape; bila Telegram menolak format, pesan dikirim sebagai teks biasa. Pesan panjang dipecah per paragraf.
+- Langkah kerja agent ringkas dan mudah dibaca: `📄 baca …/store/postgres.go ✓`, `⚙️ jalankan go test ./... ✗ exit=1`, `🔍 cari "nginx" di …/lirasa ✓` (sebelumnya JSON mentah).
+
 ## 1.9.1 — /stop benar-benar menghentikan tugas
 
 - Saat agent bekerja, pesan Telegram dicek di setiap langkah: `/stop`, `stop`, `berhenti`, `hentikan`, `batal` langsung menghentikan tugas (sebelumnya pesan baru dibaca setelah tugas selesai).

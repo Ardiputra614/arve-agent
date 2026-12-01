@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.9.1"
+VERSION = "1.10.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -52,6 +52,129 @@ def custom_base():
 TTY = sys.stdout.isatty() and os.name != "nt" or os.environ.get("FORCE_COLOR")
 def c(code, s): return f"\033[{code}m{s}\033[0m" if TTY else s
 dim, cyan, green, yellow, red, bold = (lambda s, k=k: c(k, s) for k in ("2", "36", "32", "33", "31", "1"))
+
+# ---------------------------------------------------------------- format pesan (Telegram & terminal)
+_FENCE = re.compile(r"```[^\n]*\n(.*?)(?:```|\Z)", re.S)
+
+def _md_inline(t, b, i, code, link):
+    """Ubah markdown sebaris: `code`, **tebal**, *miring*/_miring_, [teks](url)."""
+    out, pos = [], 0
+    for m in re.finditer(r"`([^`\n]+)`", t):
+        out.append(_md_marks(t[pos:m.start()], b, i, link))
+        out.append(code(m.group(1)))
+        pos = m.end()
+    out.append(_md_marks(t[pos:], b, i, link))
+    return "".join(out)
+
+def _md_marks(t, b, i, link):
+    t = re.sub(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)", lambda m: link(m.group(1), m.group(2)), t)
+    t = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: b(m.group(1) or m.group(2)), t)
+    t = re.sub(r"(?<![\w*])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\w*])", lambda m: i(m.group(1)), t)
+    return t
+
+def _md_lines(text, inline, heading, bullet, quote, block):
+    """Kerangka bersama: blok kode, judul, daftar, kutipan, garis."""
+    parts, pos = [], 0
+    for m in _FENCE.finditer(text):
+        parts.append(("t", text[pos:m.start()]))
+        parts.append(("c", m.group(1).rstrip("\n")))
+        pos = m.end()
+    parts.append(("t", text[pos:]))
+    out = []
+    for kind, chunk in parts:
+        if kind == "c":
+            out.append(block(chunk))
+            continue
+        lines = []
+        for line in chunk.split("\n"):
+            s = line.strip()
+            h = re.match(r"(#{1,6})\s+(.*)", s)
+            if h:
+                lines.append(heading(inline(h.group(2).strip("# "))))
+            elif re.fullmatch(r"[-*_]{3,}", s):
+                lines.append("──────────")
+            elif re.match(r"[-*+]\s+", s):
+                indent = "  " * ((len(line) - len(line.lstrip())) // 2)
+                lines.append(indent + bullet(inline(re.sub(r"^[-*+]\s+", "", s))))
+            elif s.startswith(">"):
+                lines.append(quote(inline(s.lstrip("> "))))
+            else:
+                lines.append(inline(line.rstrip()))
+        out.append("\n".join(lines))
+    return re.sub(r"\n{3,}", "\n\n", "".join(out)).strip()
+
+def md_to_tg_html(text):
+    """Markdown dari AI → HTML Telegram (parse_mode=HTML)."""
+    esc = lambda s: htmlmod.escape(s, quote=False)
+    def inline(t):
+        return _md_inline(esc(t), lambda s: f"<b>{s}</b>", lambda s: f"<i>{s}</i>", lambda s: f"<code>{s}</code>",
+                          lambda s, u: f'<a href="{htmlmod.escape(u)}">{s}</a>')
+    return _md_lines(text, inline, lambda s: f"<b>{s}</b>", lambda s: f"• {s}", lambda s: f"▎<i>{s}</i>",
+                     lambda c: f"\n<pre>{esc(c)}</pre>\n")
+
+def md_to_ansi(text):
+    """Markdown dari AI → teks terminal berwarna."""
+    def inline(t):
+        return _md_inline(t, bold, lambda s: c("3", s), cyan, lambda s, u: f"{s} {dim('(' + u + ')')}")
+    def block(code):
+        return "\n" + "\n".join(dim("  │ ") + l for l in code.split("\n")) + "\n"
+    return _md_lines(text, inline, lambda s: bold(cyan(s)), lambda s: f"• {s}", lambda s: dim("│ ") + s, block)
+
+def _short_path(p, n=48):
+    """Potong di batas folder: …/internal/store/postgres.go"""
+    p = str(p)
+    if len(p) <= n:
+        return p
+    parts, out = p.split("/"), ""
+    for part in reversed(parts):
+        if len(out) + len(part) + 2 > n and out:
+            break
+        out = "/" + part + out
+    return "…" + out if len(out) < len(p) else "…" + p[-(n - 1):]
+
+TOOL_LABELS = {
+    "read_file": ("📄", "baca"), "write_file": ("✏️", "tulis"), "edit_file": ("✏️", "edit"),
+    "multi_edit": ("✏️", "edit"), "list_files": ("📁", "lihat folder"), "grep": ("🔍", "cari"),
+    "run_shell": ("⚙️", "jalankan"), "web_search": ("🌐", "cari web"), "fetch_url": ("🌐", "buka"),
+    "remember": ("🧠", "ingat"), "schedule_task": ("⏰", "jadwalkan"), "list_tasks": ("⏰", "daftar jadwal"),
+    "delete_task": ("⏰", "hapus jadwal"), "load_skill": ("📘", "pakai skill"), "save_skill": ("📘", "simpan skill"),
+    "claude_code": ("🤖", "Claude CLI"), "delegate": ("👥", "delegasi"), "use_integration": ("🔌", "aktifkan"),
+}
+
+def tool_step(name, args, result):
+    """Satu baris ringkas untuk satu langkah tool: (ikon, kata kerja, detail, status)."""
+    try:
+        a = json.loads(args) if isinstance(args, str) else (args or {})
+    except ValueError:
+        a = {}
+    icon, verb = TOOL_LABELS.get(name, ("🔌" if "__" in name else "🔧", name.replace("__", " › ")))
+    if name == "run_shell":
+        detail = a.get("command", "")
+    elif name == "grep":
+        detail = f"“{a.get('pattern', '')}” di {_short_path(a.get('path', '.'), 32)}"
+    elif name in ("web_search",):
+        detail = f"“{a.get('query', '')}”"
+    elif name == "fetch_url":
+        detail = a.get("url", "")
+    elif name == "delegate":
+        detail = f"{a.get('role', '')}: {a.get('instruction', '')}"
+    elif "path" in a:
+        detail = _short_path(a["path"])
+    else:
+        detail = next((str(v) for v in a.values() if isinstance(v, (str, int))), "")
+    detail = " ".join(str(detail).split())
+    detail = detail if len(detail) <= 70 else detail[:69] + "…"
+    r = (result or "").strip()
+    first = r.splitlines()[0] if r else ""
+    if r.startswith(("Ditolak", "DITOLAK")):
+        status = "✗ ditolak"
+    elif r.startswith(("ERROR", "Error")) or first.startswith(("exit=", "⏱")) and not first.startswith("exit=0"):
+        status = "✗ " + (first[:60] if not first.startswith("exit=") else first)
+    elif "PERSETUJUAN" in first:
+        status = "⏳ menunggu persetujuan"
+    else:
+        status = "✓"
+    return icon, verb, detail, status
 
 # ---------------------------------------------------------------- tools
 ROOT = pathlib.Path.cwd().resolve()          # folder kerja aktif (bisa berganti per divisi/tugas)
@@ -385,11 +508,11 @@ def _where(full):
 class ConsoleUI:
     """Tampilan terminal. Mode Telegram memakai kelas TelegramUI dengan method yang sama."""
     def busy(self): pass
-    def say(self, text): print("\n" + text.strip() + "\n")
+    def say(self, text): print("\n" + md_to_ansi(text) + "\n")
     def tool(self, name, args, result):
-        short = args if len(args) < 120 else args[:117] + "..."
-        first = result.splitlines()[0] if result else ""
-        print(cyan(f"  ▸ {name}") + dim(f" {short}") + "\n" + dim(f"    {first[:150]}"))
+        icon, verb, detail, status = tool_step(name, args, result)
+        mark = green(status) if status == "✓" else (yellow(status) if status.startswith("⏳") else red(status))
+        print(f"  {icon} " + cyan(verb) + " " + dim(detail) + "  " + mark)
     def info(self, text): print(dim(f"  {text}"))
     def retry(self, text): print(yellow(f"  {text}"))
     def confirm(self, what):
@@ -2491,6 +2614,26 @@ class Telegram:
             self.offset = res[-1]["update_id"] + 1
         return res
 
+    def send_md(self, chat, text):
+        """Kirim jawaban AI dengan format rapi (Markdown → HTML Telegram), per paragraf agar tag tidak terpotong.
+        Bila Telegram menolak HTML-nya, bagian itu dikirim sebagai teks biasa."""
+        chunks, cur = [], ""
+        for para in re.split(r"(\n\s*\n)", text):
+            if len(cur) + len(para) > 3000 and cur:
+                chunks.append(cur)
+                cur = ""
+            cur += para
+        if cur.strip() or not chunks:
+            chunks.append(cur)
+        out = None
+        for ch in chunks:
+            if ch.count("```") % 2:
+                ch += "\n```"
+            html = md_to_tg_html(ch)
+            out = (self.call("sendMessage", chat_id=chat, text=html[:4000] or "(kosong)", parse_mode="HTML",
+                             disable_web_page_preview=True) if len(html) <= 4000 else None) or self.send(chat, ch)
+        return out
+
     def send(self, chat, text, **kw):
         out = None
         for i in range(0, max(len(text), 1), 3500):   # batas 4096 unit UTF-16 (emoji = 2)
@@ -2510,17 +2653,21 @@ class TelegramUI:
 
     def say(self, text):
         self.status_id, self.lines = None, []   # pesan tool berikutnya mulai blok baru
-        self.bot.send(self.chat, text.strip())
+        self.bot.send_md(self.chat, text.strip())
 
     def tool(self, name, args, result):
-        short = args if len(args) < 80 else args[:77] + "..."
-        first = (result.splitlines() or [""])[0][:80]
-        self.lines.append(f"▸ {name} {short}\n   {first}")
-        text = "🔧 " + "\n".join(self.lines[-12:])
+        icon, verb, detail, status = tool_step(name, args, result)
+        esc = lambda x: htmlmod.escape(x, quote=False)
+        self.lines.append(f"{icon} <b>{esc(verb)}</b> <code>{esc(detail)}</code>  {esc(status)}" if detail
+                          else f"{icon} <b>{esc(verb)}</b>  {esc(status)}")
+        shown = self.lines[-15:]
+        more = len(self.lines) - len(shown)
+        text = (f"<i>…{more} langkah sebelumnya</i>\n" if more else "") + "\n".join(shown)
         if self.status_id:
-            self.bot.call("editMessageText", chat_id=self.chat, message_id=self.status_id, text=text[:4000])
+            self.bot.call("editMessageText", chat_id=self.chat, message_id=self.status_id, text=text[:4000],
+                          parse_mode="HTML")
         else:
-            m = self.bot.send(self.chat, text)
+            m = self.bot.call("sendMessage", chat_id=self.chat, text=text[:4000], parse_mode="HTML")
             self.status_id = m and m.get("message_id")
 
     def info(self, text): pass

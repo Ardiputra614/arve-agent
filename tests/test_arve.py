@@ -681,6 +681,31 @@ class TestStop(unittest.TestCase):
             self.assertFalse(A.is_stop(t), t)
 
 
+class TestFormatting(unittest.TestCase):
+    def test_markdown_to_telegram_html(self):
+        h = A.md_to_tg_html("## Judul\n**tebal** dan `kode` <script>\n- satu\n```py\nx = 1 < 2\n```")
+        self.assertIn("<b>Judul</b>", h)
+        self.assertIn("<b>tebal</b>", h)
+        self.assertIn("<code>kode</code>", h)
+        self.assertIn("&lt;script&gt;", h)                  # HTML dari AI tidak pernah lolos mentah
+        self.assertIn("• satu", h)
+        self.assertIn("<pre>x = 1 &lt; 2</pre>", h)
+        self.assertNotIn("**", h)
+
+    def test_unclosed_code_fence_safe(self):
+        h = A.md_to_tg_html("```\nkode tanpa penutup")
+        self.assertEqual(h.count("<pre>"), h.count("</pre>"))
+
+    def test_tool_step_labels(self):
+        self.assertEqual(A.tool_step("read_file", '{"path": "/var/www/a/b/c/d/e/f/g/h/postgres.go"}', "1| x")[:2],
+                         ("📄", "baca"))
+        self.assertEqual(A.tool_step("run_shell", '{"command": "rm x"}', "Ditolak oleh pengguna.")[3], "✗ ditolak")
+        self.assertEqual(A.tool_step("run_shell", '{"command": "go test"}', "exit=1\nFAIL")[3], "✗ exit=1")
+        self.assertEqual(A.tool_step("run_shell", '{"command": "go test"}', "exit=0\nok")[3], "✓")
+        self.assertEqual(A.tool_step("x", "bukan json", "")[3], "✓")
+        self.assertTrue(A._short_path("/var/www/projects/lirasa/server/internal/store/postgres.go").startswith("…/"))
+
+
 class TestNetwork(unittest.TestCase):
     def test_ipv4_first(self):
         import socket
