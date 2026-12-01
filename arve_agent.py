@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -1860,14 +1860,44 @@ def trim_context(messages):
         if m["role"] == "tool" and len(m["content"]) > 300:
             m["content"] = m["content"][:300] + "\n…[dipangkas untuk hemat konteks]"
 
+import threading as _threading
+STOP = _threading.Event()      # /stop dari pengguna: hentikan tugas yang sedang berjalan di langkah berikutnya
+STOP_WORDS = {"/stop", "stop", "berhenti", "hentikan", "stop dulu", "/batal", "batal", "cancel"}
+
+def is_stop(text):
+    return (text or "").strip().lower().split("@")[0] in STOP_WORDS
+
+class Stopped(Exception):
+    pass
+
+def _check_stop():
+    poll = getattr(UI, "poll_stop", None)
+    if poll:
+        try:
+            poll()
+        except Exception:
+            pass
+    if STOP.is_set():
+        STOP.clear()
+        raise Stopped()
+
 def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude=None):
     global CURRENT_CALL
     if allow_claude is None:
         allow_claude = "claude" in user_text.lower()       # Claude CLI hanya bila diminta
     hidden = set() if allow_claude else {"claude_code"} - llm.exclude
     llm.exclude |= hidden
+    STOP.clear()
     try:
         return _turn(llm, messages, user_text, extra_system, max_steps)
+    except Stopped:
+        # tool_call yang belum dijawab membuat percakapan berikutnya ditolak API → lengkapi dulu
+        done = {m.get("tool_call_id") for m in messages if m.get("role") == "tool"}
+        last = next((m for m in reversed(messages) if m.get("role") == "assistant"), None)
+        for tc in (last or {}).get("tool_calls") or []:
+            if tc["id"] not in done:
+                messages.append({"role": "tool", "tool_call_id": tc["id"], "content": "Dihentikan oleh pengguna."})
+        UI.say("⏹ Tugas dihentikan. Kirim pesan baru untuk melanjutkan atau tugas lain.")
     finally:
         llm.exclude -= hidden
 
@@ -1878,8 +1908,10 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None):
     messages.append({"role": "user", "content": f"[{dt.datetime.now().strftime('%H:%M')}] {user_text}"})
     for _ in range(max_steps or MAX_STEPS):
         trim_context(messages)
+        _check_stop()
         UI.busy()
         msg, usage = llm.chat(messages)
+        _check_stop()
         msg = {k: v for k, v in msg.items() if k in ("role", "content", "tool_calls") and v is not None}
         msg.setdefault("content", "")
         msg["role"] = "assistant"
@@ -1900,6 +1932,7 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None):
             return
         for tc in calls:
             name, args = tc["function"]["name"], tc["function"].get("arguments", "{}")
+            _check_stop()
             if name in llm.exclude:
                 result = f"ERROR: tool '{name}' tidak tersedia untuk peran ini."
             else:
@@ -2492,10 +2525,21 @@ class TelegramUI:
 
     def info(self, text): pass
 
+    def poll_stop(self):
+        """Cek pesan masuk tanpa menunggu saat agent bekerja: /stop langsung menghentikan tugas."""
+        for u in self.bot.updates(timeout=0):
+            msg = u.get("message") or {}
+            if is_stop(msg.get("text")) and msg.get("from", {}).get("id") in self.allowed:
+                STOP.set()
+                self.bot.send(self.chat, "⏹ Menghentikan tugas…")
+            else:
+                self.bot.queue.append(u)
+
     def confirm(self, what):
         tag = f"c{time.time_ns()}"
         file_tool = (CURRENT_CALL or ("",))[0] in GRANT_TOOLS
-        row = [{"text": "✅ Izinkan", "callback_data": tag + ":y"}, {"text": "❌ Tolak", "callback_data": tag + ":n"}]
+        row = [{"text": "✅ Izinkan", "callback_data": tag + ":y"}, {"text": "❌ Tolak", "callback_data": tag + ":n"},
+               {"text": "⏹ Stop", "callback_data": tag + ":s"}]
         if file_tool:   # izin sementara hanya untuk tool file, bukan shell/integrasi
             row.append({"text": "📁 File 10 mnt", "callback_data": tag + ":a"})
         kb = {"inline_keyboard": [row]}
@@ -2510,12 +2554,21 @@ class TelegramUI:
                     self.bot.call("answerCallbackQuery", callback_query_id=cq["id"])
                     if choice == "a" and not file_tool:
                         choice = "y"
-                    label = {"y": "✅ diizinkan (aksi ini saja)", "n": "❌ ditolak", "a": "📁 diizinkan + file 10 menit"}.get(choice, "❌ ditolak")
+                    label = {"y": "✅ diizinkan (aksi ini saja)", "n": "❌ ditolak", "a": "📁 diizinkan + file 10 menit",
+                             "s": "⏹ tugas dihentikan"}.get(choice, "❌ ditolak")
                     self.bot.call("editMessageText", chat_id=self.chat, message_id=m["message_id"],
                                   text=f"{what}\n→ {label}")
                     if choice == "a":
                         grant_files()
+                    if choice == "s":
+                        STOP.set()
                     return choice in ("y", "a")
+                msg = u.get("message") or {}
+                if is_stop(msg.get("text")) and msg.get("from", {}).get("id") in self.allowed:
+                    STOP.set()
+                    self.bot.call("editMessageText", chat_id=self.chat, message_id=m["message_id"],
+                                  text=f"{what}\n→ ⏹ tugas dihentikan")
+                    return False
                 self.bot.queue.append(u)   # pesan lain diproses setelah ini
         self.bot.send(self.chat, "⏱ Tidak ada jawaban 10 menit, dianggap ditolak.")
         return False
@@ -2612,6 +2665,9 @@ def run_telegram(llm):
                 if cmd in COMPANY_CMDS and not company_on():
                     bot.send(chat, COMPANY_OFF_MSG)
                     continue
+                if is_stop(text):
+                    bot.send(chat, "Tidak ada tugas yang sedang berjalan.")
+                    continue
                 if cmd in ("/start", "/help"):
                     bot.send(chat, f"Halo! Aku ARVE AGENT ({llm.label}).\nFolder kerja: {ROOT}\n\n"
                                    "Kirim tugas coding biasa saja, atau minta tugas otomatis, mis. "
@@ -2619,7 +2675,7 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/stop · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
                 elif cmd == "/undo":
                     bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
