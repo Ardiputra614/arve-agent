@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.3 — Pesan Telegram lama tidak dijalankan ulang
+
+- Pesan yang dikirim saat bot mati/restart (disimpan Telegram hingga 24 jam) tidak lagi dijalankan otomatis setelah bot menyala — mis. `/models 15` lama yang memilih model salah. Bot memberi tahu pesan mana yang dilewati. Batas usia: `ARVE_TG_MAX_AGE` (default 120 detik).
+
 ## 1.8.2 — Kompatibel dengan router yang streaming (9Router dll.)
 
 - Permintaan ke AI kini menyertakan `stream: false`; bila router tetap membalas streaming (`data: …`), balasan dirakit (teks dan tool call).

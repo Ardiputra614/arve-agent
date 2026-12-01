@@ -584,6 +584,50 @@ class TestTelegram(unittest.TestCase):
             bot.close()
 
 
+    def test_stale_messages_not_executed(self):
+        """Pesan yang dikirim saat bot mati (mis. /models 15 lama) tidak dijalankan setelah restart."""
+        llm = Mock(coding_llm)
+        sent, state = [], {"k": 0}
+
+        def tg(method, path, headers, body):
+            m = path.rsplit("/", 1)[1]
+            if m == "getMe":
+                return 200, {}, {"ok": True, "result": {"username": "testbot"}}
+            if m == "sendMessage":
+                sent.append(body)
+                return 200, {}, {"ok": True, "result": {"message_id": len(sent)}}
+            if m == "getUpdates":
+                state["k"] += 1
+                if state["k"] == 1:
+                    old = int(time.time()) - 3600
+                    return 200, {}, {"ok": True, "result": [
+                        {"update_id": 1, "message": {"message_id": 1, "date": old, "chat": {"id": 111},
+                                                     "from": {"id": 111}, "text": "/models set model-lama"}},
+                        {"update_id": 2, "message": {"message_id": 2, "date": int(time.time()), "chat": {"id": 111},
+                                                     "from": {"id": 111}, "text": "/start"}}]}
+                time.sleep(0.2)
+                return 200, {}, {"ok": True, "result": []}
+            return 200, {}, {"ok": True, "result": True}
+        bot = Mock(tg)
+        home = TMP / "home-tg-stale"
+        try:
+            try:
+                run_cli(["--telegram", "-p", "ollama", "--base-url", llm.url + "/v1"], workdir("tg-stale"), {
+                    "HOME": str(home), "TELEGRAM_API_BASE": bot.url, "TELEGRAM_BOT_TOKEN": "x",
+                    "TELEGRAM_ALLOWED_USERS": "111"}, timeout=6)
+            except subprocess.TimeoutExpired:
+                pass
+            texts = [x["text"] for x in sent]
+            self.assertTrue(any("tidak dijalankan" in t and "/models set model-lama" in t for t in texts), texts)
+            self.assertFalse(any("model-lama" in t and "diganti" in t for t in texts), texts)
+            self.assertTrue(any("Halo! Aku ARVE AGENT" in t for t in texts))     # pesan baru tetap dijawab
+            state_file = home / ".arve" / "state.json"
+            self.assertFalse(state_file.exists() and "model-lama" in state_file.read_text())
+        finally:
+            llm.close()
+            bot.close()
+
+
 class TestPanel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
