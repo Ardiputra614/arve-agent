@@ -156,7 +156,7 @@ class TestShell(Base):
     def test_shell_always_needs_approval_even_with_grant(self):
         A.grant_files()
         self.ui.answer = False
-        self.assertIn("Ditolak", self.call("run_shell", command="ls"))
+        self.assertIn("Ditolak", self.call("run_shell", command="python3 -V"))
         self.assertEqual(len(self.ui.asked), 1)
 
     def test_env_has_no_secrets(self):
@@ -206,7 +206,7 @@ class TestApproval(Base):
         self.ui.answer = False
         self.assertIn("OK", self.call("write_file", path="a.txt", content="x"))
         self.assertEqual(self.ui.asked, [])
-        for name, args in (("run_shell", {"command": "ls"}), ("schedule_task", {"schedule": "daily 07:00", "prompt": "x"}),
+        for name, args in (("run_shell", {"command": "python3 -V"}), ("schedule_task", {"schedule": "daily 07:00", "prompt": "x"}),
                            ("save_skill", {"name": "x", "description": "d", "instructions": "i"})):
             self.assertIn("Ditolak", self.call(name, **args), name)
         other = self.ws / "divisi" / "lain"
@@ -277,7 +277,7 @@ class TestScheduler(Base):
 
     def test_write_job_can_write_but_not_shell_or_schedule(self):
         report, results = self.run_job_with(["write"], [("write_file", {"path": "j.txt", "content": "x"}),
-                                                        ("run_shell", {"command": "ls"}),
+                                                        ("run_shell", {"command": "python3 -V"}),
                                                         ("schedule_task", {"schedule": "daily 07:00", "prompt": "x"})])
         self.assertTrue((self.ws / "j.txt").exists())
         if not A.sandbox_ok():
@@ -1030,6 +1030,73 @@ class TestFullAccess(Base):
         finally:
             A.LAST_AUTO = False
         self.assertFalse((self.other / "dari-sandbox.txt").exists())
+
+
+# ====================================================================== ARVE_AUTO, /undo, perintah baca-saja
+class TestAutoMode(Base):
+    def setUp(self):
+        super().setUp()
+        self.ui.answer = False                       # setiap pertanyaan izin = ditolak
+        for f in A._undo_dir().glob("*.json") if A._undo_dir().exists() else []:
+            f.unlink()
+
+    def tearDown(self):
+        os.environ.pop("ARVE_AUTO", None)
+        super().tearDown()
+
+    def test_read_only_commands_without_approval(self):
+        out = self.call("run_shell", command="cat app.py")
+        self.assertIn("print('ok')", out)
+        self.assertIn("exit=0", self.call("run_shell", command="ls"))
+        self.assertEqual(self.ui.asked, [])
+        self.assertIn("Ditolak", self.call("run_shell", command="tail -f app.py"))      # bisa menggantung
+        self.assertIn("Ditolak", self.call("run_shell", command="touch x"))
+        self.assertIn("DITOLAK", self.call("run_shell", command="cat .env"))           # rahasia tetap diblokir
+
+    def test_default_still_asks_for_edits(self):
+        self.assertIn("Ditolak", self.call("write_file", path="a.txt", content="x"))
+
+    def test_auto_edits_in_home_with_undo(self):
+        os.environ["ARVE_AUTO"] = "1"
+        self.assertIn("OK", self.call("edit_file", path="app.py", old="ok", new="UBAH"))
+        self.assertIn("OK", self.call("write_file", path="baru.txt", content="isi"))
+        self.assertEqual(self.ui.asked, [])
+        self.assertIn("UBAH", (self.ws / "app.py").read_text())
+        out = A.undo(2)
+        self.assertIn("dihapus", out)
+        self.assertFalse((self.ws / "baru.txt").exists())
+        self.assertEqual((self.ws / "app.py").read_text(), "print('ok')\n")
+        self.assertIn("Tidak ada", A.undo())
+
+    def test_auto_never_for_production_or_risky_shell(self):
+        os.environ["ARVE_AUTO"] = "1"
+        os.environ["ARVE_WORKSPACES"] = str(self.outside)
+        try:
+            self.assertIn("Ditolak", self.call("write_file", path=str(self.outside / "p.txt"), content="x"))
+        finally:
+            os.environ.pop("ARVE_WORKSPACES")
+        self.assertIn("Ditolak", self.call("run_shell", command="rm app.py"))
+        self.assertTrue((self.ws / "app.py").exists())
+
+    def test_auto_not_used_by_scheduled_jobs(self):
+        os.environ["ARVE_AUTO"] = "1"
+        saved_ui, A.UI = A.UI, A.JobUI({"id": 97, "prompt": "x", "perms": []})
+        saved_ap, saved_n = A.approval_create, A.NOTIFY_APPROVAL
+        A.approval_create, A.NOTIFY_APPROVAL = (lambda *a, **k: 1), (lambda aid: None)
+        try:
+            A.CURRENT_CALL = ("write_file", "{}")
+            with self.assertRaises(A.NeedsApproval):
+                A.t_write_file("job.txt", "x")
+        finally:
+            A.UI, A.approval_create, A.NOTIFY_APPROVAL = saved_ui, saved_ap, saved_n
+
+    def test_readonly_sandbox_cannot_write(self):
+        if not A.sandbox_ok():
+            if os.environ.get("ARVE_REQUIRE_SANDBOX") == "1":
+                self.fail("ARVE_REQUIRE_SANDBOX=1 tetapi bubblewrap tidak bisa dipakai")
+            self.skipTest("bubblewrap tidak tersedia (diuji di CI job sandbox)")
+        out = A.run_argv(["python3", "-c", "open('ro.txt','w').write('x')"], False, 30, readonly=True)
+        self.assertFalse((self.ws / "ro.txt").exists(), out)
 
 # ====================================================================== crash & pemulihan
 class TestCrashRecovery(unittest.TestCase):
