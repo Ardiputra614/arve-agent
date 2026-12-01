@@ -3428,6 +3428,7 @@ def main():
     ap.add_argument("--panel", action="store_true", help="admin panel web + penjadwal (butuh ARVE_PANEL_PASSWORD)")
     ap.add_argument("--install-service", action="store_true", help="pasang service systemd agar jalan 24/7")
     ap.add_argument("--doctor", action="store_true", help="cek instalasi: API AI, Telegram, integrasi, folder")
+    ap.add_argument("--list-models", action="store_true", help="tampilkan daftar model dari penyedia aktif (satu per baris)")
     ap.add_argument("--backup", nargs="?", const="", metavar="FILE", help="backup ~/.arve ke .tgz")
     ap.add_argument("--restore", metavar="FILE", help="pulihkan ~/.arve dari backup .tgz")
     ap.add_argument("--version", action="version", version=f"ARVE AGENT {VERSION}")
@@ -3458,12 +3459,18 @@ def main():
     if prov == "custom":
         base = custom_base()
     key = os.environ.get("ARVE_API_KEY") or (os.environ.get(env) if env else None)
-    if env and not key and not a.base_url and not a.doctor and prov != "custom":
+    if env and not key and not a.base_url and not a.doctor and prov != "custom" and not a.list_models:
         sys.exit(red(f"API key belum diset. Isi {env}=... di {HOME/'.env'} (atau ARVE_API_KEY)"))
     model = a.model or (st.get("model") if st.get("provider") == prov and not a.provider else None) \
         or os.environ.get("ARVE_MODEL") or default_model
     base_url = a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
     llm = LLM(base_url, key, model, prov)
+    if a.list_models:          # dipakai installer: pilih model dari daftar, seperti hermes setup
+        try:
+            print("\n".join(llm.models()))
+        except RuntimeError as e:
+            sys.exit(f"Gagal mengambil daftar model: {e}")
+        return
     if not llm.model:          # URL sendiri tanpa ARVE_MODEL: pakai model pertama yang dilaporkan endpoint
         try:
             llm.model = (llm.models() or [""])[0]
