@@ -12,8 +12,20 @@ Pakai:
 """
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
+import socket as _socket
 
-VERSION = "1.8.3"
+# Utamakan IPv4. Di banyak VPS IPv6 terdaftar tapi tidak tersambung: Python mencoba alamat IPv6 dulu dan
+# menunggu sampai batas waktu (puluhan detik) di SETIAP permintaan — bot Telegram jadi tertinggal jauh.
+# IPv6 tetap dipakai sebagai cadangan. Kembalikan urutan asli dengan ARVE_IPV6_FIRST=1.
+_orig_getaddrinfo = _socket.getaddrinfo
+def _getaddrinfo_ipv4_first(*a, **k):
+    res = _orig_getaddrinfo(*a, **k)
+    if os.environ.get("ARVE_IPV6_FIRST") == "1":
+        return res
+    return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
+_socket.getaddrinfo = _getaddrinfo_ipv4_first
+
+VERSION = "1.8.4"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -1659,6 +1671,11 @@ def cmd_models(llm, arg):
     arg = arg.strip()
     if arg.isdigit():
         i = int(arg) - 1
+        if not llm.listed:              # mis. setelah restart: ambil lagi daftar yang sama (urut abjad, 40 pertama)
+            try:
+                llm.listed = llm.models()[:40]
+            except RuntimeError:
+                pass
         if not 0 <= i < len(llm.listed):
             return "Nomor tidak ada di daftar terakhir. Ketik /models dulu.", []
         llm.model = llm.listed[i]
@@ -2329,9 +2346,15 @@ class Telegram:
     def call(self, method, **params):
         req = urllib.request.Request(self.api + method, data=json.dumps(params).encode(),
                                      headers={"Content-Type": "application/json"})
+        wait = params.get("timeout", 0) + 15 if method == "getUpdates" else 20   # kirim pesan: maks 20 s
+        t0 = time.time()
         try:
-            with urllib.request.urlopen(req, timeout=70) as r:
-                return json.loads(r.read()).get("result")
+            with urllib.request.urlopen(req, timeout=wait) as r:
+                out = json.loads(r.read()).get("result")
+            took = time.time() - t0
+            if method != "getUpdates" and took > 5:
+                print(yellow(f"  ⚠ Telegram {method} lambat ({took:.0f} s) — cek jaringan server (IPv6/DNS/firewall)"))
+            return out
         except urllib.error.HTTPError as e:
             print(red(f"  Telegram {method}: HTTP {e.code} {e.read().decode(errors='replace')[:200]}"))
         except (urllib.error.URLError, TimeoutError, OSError) as e:
