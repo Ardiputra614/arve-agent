@@ -14,9 +14,10 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 ## 2. Akses file (`check_path`)
 | Aturan | Keterangan |
 |---|---|
-| Workspace | Hanya folder kerja utama, ditambah `ARVE_WORKSPACES` (dipisah `:`) |
+| Workspace | Folder kerja utama, ditambah `ARVE_WORKSPACES` (baca+tulis) dan `ARVE_WORKSPACES_RO` (baca-saja), dipisah `:` |
+| Folder tambahan di luar home | Opt-in per folder. Ditolak: direktori sistem (`/etc`, `/usr`, `/root`, `/run`, `/var/lib` …) dan folder terlalu luas (`/`, `/var/www`, `/srv`, `/home`, `/opt`). Tulis/edit/shell di sana **selalu** ditanya manusia (izin 10 menit, jadwal, dan mode perusahaan tidak berlaku); perintah otomatis melihatnya baca-saja di sandbox. Systemd hanya mem-bind folder itu (`TemporaryFileSystem` + `BindPaths`); unit ditulis root, jadi path divalidasi ketat (kanonik, ada, tanpa symlink/spasi) |
 | Symlink | Di-resolve dulu; symlink yang keluar dari workspace ditolak. `list_files` dan `grep` melewatinya diam-diam |
-| Selalu diblokir | `~/.arve` (data & izin agent), folder program, `/etc`, `/root`, `/var/www`, `/srv`, `/var/lib`, `/usr`, `/boot`, `/proc`, `/sys`, `/dev`, `/opt`, `/bin`, `/lib`, `/snap` (kecuali tercantum di `ARVE_WORKSPACES`) |
+| Selalu diblokir | `~/.arve` (data & izin agent), folder program, `/etc`, `/root`, `/usr`, `/var/lib`, `/boot`, `/proc`, `/sys`, `/dev`, `/bin`, `/lib`, `/snap`, `/run`. `/var/www`, `/srv`, `/opt` diblokir kecuali sub-folder yang didaftarkan eksplisit |
 | File rahasia | `.env*` (kecuali `.env.example`), `*.pem`, `*.key`, `id_rsa*`, `authorized_keys`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`, `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.docker`, `~/.kube`, `~/.claude` |
 | `.git/` | Boleh dibaca, **tidak boleh ditulis** (hook git = kode) |
 

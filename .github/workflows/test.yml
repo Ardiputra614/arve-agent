@@ -112,6 +112,35 @@ jobs:
           sudo ARVE_NONINTERACTIVE=1 bash install.sh
           sudo systemctl is-active arve-agent
           test "$(sudo stat -c '%U %a' /home/arve/.arve/.env)" = "arve 600"
+      - name: Akses proyek produksi gaya Hermes (opt-in, per proyek)
+        run: |
+          must_fail() { if "$@"; then echo "SEHARUSNYA GAGAL: $*"; exit 1; fi; }
+          sudo mkdir -p /var/www/projects/toko /var/www/projects/lain /var/www/logs-toko /var/www/html
+          echo "<?php echo 1;" | sudo tee /var/www/projects/toko/index.php >/dev/null
+          echo RAHASIA-LAIN | sudo tee /var/www/projects/lain/config.php >/dev/null
+          echo "ERR 500" | sudo tee /var/www/logs-toko/error.log >/dev/null
+          sudo chown -R arve:arve /var/www/projects/toko          # di VPS: setfacl -m u:arve:rwX (lihat README)
+          sudo chmod o+rx /var/www/logs-toko && sudo chmod o+r /var/www/logs-toko/error.log
+          printf 'ARVE_WORKSPACES=/var/www/projects/toko\nARVE_WORKSPACES_RO=/var/www/logs-toko\n' | sudo -u arve tee -a /home/arve/.arve/.env >/dev/null
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh
+          sudo cat /etc/systemd/system/arve-agent.service | grep -E 'TemporaryFileSystem|Bind|ReadWrite|Inaccessible'
+          sudo systemctl is-active arve-agent
+          PID=$(systemctl show -p MainPID --value arve-agent)
+          AS_SVC="sudo nsenter -t $PID -m -S $(id -u arve) -G $(id -g arve)"
+          $AS_SVC cat /var/www/projects/toko/index.php
+          $AS_SVC touch /var/www/projects/toko/dari-agent.txt
+          test -f /var/www/projects/toko/dari-agent.txt
+          $AS_SVC cat /var/www/logs-toko/error.log
+          must_fail $AS_SVC touch /var/www/logs-toko/x
+          must_fail $AS_SVC cat /var/www/projects/lain/config.php
+          must_fail $AS_SVC ls /var/www/html/
+          must_fail $AS_SVC cat /var/www/produksi/.env
+          must_fail $AS_SVC touch /etc/arve-pwn
+          # akses dicabut: hapus baris dari .env lalu update → /var/www kembali tak terlihat
+          sudo -u arve sed -i '/^ARVE_WORKSPACES/d' /home/arve/.arve/.env
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh
+          PID=$(systemctl show -p MainPID --value arve-agent)
+          must_fail sudo nsenter -t "$PID" -m -S "$(id -u arve)" -G "$(id -g arve)" cat /var/www/projects/toko/index.php
       - name: Tes regresi installer (root)
         run: sudo python3 -m unittest tests.test_installer -v
       - name: Backup & restore teruji
