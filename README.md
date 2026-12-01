@@ -547,6 +547,18 @@ Yang tetap berlaku di folder produksi:
 - Direktori sistem (`/`, `/etc`, `/usr`, `/root`, `/var/lib` …) dan folder terlalu luas (`/var/www`, `/srv`, `/home`) selalu ditolak; sebutkan folder proyeknya.
 - Mencabut akses: hapus barisnya dari `.env`, lalu `sudo arve update`.
 
+**Akses penuh gaya Hermes (`ARVE_FULL_ACCESS`)** — agent berjalan sebagai user yang kamu pakai login, dan bisa menyentuh semua yang bisa diakses user itu:
+```bash
+# login sebagai user-mu (mis. budi), lalu:
+sudo ARVE_FULL_ACCESS=1 bash install.sh      # atau tanpa sudo: ARVE_FULL_ACCESS=1 bash install.sh
+```
+- Agent = user `budi`: bisa membaca/menulis semua file yang bisa diakses budi (proyek, `/var/www/...` bila budi punya izin).
+- **Tidak pernah root:** `/root` tidak terlihat, `sudo`/setuid diblokir (`NoNewPrivileges`), `/etc`, `/usr`, `/boot` read-only, `/proc` `/sys` `/dev` `/run` diblokir. Mode ini otomatis mati bila agent berjalan sebagai root.
+- Tetap dilindungi: `.env`/kunci/kredensial, data agent (`~/.arve`), folder program, `.git/`.
+- Beda dengan Hermes: tidak ada mode YOLO. Setiap tulis/edit/shell di luar folder kerja minta izin (`⚠ DI LUAR HOME AGENT`); tugas terjadwal & mode perusahaan tidak menyetujuinya otomatis, dan perintah otomatis tetap memakai sandbox ketat.
+- Mematikan: hapus `ARVE_FULL_ACCESS=1` dari `.env` lalu `sudo arve update` (kembali ke user khusus `arve` hanya bila dipasang ulang tanpa `ARVE_FULL_ACCESS`).
+- Risiko: semua yang bisa dirusak user itu bisa dirusak agent (dengan izinmu). Di VPS produksi lebih aman memakai `ARVE_WORKSPACES` per proyek.
+
 Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke Git, lalu deploy sendiri. Akses langsung paling cocok untuk membaca log/kode dan perbaikan kecil yang kamu awasi.
 - Cek setelah pasang:
   - `sudo -u arve ls /var/www` harus gagal.
