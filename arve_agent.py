@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -54,7 +54,7 @@ def c(code, s): return f"\033[{code}m{s}\033[0m" if TTY else s
 dim, cyan, green, yellow, red, bold = (lambda s, k=k: c(k, s) for k in ("2", "36", "32", "33", "31", "1"))
 
 # ---------------------------------------------------------------- format pesan (Telegram & terminal)
-_FENCE = re.compile(r"```[^\n]*\n(.*?)(?:```|\Z)", re.S)
+_FENCE = re.compile(r"```([\w+#.-]*)[^\n]*\n(.*?)(?:```|\Z)", re.S)
 
 def _md_inline(t, b, i, code, link):
     """Ubah markdown sebaris: `code`, **tebal**, *miring*/_miring_, [teks](url)."""
@@ -77,13 +77,13 @@ def _md_lines(text, inline, heading, bullet, quote, block):
     parts, pos = [], 0
     for m in _FENCE.finditer(text):
         parts.append(("t", text[pos:m.start()]))
-        parts.append(("c", m.group(1).rstrip("\n")))
+        parts.append(("c", (m.group(1) or "", m.group(2).rstrip("\n"))))
         pos = m.end()
     parts.append(("t", text[pos:]))
     out = []
     for kind, chunk in parts:
         if kind == "c":
-            out.append(block(chunk))
+            out.append(block(*chunk))
             continue
         lines = []
         for line in chunk.split("\n"):
@@ -110,13 +110,14 @@ def md_to_tg_html(text):
         return _md_inline(esc(t), lambda s: f"<b>{s}</b>", lambda s: f"<i>{s}</i>", lambda s: f"<code>{s}</code>",
                           lambda s, u: f'<a href="{htmlmod.escape(u)}">{s}</a>')
     return _md_lines(text, inline, lambda s: f"<b>{s}</b>", lambda s: f"• {s}", lambda s: f"▎<i>{s}</i>",
-                     lambda c: f"\n<pre>{esc(c)}</pre>\n")
+                     # bahasa di blok kode → Telegram menampilkan tombol "Copy"
+                     lambda lang, c: f'\n<pre><code class="language-{lang or "text"}">{esc(c)}</code></pre>\n')
 
 def md_to_ansi(text):
     """Markdown dari AI → teks terminal berwarna."""
     def inline(t):
         return _md_inline(t, bold, lambda s: c("3", s), cyan, lambda s, u: f"{s} {dim('(' + u + ')')}")
-    def block(code):
+    def block(lang, code):
         return "\n" + "\n".join(dim("  │ ") + l for l in code.split("\n")) + "\n"
     return _md_lines(text, inline, lambda s: bold(cyan(s)), lambda s: f"• {s}", lambda s: dim("│ ") + s, block)
 
@@ -620,7 +621,18 @@ import shlex, tempfile
 SHELL_ALLOW = {"git", "python", "python3", "pytest", "pip", "pip3", "node", "npm", "npx", "pnpm", "yarn", "bun",
                "go", "cargo", "rustc", "php", "composer", "flutter", "dart", "make", "ls", "wc", "pwd", "echo",
                "mkdir", "touch", "cp", "mv", "rm", "diff", "sort", "uniq", "head", "tail", "cat", "ruff", "mypy",
-               "black", "eslint", "tsc", "prettier", "jq", "tar", "unzip", "zip", "true", "false", "test"}
+               "black", "eslint", "tsc", "prettier", "jq", "tar", "unzip", "zip", "true", "false", "test",
+               # tambahan default (opsi berbahayanya diblokir di bawah): cari & olah teks, log, jaringan, gambar
+               "grep", "find", "sed", "awk", "curl", "journalctl", "ss", "rsvg-convert"}
+NET_PROGS = {"curl"}              # selalu butuh jaringan
+HOST_NET_READ = {"ss"}            # membaca jaringan host: tidak boleh di namespace jaringan baru
+# opsi yang bisa menjalankan program lain / menghapus / mengubah sistem → ditolak
+BAD_OPTS = {
+    "find": re.compile(r"^-(exec|execdir|ok|okdir|delete|fprint|fprint0|fprintf|fls)$"),
+    "journalctl": re.compile(r"^--(vacuum-size|vacuum-time|vacuum-files|rotate|flush|sync|relinquish-var|"
+                             r"smart-relinquish-var|setup-keys|update-catalog)(=.*)?$"),
+    "ss": re.compile(r"^(-[a-zA-Z]*K[a-zA-Z]*|--kill)$"),
+}
 NET_CMDS = {("git", "clone"), ("git", "fetch"), ("git", "pull"), ("git", "push"), ("git", "ls-remote"),
             ("npm", "install"), ("npm", "ci"), ("npm", "i"), ("pnpm", "install"), ("yarn", "install"), ("yarn", "add"),
             ("pip", "install"), ("pip3", "install"), ("composer", "install"), ("composer", "require"),
@@ -629,7 +641,8 @@ SHELL_OPERATORS = re.compile(r"[;&|<>`]|\$\(|\$\{|\n")
 GIT_BAD = re.compile(r"^(-c|--config-env|--exec-path|--upload-pack|--receive-pack|--exec|-u.+|--ext-diff|--textconv|"
                      r"--output|--git-dir|--work-tree|--namespace|--template|--separate-git-dir)(=.*)?$")
 # Perintah yang HANYA membaca: jalan tanpa izin (sama seperti read_file/list_files), selalu baca-saja di sandbox.
-READ_ONLY_CMDS = {"cat", "ls", "head", "tail", "wc", "pwd", "echo", "true", "false", "test", "diff"}
+READ_ONLY_CMDS = {"cat", "ls", "head", "tail", "wc", "pwd", "echo", "true", "false", "test", "diff",
+                  "grep", "find", "journalctl", "ss"}
 READ_ONLY_GIT = {"status", "log", "diff", "show"}        # git: hanya bila sandbox aktif (config repo bisa menjalankan kode)
 
 def read_only_cmd(argv):
@@ -674,6 +687,9 @@ def parse_command(command):
     for a in argv[1:]:
         if argv[0] == "git" and GIT_BAD.match(a):
             raise PermissionError(f"Opsi git '{a}' diblokir (bisa menjalankan perintah/menulis di luar workspace).")
+        bad = BAD_OPTS.get(argv[0])
+        if bad and bad.match(a):
+            raise PermissionError(f"Opsi {argv[0]} '{a}' diblokir (menjalankan program lain/menghapus/mengubah sistem).")
         cands = [a] + re.split(r"[=,:]", a)[1:]
         if a.startswith("-") and not a.startswith("--"):
             cands.append(a[2:])                  # gaya -o/path
@@ -682,8 +698,10 @@ def parse_command(command):
                 continue                         # URL, bukan path
             if c.startswith(("/", "~", "..")) or "/.." in c or (not c.startswith("-") and (ROOT / c).exists()):
                 check_path(c)                    # argumen path: harus di workspace & bukan rahasia
+    if argv[0] == "sed" and "--sandbox" not in argv:
+        argv.insert(1, "--sandbox")           # GNU sed: perintah e/r/w (menjalankan/menulis file lain) dimatikan
     sub = argv[1] if len(argv) > 1 else None
-    return argv, (argv[0], sub) in NET_CMDS
+    return argv, (argv[0], sub) in NET_CMDS or argv[0] in NET_PROGS
 
 def _env_int(name, default):
     try:
@@ -777,7 +795,8 @@ def t_run_shell(command, timeout=120):
     except PermissionError as e:
         return f"DITOLAK: {e}"
     if read_only_cmd(argv) and not net:
-        return run_argv(argv, False, timeout, readonly=True)      # hanya membaca: tanpa izin, seperti read_file
+        # hanya membaca: tanpa izin, seperti read_file (ss perlu melihat jaringan host, tetap tanpa akses keluar)
+        return run_argv(argv, argv[0] in HOST_NET_READ, timeout, readonly=True)
     box = "sandbox ✓" if sandbox_ok() else "TANPA sandbox ⚠"
     prod = [str(r) for r in allowed_roots() if outside_home(r) and r not in readonly_roots()]
     if full_access():
@@ -1928,7 +1947,10 @@ def system_prompt():
         f"({ROOT}) lewat tools. OS: {sys.platform}.",
         "Cara kerja: pahami dulu (list_files/grep/read_file), lalu ubah seperlunya dengan edit_file, "
         "lalu verifikasi (jalankan tes/perintah) bila memungkinkan. Jangan mengarang isi file yang belum dibaca. "
-        "Jawab singkat dan jelas, pakai bahasa yang sama dengan pengguna. "
+        "Gaya jawaban: RINGKAS. Langsung ke hasil/jawaban, maksimal ±5 kalimat atau ±6 poin kecuali pengguna minta "
+        "detail. Jangan menceritakan langkah yang sudah kamu kerjakan satu per satu, jangan mengulang pertanyaan, "
+        "tanpa basa-basi pembuka/penutup. Pakai bahasa yang sama dengan pengguna. "
+        "Perintah yang perlu disalin pengguna tulis dalam blok kode ```bash (satu perintah per baris). "
         "Gunakan 'remember' hanya untuk preferensi/fakta yang berguna di sesi berikutnya.",
     ]
     g = HOME / "AGENTS.md"
@@ -2656,6 +2678,8 @@ class TelegramUI:
         self.bot.send_md(self.chat, text.strip())
 
     def tool(self, name, args, result):
+        if os.environ.get("ARVE_TG_STEPS") != "1":      # default: hanya jawaban akhir (langkah tidak ditampilkan)
+            return
         icon, verb, detail, status = tool_step(name, args, result)
         esc = lambda x: htmlmod.escape(x, quote=False)
         self.lines.append(f"{icon} <b>{esc(verb)}</b> <code>{esc(detail)}</code>  {esc(status)}" if detail
@@ -2822,7 +2846,7 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/stop · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/stop · /status · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
                 elif cmd == "/undo":
                     bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
@@ -2865,6 +2889,8 @@ def run_telegram(llm):
                             bot.send(chat, t_claude_code(arg)[:12000])
                         finally:
                             UI, CURRENT_CHAT, CURRENT_CALL = ConsoleUI(), None, None
+                elif cmd in ("/status", "/version"):
+                    bot.send_md(chat, status_text(llm))
                 elif cmd == "/usage":
                     bot.send(chat, usage_text())
                 elif cmd == "/company":
@@ -3089,7 +3115,7 @@ def panel_api(llm, method, path, q, body):
                      "approvals": len([a for a in _approvals() if a["status"] == "pending"]) if company_on() else 0,
                      "tasks": len([t for t in _board() if t["status"] != "done"]) if company_on() else 0,
                      "telegram": bool(TG_DELIVER), "busy": PANEL["busy"], "grant": grant_active(),
-                     "sandbox": sandbox_ok(),
+                     "sandbox": sandbox_ok(), "latest": check_update(timeout=3),
                      "notices": list(NOTICES)[-15:][::-1], "company": company_on(),
                      "unfilled": (co_init() or co_unfilled()) if company_on() else []}
     # ---- chat
@@ -3122,6 +3148,11 @@ def panel_api(llm, method, path, q, body):
         PANEL.update(log=[], msgs=None, ceo_msgs=None)
         ENABLED_MCP.clear()
         return 200, {"ok": True}
+    if path == "/api/update" and method == "POST":
+        try:
+            return 200, {"ok": True, "message": request_update()}
+        except (OSError, RuntimeError) as e:
+            return 400, {"error": str(e)}
     if path == "/api/grant":
         if g("on"):
             return 200, {"ok": True, "info": grant_files()}
@@ -3490,7 +3521,10 @@ async dash(){const s=await api('/api/status');if(CO!==s.company){CO=s.company;re
  const g=el('div',{cls:'grid'},[['Model',s.model],['Token hari ini',Math.round(tot/1000)+'k'+(s.limit?' / '+Math.round(s.limit/1000)+'k':'')],['Cache hari ini',Math.round((u.cached||0)/1000)+'k'],['Jadwal aktif',s.jobs],...(s.company?[['Tugas terbuka',s.tasks],['Menunggu izin',s.approvals]]:[]),['Mode perusahaan',s.company?'aktif':'mati'],['Telegram',s.telegram?'aktif':'tidak'],['Sandbox shell',s.sandbox?'aktif':'tidak ⚠'],['Uptime',Math.round(s.uptime/3600*10)/10+' jam']].map(([k,v])=>el('div',{cls:'stat'},el('div',{cls:'k'},k),el('div',{cls:'v'+(String(v).length>14?' sm':'')},v))));
  const m=el('div',{cls:'list'},Object.entries(s.mcp).length?Object.entries(s.mcp).map(([n,v])=>el('div',{},n+': '+v)):el('div',{cls:'mut'},'Belum ada integrasi (Buffer/Composio opsional).'));
  const nt=el('div',{cls:'list'},s.notices.length?s.notices.map(n=>el('div',{},el('div',{cls:'mut small'},n.t),el('pre',{},n.text))):el('div',{cls:'mut'},'Belum ada laporan.'));
- $('#main').append(card('Ringkasan',g),s.unfilled.length?card('✏️ Belum diisi',el('p',{},'Deskripsi berikut masih kosong: '+s.unfilled.join(', ')),btn('Isi di Perusahaan',()=>go('company'),'pri')):'',
+ const up=s.latest?card('🔔 Versi baru '+s.latest+' tersedia',el('p',{},'Terpasang '+s.version+'. Update mengambil versi terbaru dari GitHub lalu me-restart agent (±1 menit); konfigurasi tetap.'),
+  el('div',{cls:'row'},btn('Update sekarang',async(e)=>{const b=e.target;b.disabled=true;b.textContent='Memulai update…';
+   try{const r=await api('/api/update',{});b.textContent=r.message;setTimeout(()=>location.reload(),70000)}catch(x){b.disabled=false;b.textContent='Gagal: '+(x.message||x)+' — coba lagi'}},'pri'))):'';
+ $('#main').append(up,card('Ringkasan',g),s.unfilled.length?card('✏️ Belum diisi',el('p',{},'Deskripsi berikut masih kosong: '+s.unfilled.join(', ')),btn('Isi di Perusahaan',()=>go('company'),'pri')):'',
   s.approvals?card('⏸ Ada '+s.approvals+' aksi menunggu persetujuanmu',btn('Buka',()=>go('appr'),'pri')):'',
   card('Laporan & notifikasi terbaru',nt),card('Integrasi',m,el('p'),el('div',{cls:'row'},btn('Sambung ulang',async()=>{await api('/api/mcp/reload',{});go('dash')}))));
  TIMER=setInterval(()=>{if(TAB==='dash'&&!document.hidden)go('dash')},20000)},
@@ -3585,6 +3619,64 @@ def run_daemon(llm):
             print(red(f"  penjadwal error: {e}"))
         time.sleep(20)
 
+# ---------------------------------------------------------------- cek versi baru
+UPDATE_URL = os.environ.get("ARVE_UPDATE_URL",
+                            "https://raw.githubusercontent.com/Ardiputra614/arve-agent/main/arve_agent.py")
+
+def _vt(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3]) or (0,)
+
+def check_update(force=False, timeout=4):
+    """Versi terbaru di GitHub bila lebih baru dari yang terpasang, selain itu None. Disimpan 6 jam."""
+    if os.environ.get("ARVE_UPDATE_CHECK", "1") == "0":
+        return None
+    f = HOME / "update.json"
+    try:
+        cache = json.loads(f.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    if force or time.time() - cache.get("checked", 0) > 6 * 3600:
+        try:
+            req = urllib.request.Request(UPDATE_URL, headers={"Range": "bytes=0-4095", "User-Agent": "arve-agent"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                m = re.search(r'^VERSION = "([\d.]+)"', r.read(4096).decode("utf-8", "replace"), re.M)
+            cache = {"checked": time.time(), "latest": m.group(1) if m else cache.get("latest")}
+            HOME.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(cache))
+        except (OSError, ValueError):
+            pass
+    latest = cache.get("latest")
+    return latest if latest and _vt(latest) > _vt(VERSION) else None
+
+def status_text(llm):
+    lines = [f"**ARVE AGENT {VERSION}**", f"Model: `{llm.label}`", f"Folder kerja: `{ROOT}`",
+             "Akses penuh: " + ("aktif" if full_access() else "tidak"),
+             "Mode otomatis (ARVE_AUTO): " + ("aktif" if auto_mode() else "tidak"),
+             "Sandbox shell: " + ("aktif" if sandbox_ok() else "tidak")]
+    latest = check_update(timeout=3)
+    lines.append(f"🔔 Versi baru **{latest}** tersedia. Jalankan di server:\n```bash\narve update\n```" if latest
+                 else "Versi terbaru ✓")
+    return "\n".join(lines)
+
+def update_notice():
+    v = check_update(timeout=2)
+    return f"🔔 Versi baru {v} tersedia (terpasang {VERSION}). Jalankan: arve update" if v else ""
+
+def request_update():
+    """Dipanggil tombol Update di panel. Layanan sistem: systemd (root) menjalankan 'arve update' saat file
+    permintaan muncul. Layanan user: jalankan 'arve update' di luar service agar tidak ikut terhenti saat restart."""
+    if pathlib.Path("/etc/systemd/system/arve-update.path").exists():
+        (HOME / "update-request").write_text(str(time.time()))
+        return "Update dimulai. Service akan restart; halaman ini memuat ulang sendiri dalam ±1 menit."
+    arve = shutil.which("arve") or str(pathlib.Path.home() / ".local/bin/arve")
+    if shutil.which("systemd-run") and pathlib.Path(arve).exists():
+        r = subprocess.run(["systemd-run", "--user", "--collect", "--unit", f"arve-update-{int(time.time())}",
+                            "--setenv=ARVE_NONINTERACTIVE=1", arve, "update"], capture_output=True, text=True)
+        if r.returncode == 0:
+            return "Update dimulai. Service akan restart; halaman ini memuat ulang sendiri dalam ±1 menit."
+        raise RuntimeError(f"Gagal memulai update: {(r.stderr or r.stdout).strip()[:200]}")
+    raise RuntimeError("Update otomatis tidak tersedia di instalasi ini. Jalankan di terminal: arve update")
+
 def doctor(llm, env, key):
     ok = lambda t: print(green("  ✓ ") + t)
     bad = lambda t: print(red("  ✗ ") + t)
@@ -3599,6 +3691,9 @@ def doctor(llm, env, key):
             if full_access() else "DITOLAK karena agent berjalan sebagai root"))
     # AI
     llm.retries, llm.timeout = 1, 30      # cek cepat: tanpa coba ulang
+    latest = check_update(force=True)
+    if latest:
+        print(yellow(f"  🔔 Versi baru {latest} tersedia (terpasang {VERSION}) → jalankan: arve update"))
     info(f"Penyedia AI: {llm.provider} · {llm.base} · model {llm.model or '-'}")
     if env and not key and llm.provider != "custom":
         bad(f"API key AI kosong: isi {env} di .env")
@@ -3915,6 +4010,9 @@ def main():
         return
 
     print(bold(f"ARVE AGENT {VERSION}") + dim(f"  ·  {llm.label}  ·  {ROOT}"))
+    note = update_notice()
+    if note:
+        print(yellow("  " + note))
     print(dim("Ketik /help untuk perintah. Ctrl+C untuk batal.\n"))
     ceo_msgs = None
     while True:

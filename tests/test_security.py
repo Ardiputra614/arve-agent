@@ -6,6 +6,7 @@ approval (tidak bisa dilewati), scheduler, mode perusahaan, MCP, admin panel, ba
 import io
 import json
 import os
+os.environ.setdefault("ARVE_UPDATE_CHECK", "0")
 import pathlib
 import shutil
 import stat
@@ -135,7 +136,7 @@ class TestShell(Base):
             self.parse_rejected(c)
 
     def test_not_allowlisted_rejected(self):
-        for c in ("bash -c id", "sh x", "curl https://x", "/bin/ls", "./run.sh", "sudo ls", "wget x", "nc -l 1"):
+        for c in ("bash -c id", "sh x", "/bin/ls", "./run.sh", "sudo ls", "wget x", "nc -l 1"):
             self.parse_rejected(c)
 
     def test_git_dangerous_options_rejected(self):
@@ -1097,6 +1098,36 @@ class TestAutoMode(Base):
             self.skipTest("bubblewrap tidak tersedia (diuji di CI job sandbox)")
         out = A.run_argv(["python3", "-c", "open('ro.txt','w').write('x')"], False, 30, readonly=True)
         self.assertFalse((self.ws / "ro.txt").exists(), out)
+
+
+class TestDefaultCommands(Base):
+    """grep, find, sed, awk, curl, journalctl, ss, rsvg-convert ada di allowlist default, opsi berbahaya diblokir."""
+    def test_allowed_by_default(self):
+        for c in ("grep -rn TODO .", "find . -name *.go", "sed -n 1,5p app.py", "awk {print} app.py",
+                  "curl -sI https://example.com", "journalctl -u nginx -n 50", "ss -ltnp", "rsvg-convert -h", "go version"):
+            A.parse_command(c)
+
+    def test_dangerous_options_blocked(self):
+        for c in ("find . -exec rm {} +", "find . -delete", "find . -fprint out", "journalctl --vacuum-size=1M",
+                  "journalctl --rotate", "ss -tK dst 1.2.3.4", "ss --kill"):
+            with self.assertRaises(PermissionError, msg=c):
+                A.parse_command(c)
+
+    def test_sed_sandboxed_and_curl_networked(self):
+        argv, net = A.parse_command("sed -n 1p app.py")
+        self.assertEqual(argv[:2], ["sed", "--sandbox"])
+        self.assertFalse(net)
+        self.assertTrue(A.parse_command("curl -s https://example.com")[1])
+
+    def test_read_only_set(self):
+        self.ui.answer = False
+        for c in ("grep -n ok app.py", "find . -name app.py"):
+            out = self.call("run_shell", command=c)
+            self.assertNotIn("Ditolak", out, c)
+        self.assertIn("app.py", self.call("run_shell", command="grep -l ok app.py"))
+        self.assertIn("Ditolak", self.call("run_shell", command="sed -i s/ok/x/ app.py"))   # mengubah: tetap ditanya
+        self.assertEqual((self.ws / "app.py").read_text(), "print('ok')\n")
+        self.assertIn("Ditolak", self.call("run_shell", command="curl -s https://example.com"))
 
 # ====================================================================== crash & pemulihan
 class TestCrashRecovery(unittest.TestCase):

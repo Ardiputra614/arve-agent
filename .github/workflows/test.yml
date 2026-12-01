@@ -199,3 +199,19 @@ jobs:
           sudo ARVE_NONINTERACTIVE=1 arve setup                        # pasang ulang: user agent tetap budi
           sudo grep -q '^User=budi' /etc/systemd/system/arve-agent.service
           sudo systemctl is-active arve-agent
+      - name: Update dari admin panel (file permintaan → arve-update.service sebagai root)
+        run: |
+          sudo systemctl is-enabled arve-update.path
+          sudo cat /opt/arve-agent/.origin
+          sudo -u budi touch /home/budi/.arve/update-request        # yang dilakukan tombol "Update sekarang"
+          for i in $(seq 1 90); do
+            sleep 2
+            if [ ! -e /home/budi/.arve/update-request ] && ! systemctl is-active --quiet arve-update.service \
+               && sudo test -d /opt/arve-agent/src/.git; then break; fi
+          done
+          sudo journalctl -u arve-update.service --no-pager | tail -20
+          test ! -e /home/budi/.arve/update-request
+          sudo test -d /opt/arve-agent/src/.git
+          test "$(sudo stat -c %U /opt/arve-agent/src)" = "root"                 # sumber update milik root
+          test "$(sudo cat /opt/arve-agent/.source)" = "/opt/arve-agent/src"
+          sudo systemctl is-active arve-agent
