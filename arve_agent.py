@@ -13,7 +13,7 @@ Pakai:
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 
-VERSION = "1.8.2"
+VERSION = "1.8.3"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -2441,6 +2441,9 @@ def run_telegram(llm):
     NOTIFY_APPROVAL = notify
     n_jobs = len([j for j in load_jobs() if j.get("enabled")])
     print(dim(f"  penjadwal aktif · {n_jobs} tugas terjadwal"))
+    # pesan yang dikirim saat bot mati/restart disimpan Telegram dan akan datang sekaligus; jangan dijalankan
+    # (mis. /models 15 lama memilih model yang salah). Batas: ARVE_TG_MAX_AGE detik sebelum bot menyala.
+    started, stale = time.time(), []
     while True:
         try:
             with AGENT_LOCK:
@@ -2479,6 +2482,10 @@ def run_telegram(llm):
                 msg = u.get("message") or {}
                 chat, uid, text = msg.get("chat", {}).get("id"), msg.get("from", {}).get("id"), msg.get("text", "")
                 if not chat or not text:
+                    continue
+                if msg.get("date", started) < started - _env_int("ARVE_TG_MAX_AGE", 120):
+                    stale.append((chat, text))
+                    print(dim(f"  pesan lama diabaikan: {text[:60]}"))
                     continue
                 if uid not in allowed:
                     bot.send(chat, f"🔒 Akses ditolak. ID Telegram kamu: {uid}\n"
@@ -2610,6 +2617,12 @@ def run_telegram(llm):
                         bot.send(cid, f"⚠️ Terjadi error: {type(e).__name__}: {str(e)[:300]}")
                 except Exception:
                     pass
+          if stale:
+              for cid in {c for c, _ in stale}:
+                  old = [t[:40] for c, t in stale if c == cid]
+                  bot.send(cid, f"⏭ {len(old)} pesan yang dikirim saat bot mati tidak dijalankan: "
+                                + ", ".join(old[:5]) + ("…" if len(old) > 5 else "") + "\nKirim ulang bila masih perlu.")
+              stale.clear()
         finally:
             AGENT_LOCK.release()
 
