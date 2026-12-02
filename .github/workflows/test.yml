@@ -199,6 +199,11 @@ jobs:
           sudo ARVE_NONINTERACTIVE=1 arve setup                        # pasang ulang: user agent tetap budi
           sudo grep -q '^User=budi' /etc/systemd/system/arve-agent.service
           sudo systemctl is-active arve-agent
+      - name: Installer memasang rsvg-convert (desain SVG → PNG)
+        run: |
+          command -v rsvg-convert
+          printf '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>' > /tmp/t.svg
+          rsvg-convert -w 80 -o /tmp/t.png /tmp/t.svg && test -s /tmp/t.png
       - name: arve access (normal / full / auto / add / remove dalam satu perintah)
         run: |
           U=/etc/systemd/system/arve-agent.service
