@@ -798,6 +798,79 @@ class TestImageAndSosmed(unittest.TestCase):
         finally:
             srv.close()
 
+    def test_generate_via_chat_fallback(self):
+        """Router yang membuat gambar lewat chat (images API 404) → tetap jadi."""
+        import base64
+        b64 = base64.b64encode(self.PNG).decode()
+        for style in ("images", "parts", "markdown"):
+            def h(method, path, headers, body, style=style):
+                if path.endswith("/images/generations"):
+                    return 404, {}, {"error": "not found"}
+                if path.endswith("/img.png"):
+                    return 200, {"Content-Type": "image/png"}, self.PNG
+                if style == "images":
+                    m = {"role": "assistant", "content": "ini", "images": [{"type": "image_url",
+                         "image_url": {"url": f"data:image/png;base64,{b64}"}}]}
+                elif style == "parts":
+                    m = {"role": "assistant", "content": [{"type": "text", "text": "ok"},
+                         {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]}
+                else:
+                    m = {"role": "assistant", "content": f"![poster]({srv.url}/img.png)"}
+                return chat_reply(m)
+            srv = Mock(h)
+            os.environ.update(ARVE_IMAGE_BASE_URL=srv.url + "/v1", ARVE_IMAGE_API_KEY="k", ARVE_IMAGE_MODEL="img-model")
+            try:
+                out = A.t_generate_image("kopi", f"chat-{style}.png")
+                self.assertTrue(out.startswith("OK"), (style, out))
+                self.assertEqual((self.ws / f"chat-{style}.png").read_bytes(), self.PNG)
+            finally:
+                srv.close()
+
+    def test_generate_both_fail_clear_error(self):
+        def h(method, path, headers, body):
+            if path.endswith("/images/generations"):
+                return 404, {}, {"error": "x"}
+            return chat_reply({"role": "assistant", "content": "maaf saya hanya teks"})
+        srv = Mock(h)
+        os.environ.update(ARVE_IMAGE_BASE_URL=srv.url + "/v1", ARVE_IMAGE_API_KEY="k")
+        try:
+            out = A.t_generate_image("kopi", "gagal.png")
+            self.assertIn("images API", out)
+            self.assertIn("tidak mengirim gambar", out)
+            self.assertFalse((self.ws / "gagal.png").exists())
+        finally:
+            srv.close()
+
+    def test_image_follows_chat_provider(self):
+        """Tanpa ARVE_IMAGE_*: gambar memakai URL & key provider chat, model gambar dipilih dari daftarnya."""
+        import base64
+        b64 = base64.b64encode(self.PNG).decode()
+        seen = {}
+        def h(method, path, headers, body):
+            if method == "GET":
+                return 200, {}, {"data": [{"id": "combo-first"}, {"id": "gemini-2.5-flash-image"}, {"id": "gpt-4o"}]}
+            if path.endswith("/images/generations"):
+                return 404, {}, {"error": "no"}
+            seen.update(model=body["model"], auth=headers.get("Authorization"))
+            return chat_reply({"role": "assistant", "content": "", "images": [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]})
+        srv = Mock(h)
+        saved = A.ACTIVE_LLM
+        A.ACTIVE_LLM = A.LLM(srv.url + "/v1", "sk-9router", "combo-first", "custom")
+        A._IMG_MODEL_CACHE.clear()
+        try:
+            key, base, model = A.image_config()
+            self.assertEqual((key, base, model), ("sk-9router", srv.url + "/v1", "gemini-2.5-flash-image"))
+            out = A.t_generate_image("kopi", "ikut.png")
+            self.assertTrue(out.startswith("OK"), out)
+            self.assertEqual(seen, {"model": "gemini-2.5-flash-image", "auth": "Bearer sk-9router"})
+            os.environ["ARVE_IMAGE_BASE_URL"] = "https://lain.example/v1"            # pengaturan sendiri menang
+            self.assertEqual(A.image_config()[1], "https://lain.example/v1")
+        finally:
+            A.ACTIVE_LLM = saved
+            A._IMG_MODEL_CACHE.clear()
+            srv.close()
+
     def test_generate_needs_key_and_approval(self):
         os.environ.pop("OPENAI_API_KEY", None)
         self.assertIn("/imagegen", A.t_generate_image("x"))

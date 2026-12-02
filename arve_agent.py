@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -1165,10 +1165,45 @@ def t_view_image(path):
 
 IMAGE_SIZES = {"1024x1024", "1024x1536", "1536x1024", "1024x1792", "1792x1024", "auto"}
 
+ACTIVE_LLM = None       # penyedia chat yang sedang dipakai (gambar ikut URL & key-nya bila tidak diatur)
+IMAGE_HINTS = ("gpt-image", "imagen", "image", "dall-e", "flux", "seedream", "nano-banana")
+
 def image_config():
-    key = os.environ.get("ARVE_IMAGE_API_KEY") or os.environ.get("OPENAI_API_KEY")
-    base = (os.environ.get("ARVE_IMAGE_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
-    return key, base, os.environ.get("ARVE_IMAGE_MODEL") or "gpt-image-1"
+    """(key, base_url, model) untuk generate_image.
+    Urutan: ARVE_IMAGE_* → penyedia chat yang aktif (mis. 9Router) → OpenAI."""
+    base = os.environ.get("ARVE_IMAGE_BASE_URL", "").strip()
+    key = os.environ.get("ARVE_IMAGE_API_KEY")
+    model = os.environ.get("ARVE_IMAGE_MODEL", "").strip()
+    if not base and ACTIVE_LLM is not None and ACTIVE_LLM.provider not in ("anthropic", "ollama"):
+        base, key = ACTIVE_LLM.base, key or ACTIVE_LLM.key        # sama dengan URL provider chat
+        if not model:
+            model = _auto_image_model(ACTIVE_LLM)
+    if not base:
+        base, key = "https://api.openai.com/v1", key or os.environ.get("OPENAI_API_KEY")
+    return key, base.rstrip("/"), model or "gpt-image-1"
+
+def _image_status():
+    key, base, model = image_config()
+    if not key and "openai.com" in base:
+        return "belum aktif (/imagegen <key>, atau pakai provider chat yang punya model gambar)"
+    return f"`{model}` via {urllib.parse.urlparse(base).netloc or base}"
+
+_IMG_MODEL_CACHE = {}
+
+def _auto_image_model(llm):
+    """Pilih model gambar dari daftar model penyedia (sekali per URL)."""
+    if llm.base not in _IMG_MODEL_CACHE:
+        found = ""
+        try:
+            names = llm.models()
+            for hint in IMAGE_HINTS:
+                found = next((n for n in names if hint in n.lower()), "")
+                if found:
+                    break
+        except RuntimeError:
+            pass
+        _IMG_MODEL_CACHE[llm.base] = found
+    return _IMG_MODEL_CACHE[llm.base]
 
 def t_generate_image(prompt, path="", size="1024x1024"):
     """Buat gambar dengan AI (API kompatibel OpenAI: OpenAI, 9Router/LiteLLM bila menyediakan model gambar)."""
@@ -1187,29 +1222,63 @@ def t_generate_image(prompt, path="", size="1024x1024"):
     headers = {"Content-Type": "application/json", "User-Agent": "arve-agent"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    body = json.dumps({"model": model, "prompt": prompt, "size": size, "n": 1}).encode()
     try:
-        req = urllib.request.Request(base + "/images/generations", data=body, headers=headers)
-        with urllib.request.urlopen(req, timeout=_env_int("ARVE_IMAGE_TIMEOUT", 180)) as r:
-            data = json.loads(r.read())
-        item = (data.get("data") or [{}])[0]
-        if item.get("b64_json"):
-            import base64
-            img = base64.b64decode(item["b64_json"])
-        elif item.get("url"):
-            with urllib.request.urlopen(urllib.request.Request(item["url"], headers={"User-Agent": "arve-agent"}),
-                                        timeout=60) as r:
-                img = r.read(25 * 2**20)
-        else:
-            return f"ERROR: balasan tanpa gambar: {str(data)[:300]}"
+        img = _image_via_images_api(base, headers, model, prompt, size)
     except urllib.error.HTTPError as e:
-        return f"ERROR: HTTP {e.code}: {e.read().decode(errors='replace')[:300]}"
-    except (urllib.error.URLError, OSError, ValueError) as e:
+        first = f"HTTP {e.code}: {e.read().decode(errors='replace')[:200]}"
+        try:                     # router yang membuat gambar lewat chat (mis. model gambar Gemini/OpenRouter-style)
+            img = _image_via_chat(base, headers, model, prompt, size)
+        except Exception as e2:
+            return f"ERROR: images API → {first}; chat → {e2}"
+    except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
         return f"ERROR: gagal membuat gambar: {e}"
     undo_record(full)
     safe_write_bytes(path, img)
     _deliver_file(full, prompt[:200])
     return f"OK: gambar disimpan di {path} ({len(img) // 1024} KB) dan dikirim ke pengguna."
+
+def _fetch_image(ref):
+    """data:image/...;base64,… atau URL http(s) → bytes."""
+    import base64
+    if ref.startswith("data:"):
+        return base64.b64decode(ref.split(",", 1)[1])
+    with urllib.request.urlopen(urllib.request.Request(ref, headers={"User-Agent": "arve-agent"}), timeout=60) as r:
+        return r.read(25 * 2**20)
+
+def _image_via_images_api(base, headers, model, prompt, size):
+    body = json.dumps({"model": model, "prompt": prompt, "size": size, "n": 1}).encode()
+    req = urllib.request.Request(base + "/images/generations", data=body, headers=headers)
+    with urllib.request.urlopen(req, timeout=_env_int("ARVE_IMAGE_TIMEOUT", 180)) as r:
+        data = json.loads(r.read())
+    item = (data.get("data") or [{}])[0]
+    if item.get("b64_json"):
+        import base64
+        return base64.b64decode(item["b64_json"])
+    if item.get("url"):
+        return _fetch_image(item["url"])
+    raise RuntimeError(f"balasan tanpa gambar: {str(data)[:200]}")
+
+def _image_via_chat(base, headers, model, prompt, size):
+    """Model gambar lewat /chat/completions: gambar di message.images, di bagian konten, atau sebagai data URL."""
+    w, _, h = size.partition("x")
+    ask = f"{prompt}\n\n(Buat GAMBAR, rasio {w}:{h} bila memungkinkan. Balas dengan gambarnya.)" if h else prompt
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": ask}],
+                       "modalities": ["image", "text"], "stream": False}).encode()
+    req = urllib.request.Request(base + "/chat/completions", data=body, headers=headers)
+    with urllib.request.urlopen(req, timeout=_env_int("ARVE_IMAGE_TIMEOUT", 180)) as r:
+        data = _parse_completion(r.read(), r.headers.get("Content-Type", ""))
+    msg = ((data.get("choices") or [{}])[0].get("message") or {})
+    refs = [((i.get("image_url") or {}).get("url") or i.get("url") or "") for i in msg.get("images") or []]
+    content = msg.get("content")
+    if isinstance(content, list):
+        refs += [((p.get("image_url") or {}).get("url") or "") for p in content if p.get("type") in ("image_url", "image")]
+        content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+    refs += re.findall(r"(data:image/[\w+.-]+;base64,[A-Za-z0-9+/=]+)", content or "")
+    refs += re.findall(r"!\[[^\]]*\]\((https?://[^)\s]+)\)", content or "")
+    refs = [x for x in refs if x]
+    if not refs:
+        raise RuntimeError(f"model tidak mengirim gambar: {(content or str(data))[:200]}")
+    return _fetch_image(refs[0])
 
 def _deliver_file(full, caption=""):
     fn = getattr(UI, "send_file", None)
@@ -4074,7 +4143,7 @@ def status_text(llm):
              "Akses penuh: " + ("aktif" if full_access() else "tidak"),
              "Mode otomatis (ARVE_AUTO): " + ("aktif" if auto_mode() else "tidak"),
              "Agent utama: " + ("CEO (perusahaan)" if ceo_main() else "agent biasa"),
-             "Generator gambar: " + ("aktif" if image_config()[0] or "openai.com" not in image_config()[1] else "belum (/imagegen <key>)"),
+             "Generator gambar: " + _image_status(),
              "Sandbox shell: " + ("aktif" if sandbox_ok() else "tidak")]
     latest = check_update(timeout=3)
     lines.append(f"🔔 Versi baru **{latest}** tersedia. Jalankan di server:\n```bash\narve update\n```" if latest
@@ -4401,6 +4470,8 @@ def main():
         or os.environ.get("ARVE_MODEL") or default_model
     base_url = a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
     llm = LLM(base_url, key, model, prov)
+    global ACTIVE_LLM
+    ACTIVE_LLM = llm
     if a.list_models:          # dipakai installer: pilih model dari daftar, seperti hermes setup
         try:
             print("\n".join(llm.models()))
