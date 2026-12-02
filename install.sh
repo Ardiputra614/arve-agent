@@ -563,6 +563,35 @@ elif [ "$INTERACTIVE" = "1" ]; then
   fi
   [ -n "$v" ] && set_env ARVE_MODEL "$v" && ok "model: $v"
 
+  # generasi gambar: ikut URL & key penyedia chat secara bawaan (seperti pemilihan awal)
+  echo
+  imgdef=N; [ "$PROV" = "custom" ] && imgdef=Y
+  if yes_no "Atur generasi gambar AI juga (pakai endpoint yang sama dengan chat)?" "$imgdef"; then
+    if [ "$PROV" = "custom" ]; then
+      ib_def="$(get_env ARVE_IMAGE_BASE_URL)"; [ -z "$ib_def" ] && ib_def="$(get_env ARVE_BASE_URL)"
+      ik_def="$(get_env ARVE_IMAGE_API_KEY)"; [ -z "$ik_def" ] && ik_def="$(get_env ARVE_API_KEY)"
+    else
+      ib_def="$(get_env ARVE_IMAGE_BASE_URL)"; ik_def="$(get_env ARVE_IMAGE_API_KEY)"
+    fi
+    while :; do
+      v="$(ask "URL endpoint gambar (Enter = pakai URL chat; kosong = OpenAI bila ada key)" "$ib_def")"
+      if [ -z "$v" ] || [[ "$v" =~ ^https?://[^[:space:]]+$ ]]; then break; fi
+      warn "URL harus diawali http:// atau https://"
+    done
+    if [ -n "$v" ]; then set_env ARVE_IMAGE_BASE_URL "${v%/}"; else as_user python3 - "$ENV_FILE" <<'PY2'
+import sys, pathlib
+p = pathlib.Path(sys.argv[1])
+if p.exists():
+    p.write_text("".join(l for l in p.read_text().splitlines(True) if not l.startswith("ARVE_IMAGE_BASE_URL=")))
+PY2
+    fi
+    v="$(ask "API key gambar (Enter = pakai key chat)" "$ik_def" secret)"
+    [ -n "$v" ] && set_env ARVE_IMAGE_API_KEY "$v"
+    v="$(ask "Model gambar (Enter = otomatis dipilih)" "$(get_env ARVE_IMAGE_MODEL)")"
+    [ -n "$v" ] && set_env ARVE_IMAGE_MODEL "$v"
+    ok "generasi gambar diatur (ubah nanti dengan arve config ARVE_IMAGE_*)"
+  fi
+
   echo
   if yes_no "Pakai bot Telegram (chat dari HP, laporan, tombol persetujuan)?" "Y"; then
     v="$(ask "Token bot dari @BotFather" "$(get_env TELEGRAM_BOT_TOKEN)" secret)"; [ -n "$v" ] && set_env TELEGRAM_BOT_TOKEN "$v"
