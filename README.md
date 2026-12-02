@@ -254,17 +254,11 @@ arve "jelaskan struktur proyek ini"         # sekali jalan
 Skill bawaan **sosmed-iklan** menjadikan agent pengelola media sosial & iklan: kalender konten, desain visual, caption, penjadwalan Buffer (setelah kamu setujui), rencana & copy iklan, dan laporan.
 
 **Membuat gambar — dua cara:**
-- **Desain berteks (poster promo, harga, pengumuman):** agent menulis SVG lalu mengubahnya ke PNG dengan `rsvg-convert`. Gratis dan ringan. Sekali saja: `sudo apt install -y librsvg2-bin`.
-- **Foto/ilustrasi AI:** tool `generate_image` (berbayar per gambar, selalu minta izin). Aktifkan:
-  ```
-  /imagegen sk-...                      # key OpenAI, model default gpt-image-1
-  ```
-  Atau lewat 9Router/LiteLLM (bila menyediakan model gambar) di `.env`:
-  ```
-  ARVE_IMAGE_BASE_URL=http://127.0.0.1:PORT/v1
-  ARVE_IMAGE_API_KEY=...
-  ARVE_IMAGE_MODEL=nama-model-gambar
-  ```
+- **Desain berteks (poster promo, harga, pengumuman):** agent menulis SVG lalu mengubahnya ke PNG dengan `rsvg-convert`. Gratis dan ringan. Installer memasang `librsvg2-bin` otomatis (bila gagal: `sudo apt install -y librsvg2-bin`).
+- **Foto/ilustrasi AI:** tool `generate_image` (berbayar per gambar, selalu minta izin).
+  - **Otomatis ikut provider chat-mu** (mis. 9Router, OpenRouter): URL & key sama, model gambar dipilih otomatis dari daftar model provider (nama berisi `image`, `imagen`, `flux`, …). ARVE mencoba jalur `images/generations`, lalu jalur chat bila model gambar provider bekerja lewat chat.
+  - Pilih model tertentu: `ARVE_IMAGE_MODEL=nama-model`. Provider lain: `ARVE_IMAGE_BASE_URL` + `ARVE_IMAGE_API_KEY`. OpenAI langsung: `/imagegen sk-...`.
+  - Cek yang dipakai: `/status` → baris "Generator gambar".
 Gambar disimpan di folder kerja (`gambar/…png` atau path yang kamu minta) dan langsung dikirim ke Telegram. Tidak menambah beban server: gambar dibuat di server provider.
 
 **Membaca gambar:** kirim foto (atau gambar sebagai file) ke bot, boleh dengan keterangan — mis. *"cek poster ini, ada typo?"*. Foto disimpan di `telegram/` dalam folder kerja lalu dilihat AI. Agent juga bisa melihat gambar di folder kerja sendiri (tool `view_image`), mis. memeriksa poster yang baru dibuatnya. Syarat: **model yang mendukung gambar (vision)** — bila model tidak bisa, bot memberi tahu agar memilih model lain lewat `/models`. Gambar hanya dikirim ke AI pada giliran itu; di riwayat diganti catatan agar tidak boros token.

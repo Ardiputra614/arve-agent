@@ -247,6 +247,19 @@ else
   ok "bubblewrap (sandbox shell) tersedia"
 fi
 
+# rsvg-convert (paket librsvg2-bin): agent membuat poster/desain sebagai SVG lalu mengubahnya ke PNG. ±1 MB.
+if ! command -v rsvg-convert >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; }; then
+    $SUDO apt-get install -y -qq --no-install-recommends librsvg2-bin >/dev/null 2>&1 \
+      && ok "rsvg-convert (desain SVG → PNG) terpasang" \
+      || warn "librsvg2-bin gagal dipasang: desain SVG tidak bisa diubah ke PNG (sudo apt install librsvg2-bin)"
+  else
+    warn "rsvg-convert belum ada (sudo apt install librsvg2-bin): desain SVG tidak bisa diubah ke PNG"
+  fi
+else
+  ok "rsvg-convert (desain SVG → PNG) tersedia"
+fi
+
 # ---------------------------------------------------------------- 2. salin program
 step "2/6 Pasang program ke $APP_DIR"
 if [ "$SEP_USER" = "1" ]; then

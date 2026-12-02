@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.14.0 — Gambar AI otomatis ikut provider chat, rsvg-convert terpasang otomatis
+
+- `generate_image` tanpa `ARVE_IMAGE_*` memakai URL & key provider chat yang aktif (mis. 9Router) dan memilih model gambar otomatis dari daftar modelnya (`gpt-image`, `imagen`, `image`, `flux`, …). Pengaturan `ARVE_IMAGE_*` tetap diutamakan.
+- Bila `images/generations` tidak tersedia, otomatis lewat `chat/completions` (`modalities: [image, text]`), membaca gambar dari `message.images`, bagian konten `image_url`, data URL, atau tautan markdown.
+- Installer memasang `librsvg2-bin` (rsvg-convert, ±1 MB) untuk desain SVG → PNG, seperti bubblewrap.
+- `/status` menampilkan model & host generator gambar.
+- Tes: 3 tes baru.
+
 ## 1.13.0 — Membaca gambar & pasang skill dari GitHub
 
 - **Membaca gambar (vision):** foto/gambar yang dikirim ke bot Telegram (dengan atau tanpa keterangan) disimpan di `telegram/` dalam folder kerja dan dilampirkan ke AI. Tool baru **`view_image`** untuk melihat gambar di folder kerja (mis. memeriksa poster buatan agent); tersedia untuk semua divisi. Gambar hanya dikirim pada giliran itu, lalu diganti catatan teks di riwayat (hemat token). Model tanpa dukungan gambar → pesan jelas untuk memilih model lain. Batas 8 MB per gambar.
