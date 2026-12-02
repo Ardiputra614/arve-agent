@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.2 — Perintah info sistem tanpa didaftarkan
+
+- Default allowlist + tanpa izin (baca saja): `ps`, `free`, `df`, `du`, `uptime`, `uname`, `whoami`, `id`, `date`, `hostname`, `nproc`, `lscpu`, `lsblk`, `top` (otomatis `-b -n 1`), `systemctl` (hanya `status`, `is-active`, `is-enabled`, `is-failed`, `list-units`, `list-timers`, `list-unit-files`, `show`, `cat`; start/stop/restart ditolak).
+- `ps`, `top`, `systemctl` di sandbox melihat proses host (tanpa namespace PID baru), tetap baca-saja dan tanpa jaringan.
+- Catatan: akses penuh mengatur **folder** yang bisa disentuh; daftar **program** shell diatur terpisah (`ARVE_SHELL_ALLOW`).
+
 ## 1.11.1 — `arve access`: atur akses dalam satu perintah
 
 - `arve access full` (akses penuh + mode otomatis), `arve access normal` (mode aman), `arve access auto [off]`, `arve access add /path [ro]`, `arve access remove /path`, dan `arve access` untuk melihat pengaturan. `.env` diubah oleh user agent (atomik, izin 600), lalu diterapkan (pasang ulang tanpa mengambil versi baru; sudo otomatis untuk instalasi sistem).

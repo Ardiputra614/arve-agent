@@ -554,7 +554,7 @@ Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandb
   - Symlink yang keluar ditolak, termasuk symlink yang muncul setelah pengecekan (operasi file memakai `openat` + `O_NOFOLLOW`).
   - `.env`, kunci, kredensial, data agent (`~/.arve`), dan folder `.git/` dilindungi.
 - **Shell:** tanpa `shell=True`, hanya program di allowlist, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
-  - Allowlist default: git, python/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, perintah file dasar, jq, tar/zip, **grep, find, sed, awk, curl, journalctl, ss, rsvg-convert**. Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`.
+  - Allowlist default: git, python/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, perintah file dasar, jq, tar/zip, **grep, find, sed, awk, curl, journalctl, ss, rsvg-convert**, dan info sistem **ps, free, df, du, uptime, uname, whoami, id, date, hostname, nproc, lscpu, lsblk, top, systemctl** (systemctl hanya melihat status). Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`. Akses penuh mengatur folder, bukan daftar program.
   - Opsi berbahaya diblokir: `find -exec/-delete/-fprint…`, `journalctl --vacuum…/--rotate`, `ss -K`; `sed` selalu dijalankan dengan `--sandbox` (tanpa `e`/`r`/`w`).
   - Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `grep`, `find`, `journalctl`, `ss`, `git status/log/diff/show`) tanpa izin, dijalankan baca-saja di sandbox. `curl`, `sed -i`, `awk`, dan lainnya tetap minta izin.
   - Setiap perintah shell **selalu** minta izin.
