@@ -1030,6 +1030,40 @@ class TestVisionAndSkills(unittest.TestCase):
             P("bukan url")
 
 
+class TestDefaultSkillsUpgrade(unittest.TestCase):
+    def test_skills_complete(self):
+        r, c, m = (A.DEFAULT_SKILLS[k] for k in ("riset", "coding", "marketing"))
+        for w in ("mendalam", "Silang-cek", "Putaran 2", "laporan.md", "keyakinan"):
+            self.assertIn(w, r)
+        for w in ("AIDA", "PAS", "UTM", "Landing page", "SEO", "persetujuan"):
+            self.assertIn(w, m)
+        for w in ("Audit keamanan", "govulncheck", "Debugging", "IDOR", "deploy"):
+            self.assertIn(w, c)
+        for rel in ("roles/ceo.md", "roles/riset.md", "roles/coding.md", "roles/marketing.md", "roles/sosmed-iklan.md"):
+            self.assertNotIn(A.PLACEHOLDER, A.CO_TEMPLATES[rel], rel)
+        self.assertIn(A.PLACEHOLDER, A.CO_TEMPLATES["company.md"])          # profil bisnis tetap diisi pemilik
+
+    def test_upgrade_only_unmodified_defaults(self):
+        d = TMP / "upg"
+        f_old, f_mine, f_new = d / "a" / "SKILL.md", d / "b" / "SKILL.md", d / "c" / "SKILL.md"
+        for f in (f_old, f_mine):
+            f.parent.mkdir(parents=True, exist_ok=True)
+        f_old.write_text("versi lama bawaan")
+        f_mine.write_text("versi lama bawaan + catatanku")
+        known = [A._sha16("versi lama bawaan")]
+        A._install_or_upgrade(f_old, "versi baru", known)
+        A._install_or_upgrade(f_mine, "versi baru", known)
+        A._install_or_upgrade(f_new, "versi baru", known)
+        self.assertEqual(f_old.read_text(), "versi baru")                # belum diubah → diperbarui
+        self.assertEqual(f_mine.read_text(), "versi lama bawaan + catatanku")   # diubah pengguna → tidak disentuh
+        self.assertEqual(f_new.read_text(), "versi baru")
+
+    def test_old_hashes_match_history(self):
+        for name, hs in A.OLD_DEFAULT_SKILLS.items():
+            self.assertTrue(all(len(h) == 16 for h in hs), name)
+        self.assertNotIn(A._sha16(A.DEFAULT_SKILLS["riset"]), A.OLD_DEFAULT_SKILLS["riset"])
+
+
 class TestNetwork(unittest.TestCase):
     def test_ipv4_first(self):
         import socket

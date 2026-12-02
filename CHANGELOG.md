@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.15.0 — Skill riset (deep research), marketing, coding lengkap; divisi terisi
+
+- **riset:** mode cepat & **mendalam** — lingkup & asumsi, rencana sub-pertanyaan (`riset/<topik>/rencana.md`), pencarian 2 putaran (ID+EN, operator `site:`/`filetype:`, mencari bukti yang membantah), 10–25 sumber dengan catatan, silang-cek ≥2 sumber + tingkat keyakinan, kerangka analisis (pasar/kompetitor/teknologi/tren), laporan terstruktur bersumber.
+- **marketing:** fondasi (positioning, persona, pilar pesan), funnel & KPI, template kampanye, copywriting (AIDA/PAS/BAB/FAB/4U), konten & SEO, email/WhatsApp, landing page, harga & promo, UTM & eksperimen, eksekusi Buffer/Composio dengan persetujuan.
+- **coding:** debugging, panduan Go/React-TS/Node/PHP-Laravel/Python/Flutter/SQL, checklist audit keamanan (injeksi, IDOR, rahasia, SSRF, dependensi, konfigurasi server), performa, git, produksi & checklist deploy.
+- Divisi CEO, Riset, Coding, Marketing terisi default (tanpa "TULIS DI SINI"); profil perusahaan tetap diisi pemilik.
+- Skill & divisi bawaan versi lama yang **belum diubah** diperbarui otomatis; yang sudah diubah pengguna tidak disentuh.
+- Batas langkah per giliran 40 → 60 (`ARVE_MAX_STEPS`); divisi Riset 80.
+- Tes: `TestDefaultSkillsUpgrade` (3 tes).
+
 ## 1.14.0 — Gambar AI otomatis ikut provider chat, rsvg-convert terpasang otomatis
 
 - `generate_image` tanpa `ARVE_IMAGE_*` memakai URL & key provider chat yang aktif (mis. 9Router) dan memilih model gambar otomatis dari daftar modelnya (`gpt-image`, `imagen`, `image`, `flux`, …). Pengaturan `ARVE_IMAGE_*` tetap diutamakan.

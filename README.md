@@ -397,6 +397,12 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 ## 9. Skill, aturan, dan integrasi
 
 **Skill bawaan:** `riset`, `coding`, `marketing` (ada di `~/.arve/skills/`).
+- Skill bawaan:
+  - **riset** — cepat, atau **riset mendalam (deep research)**: rencana sub-pertanyaan, 2 putaran pencarian (termasuk mencari bantahan), 10–25 sumber, silang-cek dengan tingkat keyakinan, laporan lengkap di `riset/<topik>/laporan.md`. Pemicu: *"riset mendalam …"*, *"deep research …"*, *"analisis kompetitor …"*. Hasil terbaik dengan `/tavily <key>`.
+  - **marketing** — positioning & persona, funnel, rencana kampanye, copywriting (AIDA/PAS/BAB), SEO, email/WA, landing page, promo, KPI & UTM.
+  - **coding** — alur kerja, debugging, panduan Go/React-TS/Node/Laravel/Python/Flutter/SQL, audit keamanan (tingkat, file:baris, perbaikan), performa, git, kesiapan deploy.
+  - **sosmed-iklan** — konten, desain, caption, Buffer, iklan.
+  Skill bawaan diperbarui otomatis saat update, **kecuali** yang sudah kamu ubah sendiri.
 - Kamu bisa menambah skill sendiri: buat folder `~/.arve/skills/<nama>/SKILL.md`, atau minta agent "simpan alur ini jadi skill".
 - **Pasang skill dari GitHub** (format `SKILL.md`, sama seperti skill Claude/Hermes):
   ```bash
