@@ -1113,6 +1113,27 @@ class TestDefaultCommands(Base):
             with self.assertRaises(PermissionError, msg=c):
                 A.parse_command(c)
 
+    def test_system_info_tools(self):
+        self.ui.answer = False
+        for c in ("ps aux", "free -h", "df -h", "uptime", "uname -a", "whoami", "nproc", "top"):
+            out = self.call("run_shell", command=c)
+            self.assertNotIn("Ditolak", out, c)
+        self.assertEqual(self.ui.asked, [])
+        self.assertEqual(A.parse_command("top")[0][:4], ["top", "-b", "-n", "1"])
+        self.assertIn("--no-pager", A.parse_command("systemctl status nginx")[0])
+        for c in ("systemctl restart nginx", "systemctl stop arve-agent", "systemctl --now disable x",
+                  "systemctl daemon-reload", "systemctl kill nginx"):
+            with self.assertRaises(PermissionError, msg=c):
+                A.parse_command(c)
+
+    def test_ps_sees_host_processes_in_sandbox(self):
+        if not A.sandbox_ok():
+            if os.environ.get("ARVE_REQUIRE_SANDBOX") == "1":
+                self.fail("ARVE_REQUIRE_SANDBOX=1 tetapi bubblewrap tidak bisa dipakai")
+            self.skipTest("bubblewrap tidak tersedia (diuji di CI job sandbox)")
+        out = A.run_argv(["ps", "-e", "--no-headers"], False, 30, readonly=True)
+        self.assertGreater(out.count("\n"), 5, out)            # bukan hanya proses di dalam sandbox
+
     def test_sed_sandboxed_and_curl_networked(self):
         argv, net = A.parse_command("sed -n 1p app.py")
         self.assertEqual(argv[:2], ["sed", "--sandbox"])

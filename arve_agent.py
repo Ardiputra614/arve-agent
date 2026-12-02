@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.11.1"
+VERSION = "1.11.2"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -623,7 +623,13 @@ SHELL_ALLOW = {"git", "python", "python3", "pytest", "pip", "pip3", "node", "npm
                "mkdir", "touch", "cp", "mv", "rm", "diff", "sort", "uniq", "head", "tail", "cat", "ruff", "mypy",
                "black", "eslint", "tsc", "prettier", "jq", "tar", "unzip", "zip", "true", "false", "test",
                # tambahan default (opsi berbahayanya diblokir di bawah): cari & olah teks, log, jaringan, gambar
-               "grep", "find", "sed", "awk", "curl", "journalctl", "ss", "rsvg-convert"}
+               "grep", "find", "sed", "awk", "curl", "journalctl", "ss", "rsvg-convert",
+               # info sistem (hanya melihat)
+               "ps", "free", "df", "du", "uptime", "uname", "whoami", "id", "date", "hostname", "nproc",
+               "lscpu", "lsblk", "top", "systemctl"}
+HOST_PID_READ = {"ps", "top", "systemctl"}      # perlu melihat proses host: tanpa namespace PID baru
+SYSTEMCTL_READ = {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-timers", "list-unit-files",
+                  "show", "cat"}
 NET_PROGS = {"curl"}              # selalu butuh jaringan
 HOST_NET_READ = {"ss"}            # membaca jaringan host: tidak boleh di namespace jaringan baru
 # opsi yang bisa menjalankan program lain / menghapus / mengubah sistem → ditolak
@@ -642,7 +648,8 @@ GIT_BAD = re.compile(r"^(-c|--config-env|--exec-path|--upload-pack|--receive-pac
                      r"--output|--git-dir|--work-tree|--namespace|--template|--separate-git-dir)(=.*)?$")
 # Perintah yang HANYA membaca: jalan tanpa izin (sama seperti read_file/list_files), selalu baca-saja di sandbox.
 READ_ONLY_CMDS = {"cat", "ls", "head", "tail", "wc", "pwd", "echo", "true", "false", "test", "diff",
-                  "grep", "find", "journalctl", "ss"}
+                  "grep", "find", "journalctl", "ss", "ps", "free", "df", "du", "uptime", "uname", "whoami", "id",
+                  "date", "hostname", "nproc", "lscpu", "lsblk", "top", "systemctl"}
 READ_ONLY_GIT = {"status", "log", "diff", "show"}        # git: hanya bila sandbox aktif (config repo bisa menjalankan kode)
 
 def read_only_cmd(argv):
@@ -698,6 +705,15 @@ def parse_command(command):
                 continue                         # URL, bukan path
             if c.startswith(("/", "~", "..")) or "/.." in c or (not c.startswith("-") and (ROOT / c).exists()):
                 check_path(c)                    # argumen path: harus di workspace & bukan rahasia
+    if argv[0] == "systemctl":
+        sub = next((a for a in argv[1:] if not a.startswith("-")), "status")
+        if sub not in SYSTEMCTL_READ:
+            raise PermissionError(f"systemctl {sub} tidak diizinkan: agent hanya boleh melihat status service "
+                                  f"({', '.join(sorted(SYSTEMCTL_READ))}). Ubah service lewat terminal.")
+        if "--no-pager" not in argv:
+            argv.insert(1, "--no-pager")
+    if argv[0] == "top" and "-b" not in argv:
+        argv[1:1] = ["-b", "-n", "1"]          # mode batch: tidak menunggu keyboard
     if argv[0] == "sed" and "--sandbox" not in argv:
         argv.insert(1, "--sandbox")           # GNU sed: perintah e/r/w (menjalankan/menulis file lain) dimatikan
     sub = argv[1] if len(argv) > 1 else None
@@ -731,6 +747,7 @@ def run_argv(argv, net, timeout=120, readonly=False):
     timeout = max(1, min(int(timeout), _env_int("ARVE_SHELL_MAX_TIMEOUT", 900)))
     env = _clean_env()
     cmd = list(argv)
+    argv0 = os.path.basename(cmd[0]) if cmd else ""
     env.setdefault("GIT_AUTHOR_NAME", os.environ.get("ARVE_GIT_NAME", "ARVE AGENT"))
     env.setdefault("GIT_AUTHOR_EMAIL", os.environ.get("ARVE_GIT_EMAIL", "arve-agent@localhost"))
     env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"]
@@ -767,7 +784,7 @@ def run_argv(argv, net, timeout=120, readonly=False):
             binds = ["--ro-bind" if b == "--bind" else b for b in binds]
         cmd = (["bwrap"] + base + ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"] + hide + binds +
                ["--ro-bind" if readonly else "--bind", str(ROOT), str(ROOT), "--chdir", str(ROOT),
-                "--unshare-pid", "--unshare-ipc",
+                *([] if argv0 in HOST_PID_READ else ["--unshare-pid"]), "--unshare-ipc",
                 "--unshare-uts", "--die-with-parent", "--new-session"] + ([] if net else ["--unshare-net"]) +
                ["--"] + cmd)
     with tempfile.TemporaryFile() as out:
