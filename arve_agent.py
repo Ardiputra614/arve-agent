@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.15.0"
+VERSION = "1.15.1"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -1328,16 +1328,34 @@ def t_fetch_url(url, mode="auto"):
     except (urllib.error.URLError, OSError) as e:
         return f"GAGAL membaca lewat Reader: {getattr(e, 'reason', e)}"
 
+TAVILY_URL = os.environ.get("TAVILY_API_BASE", "https://api.tavily.com") + "/search"
+
+def tavily_search(query, max_results=6, key=None):
+    """Tavily Search API (Authorization: Bearer). Mengembalikan [(judul, url, cuplikan, tanggal)]."""
+    key = key or os.environ.get("TAVILY_API_KEY")
+    body = {"query": query, "max_results": max(1, min(int(max_results), 20)), "search_depth": "basic"}
+    req = urllib.request.Request(TAVILY_URL, data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        res = json.loads(r.read()).get("results") or []
+    return [(x.get("title", ""), x.get("url", ""), x.get("content", ""), x.get("published_date", "")) for x in res]
+
+def _tavily_error(e):
+    code = getattr(e, "code", None)
+    return {401: "key Tavily salah/tidak aktif", 403: "key Tavily ditolak", 429: "batas permintaan Tavily",
+            432: "kuota Tavily habis (paket)", 433: "batas pemakaian Tavily tercapai"}.get(code, f"Tavily error: {e}")
+
 def t_web_search(query, max_results=6):
     key = os.environ.get("TAVILY_API_KEY")
+    note = ""
+    items = []
     if key:   # lebih andal, gratis 1000 pencarian/bulan di tavily.com
-        req = urllib.request.Request("https://api.tavily.com/search",
-            data=json.dumps({"query": query, "max_results": max_results, "api_key": key}).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
-        with urllib.request.urlopen(req, timeout=40) as r:
-            res = json.loads(r.read()).get("results", [])
-        items = [(x.get("title", ""), x.get("url", ""), x.get("content", "")) for x in res]
-    else:     # tanpa kunci: DuckDuckGo versi HTML
+        try:
+            items = [(t, u, c + (f" ({d[:10]})" if d else "")) for t, u, c, d in tavily_search(query, max_results, key)]
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            note = f"[{_tavily_error(e)} — memakai DuckDuckGo]\n\n"
+            key = None
+    if not key:     # tanpa kunci (atau Tavily gagal): DuckDuckGo versi HTML
         req = urllib.request.Request("https://html.duckduckgo.com/html/",
             data=urllib.parse.urlencode({"q": query}).encode(),
             headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) arve-agent",
@@ -1346,8 +1364,8 @@ def t_web_search(query, max_results=6):
             items = _parse_ddg(r.read().decode("utf-8", "replace"))
     items = items[:max_results]
     if not items:
-        return "Tidak ada hasil (coba kata kunci lain)."
-    return "\n\n".join(f"{i}. {t}\n   {u}\n   {c.strip()[:350]}" for i, (t, u, c) in enumerate(items, 1))
+        return note + "Tidak ada hasil (coba kata kunci lain)."
+    return note + "\n\n".join(f"{i}. {t}\n   {u}\n   {c.strip()[:350]}" for i, (t, u, c) in enumerate(items, 1))
 
 def _parse_ddg(page):
     clean = lambda x: htmlmod.unescape(re.sub(r"<[^>]+>", "", x)).strip()
@@ -1548,8 +1566,15 @@ def integration_key_command(name, arg):
         return f"⏹ {label} dimatikan."
     if re.search(r"\s", arg) or len(arg) < 8:
         return "Key tidak valid (tanpa spasi, minimal 8 karakter)."
+    if name == "tavily":                      # cek dulu key-nya benar-benar bisa dipakai
+        try:
+            n = len(tavily_search("test", 1, arg))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            return f"❌ Key Tavily tidak bisa dipakai: {_tavily_error(e)}. Tidak disimpan."
     env_write(var, arg)
     os.environ[var] = arg
+    if name == "tavily":
+        return f"✅ Tavily aktif (tes pencarian berhasil, {n} hasil). Riset web sekarang memakai Tavily."
     if not is_mcp:
         return f"✅ {label} aktif."
     mcp_connect_all(verbose=False)
@@ -4359,7 +4384,14 @@ def doctor(llm, env, key):
         (bad if cl.error else ok)(f"Integrasi {n}: " + (cl.error or f"{len(cl.tools)} tools"))
     if not MCP_CLIENTS:
         info("Buffer/Composio belum diset (opsional)")
-    info("Pencarian web: " + ("Tavily" if os.environ.get("TAVILY_API_KEY") else "DuckDuckGo (tanpa key)"))
+    if os.environ.get("TAVILY_API_KEY"):
+        try:
+            tavily_search("test", 1)
+            ok("Pencarian web: Tavily tersambung")
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            bad(f"Pencarian web: {_tavily_error(e)} (sementara memakai DuckDuckGo)")
+    else:
+        info("Pencarian web: DuckDuckGo (tanpa key) — lebih andal dengan /tavily <key>")
     info("Pembaca halaman JS: Jina Reader " + ("dengan key" if os.environ.get("JINA_API_KEY") else "tanpa key (20/menit)"))
     info(f"Skill: {', '.join(find_skills()) or '-'}")
     lim = os.environ.get("ARVE_DAILY_TOKENS")
