@@ -741,6 +741,124 @@ class TestUpdateCheck(unittest.TestCase):
         self.assertIn(A.VERSION, t)
 
 
+class TestImageAndSosmed(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 100
+
+    def setUp(self):
+        self.ws = workdir("img").resolve()
+        self.saved = (A.ROOT, A.WORKSPACE, A.UI, A.AUTO_YES)
+        A.ROOT = A.WORKSPACE = self.ws
+        self.files = []
+        class UI:
+            asked = []
+            def confirm(s, what): s.asked.append(what); return True
+            def send_file(s, path, caption=""): self.files.append((str(path), caption))
+            def info(s, t): pass
+        A.UI, A.AUTO_YES = UI(), False
+
+    def tearDown(self):
+        A.ROOT, A.WORKSPACE, A.UI, A.AUTO_YES = self.saved
+        for k in ("ARVE_IMAGE_BASE_URL", "ARVE_IMAGE_API_KEY", "ARVE_IMAGE_MODEL"):
+            os.environ.pop(k, None)
+
+    def serve(self, reply):
+        seen = {}
+        def h(method, path, headers, body):
+            if path.endswith("/img.png"):
+                return 200, {"Content-Type": "image/png"}, self.PNG
+            seen.update(body=body, auth=headers.get("Authorization"), path=path)
+            return 200, {}, reply(srv)
+        srv = Mock(h)
+        return srv, seen
+
+    def test_generate_b64_saved_and_delivered(self):
+        import base64
+        srv, seen = self.serve(lambda s: {"data": [{"b64_json": base64.b64encode(self.PNG).decode()}]})
+        os.environ.update(ARVE_IMAGE_BASE_URL=srv.url + "/v1", ARVE_IMAGE_API_KEY="sk-img", ARVE_IMAGE_MODEL="gpt-image-1")
+        try:
+            out = A.t_generate_image("poster kopi susu", "promo/kopi.png", "1024x1536")
+            self.assertTrue(out.startswith("OK"), out)
+            self.assertEqual((self.ws / "promo/kopi.png").read_bytes(), self.PNG)
+            self.assertEqual(seen["body"]["size"], "1024x1536")
+            self.assertEqual(seen["auth"], "Bearer sk-img")
+            self.assertTrue(seen["path"].endswith("/v1/images/generations"))
+            self.assertTrue(any("berbayar" in a for a in A.UI.asked))
+            self.assertEqual(self.files[0][0], str(self.ws / "promo/kopi.png"))
+        finally:
+            srv.close()
+
+    def test_generate_url_reply(self):
+        srv, _ = self.serve(lambda s: {"data": [{"url": s.url + "/img.png"}]})
+        os.environ.update(ARVE_IMAGE_BASE_URL=srv.url + "/v1", ARVE_IMAGE_API_KEY="k")
+        try:
+            out = A.t_generate_image("logo", "", "999x1")              # ukuran aneh → 1024x1024
+            self.assertTrue(out.startswith("OK"), out)
+            self.assertEqual(len(list((self.ws / "gambar").glob("*.png"))), 1)
+        finally:
+            srv.close()
+
+    def test_generate_needs_key_and_approval(self):
+        os.environ.pop("OPENAI_API_KEY", None)
+        self.assertIn("/imagegen", A.t_generate_image("x"))
+        A.UI.confirm = lambda what: False
+        os.environ.update(ARVE_IMAGE_API_KEY="k")
+        self.assertIn("Ditolak", A.t_generate_image("x", "a.png"))
+        self.assertFalse((self.ws / "a.png").exists())
+        with self.assertRaises(PermissionError):
+            A.t_generate_image("x", "../../luar.png")
+
+    def test_send_to_user(self):
+        (self.ws / "p.png").write_bytes(self.PNG)
+        self.assertTrue(A.t_send_to_user("p.png", "poster").startswith("OK"))
+        self.assertEqual(self.files[-1], (str(self.ws / "p.png"), "poster"))
+        self.assertIn("ERROR", A.t_send_to_user("tidak-ada.png"))
+
+    def test_telegram_upload_multipart(self):
+        got = {}
+        def tg(method, path, headers, body):
+            got["path"], got["ctype"] = path, headers.get("Content-Type", "")
+            return 200, {}, {"ok": True, "result": {"message_id": 1}}
+        srv = Mock(tg)
+        try:
+            (self.ws / "p.png").write_bytes(self.PNG)
+            bot = A.Telegram("x", api_base=srv.url) if "api_base" in A.Telegram.__init__.__code__.co_varnames else None
+            if bot is None:
+                os.environ["TELEGRAM_API_BASE"] = srv.url
+                bot = A.Telegram("x")
+            self.assertEqual(bot.upload(111, self.ws / "p.png", "cap"), {"message_id": 1})
+            self.assertTrue(got["path"].endswith("/sendPhoto"))
+            self.assertIn("multipart/form-data", got["ctype"])
+        finally:
+            os.environ.pop("TELEGRAM_API_BASE", None)
+            srv.close()
+
+    def test_sosmed_skill_and_division(self):
+        self.assertIn("sosmed-iklan", A.DEFAULT_SKILLS)
+        self.assertIn("generate_image", A.DEFAULT_SKILLS["sosmed-iklan"])
+        self.assertIn("roles/sosmed-iklan.md", A.CO_TEMPLATES)
+        self.assertNotIn(A.PLACEHOLDER, A.CO_TEMPLATES["roles/sosmed-iklan.md"])
+        self.assertIn("image", A.TOOL_GROUPS)
+
+    def test_mode_command(self):
+        saved = {k: os.environ.get(k) for k in ("ARVE_COMPANY", "ARVE_MAIN")}
+        saved_env = A.env_write
+        A.env_write = lambda k, v: None
+        try:
+            out = A.mode_command("ceo")
+            self.assertIn("Mode CEO aktif", out)
+            self.assertTrue(A.ceo_main())
+            self.assertIn("sosmed-iklan", out)
+            self.assertIn("agent biasa", A.mode_command("agent"))
+            self.assertFalse(A.ceo_main())
+        finally:
+            A.env_write = saved_env
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
 class TestNetwork(unittest.TestCase):
     def test_ipv4_first(self):
         import socket
