@@ -241,6 +241,36 @@ class TestMCP(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_mcp_add_command(self):
+        srv = self.make_server(False)
+        try:
+            out = A.mcp_command(f"add notion {srv.url}/mcp KUNCI123")
+            self.assertIn("✅ notion tersambung: 2 tools", out)
+            cfg = json.loads(A.MCP_FILE.read_text())["servers"]["notion"]
+            self.assertEqual(cfg["headers"], {"Authorization": "Bearer ${MCP_NOTION_TOKEN}"})   # token tidak ditulis di mcp.json
+            self.assertNotIn("KUNCI123", A.MCP_FILE.read_text())
+            self.assertIn("MCP_NOTION_TOKEN=KUNCI123", (A.HOME / ".env").read_text())
+            self.assertIn("notion: 2 tools", A.mcp_command(""))
+            self.assertIn("dimatikan", A.mcp_command("off notion"))
+            self.assertNotIn("notion", A.MCP_CLIENTS)
+            self.assertIn("aktif", A.mcp_command("on notion"))
+            self.assertIn("dihapus", A.mcp_command("remove notion"))
+            self.assertNotIn("notion", json.loads(A.MCP_FILE.read_text())["servers"])
+            self.assertNotIn("KUNCI123", (A.HOME / ".env").read_text())
+        finally:
+            A.mcp_command("remove notion")
+            srv.close()
+
+    def test_mcp_add_validation(self):
+        self.assertIn("Pakai:", A.mcp_command("add x"))
+        self.assertIn("URL harus", A.mcp_command("add tes http://contoh.com/mcp"))
+        self.assertIn("Nama tidak valid", A.mcp_command("add buffer https://x.com/mcp"))
+        self.assertIn("Nama tidak valid", A.mcp_command("add ../x https://x.com/mcp"))
+        self.assertIn("header tidak valid", A.mcp_command("add tes https://x.com/mcp header=a:b tok123456"))
+        out = A.mcp_command("add gagal https://127.0.0.1:9/mcp tok123456")
+        self.assertIn("gagal tersambung", out)
+        A.mcp_command("remove gagal")
+
     def test_bad_key_reported(self):
         srv = self.make_server(False)
         try:

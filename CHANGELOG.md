@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.16.0 — Sambungkan MCP baru dengan satu perintah
+
+- `/mcp add <nama> <url> [token]` (juga `header=<Nama-Header> <token>`), `/mcp remove`, `/mcp off|on`, `/mcp reload`, `/mcp` — di Telegram, terminal, dan `arve mcp …`. Token disimpan di `.env` sebagai `MCP_<NAMA>_TOKEN` (mcp.json hanya berisi `${…}`, izin 600), koneksi diuji langsung, URL harus https (http hanya untuk localhost), nama bawaan (buffer/composio) dilindungi, menghapus server ikut menghapus tokennya.
+- Tes: 2 tes baru (server MCP tiruan).
+
 ## 1.15.1 — Tavily diperbaiki & diuji
 
 - Permintaan Tavily sesuai dokumentasi: hanya `Authorization: Bearer`, tanpa `api_key` di body; `published_date` ikut ditampilkan.

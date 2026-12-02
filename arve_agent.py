@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.15.1"
+VERSION = "1.16.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -1582,6 +1582,87 @@ def integration_key_command(name, arg):
     if c and not c.error:
         return f"✅ {label} tersambung: {len(c.tools)} tools siap dipakai."
     return f"⚠️ Key tersimpan, tapi {label} gagal tersambung: {c.error if c else '?'}. Cek key-nya lalu kirim ulang."
+
+def _mcp_file_load():
+    try:
+        data = json.loads(MCP_FILE.read_text())
+    except FileNotFoundError:
+        data = {}
+    if not isinstance(data.get("servers"), dict):
+        data["servers"] = {}
+    return data
+
+def _mcp_file_save(data):
+    MCP_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MCP_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    os.chmod(tmp, 0o600)
+    tmp.replace(MCP_FILE)
+
+def mcp_command(arg):
+    """/mcp · /mcp add <nama> <url> [token | header=Nama-Header token] · /mcp remove <nama> · /mcp off|on <nama> · /mcp reload"""
+    parts = arg.split()
+    sub = parts[0].lower() if parts else ""
+    if sub in ("add", "tambah"):
+        if len(parts) < 3:
+            return ("Pakai: /mcp add <nama> <url> [token]\n"
+                    "Header selain Authorization: /mcp add <nama> <url> header=x-api-key <token>\n"
+                    "Contoh: /mcp add notion https://mcp.notion.com/mcp ntn_xxx")
+        name, url, rest = parts[1].lower(), parts[2], parts[3:]
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name) or name in MCP_PRESETS:
+            return "Nama tidak valid (huruf kecil/angka, mulai huruf) atau sudah dipakai integrasi bawaan."
+        if not re.match(r"^https://\S+$", url) and not re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?/\S*$", url):
+            return "URL harus https://… (atau http://localhost/127.0.0.1 untuk server MCP di VPS ini)."
+        header = "Authorization"
+        if rest and rest[0].lower().startswith("header="):
+            header, rest = rest[0].split("=", 1)[1], rest[1:]
+            if not re.fullmatch(r"[A-Za-z0-9-]{1,60}", header):
+                return "Nama header tidak valid."
+        cfg = {"url": url}
+        if rest:
+            token = rest[0]
+            if re.search(r"\s", token) or len(token) < 6:
+                return "Token tidak valid."
+            var = f"MCP_{re.sub(r'[^A-Z0-9]', '_', name.upper())}_TOKEN"
+            env_write(var, token)
+            os.environ[var] = token
+            cfg["headers"] = {header: ("Bearer ${%s}" % var) if header.lower() == "authorization" else "${%s}" % var}
+        data = _mcp_file_load()
+        data["servers"][name] = cfg
+        _mcp_file_save(data)
+        mcp_connect_all(verbose=False)
+        c = MCP_CLIENTS.get(name)
+        if c and not c.error:
+            return (f"✅ {name} tersambung: {len(c.tools)} tools.\n"
+                    f"Agent memakainya saat perlu; setiap aksi yang mengubah sesuatu tetap minta izin.")
+        return (f"⚠️ {name} tersimpan tapi gagal tersambung: {c.error if c else '?'}\n"
+                "Cek URL/token, lalu /mcp reload. Hapus: /mcp remove " + name)
+    if sub in ("remove", "hapus", "rm") and len(parts) > 1:
+        name = parts[1].lower()
+        data = _mcp_file_load()
+        if name not in data["servers"]:
+            return f"'{name}' tidak ada di mcp.json." + (" (integrasi bawaan: matikan dengan /" + name + " off)" if name in MCP_PRESETS else "")
+        cfg = data["servers"].pop(name)
+        _mcp_file_save(data)
+        for v in re.findall(r"\$\{(MCP_[A-Z0-9_]+_TOKEN)\}", json.dumps(cfg)):
+            env_write(v, "")
+            os.environ.pop(v, None)
+        ENABLED_MCP.discard(name)
+        mcp_connect_all(verbose=False)
+        return f"🗑 {name} dihapus."
+    if sub in ("off", "on") and len(parts) > 1:
+        name = parts[1].lower()
+        data = _mcp_file_load()
+        if name not in data["servers"]:
+            return f"'{name}' tidak ada di mcp.json."
+        data["servers"][name]["enabled"] = sub == "on"
+        _mcp_file_save(data)
+        mcp_connect_all(verbose=False)
+        return f"{name}: {'aktif' if sub == 'on' else 'dimatikan'}."
+    if sub == "reload":
+        mcp_connect_all(verbose=False)
+    return mcp_status() + ("\n\nTambah: /mcp add <nama> <url> [token] · Hapus: /mcp remove <nama> · "
+                           "Matikan: /mcp off <nama> · Muat ulang: /mcp reload")
 
 def mcp_status():
     if not MCP_CLIENTS:
@@ -3572,9 +3653,7 @@ def run_telegram(llm):
                 elif cmd == "/jobs":
                     bot.send(chat, t_list_tasks())
                 elif cmd == "/mcp":
-                    if arg.strip() == "reload":
-                        mcp_connect_all()
-                    bot.send(chat, mcp_status())
+                    bot.send(chat, mcp_command(arg))
                 elif cmd == "/deljob" and arg.strip().isdigit():
                     bot.send(chat, t_delete_task(arg.strip()))
                 elif cmd == "/runjob" and arg.strip().isdigit():
@@ -4601,6 +4680,8 @@ def main():
     ap.add_argument("--panel", action="store_true", help="admin panel web + penjadwal (butuh ARVE_PANEL_PASSWORD)")
     ap.add_argument("--install-service", action="store_true", help="pasang service systemd agar jalan 24/7")
     ap.add_argument("--doctor", action="store_true", help="cek instalasi: API AI, Telegram, integrasi, folder")
+    ap.add_argument("--mcp", nargs="+", metavar="ARG",
+                    help="kelola MCP: add <nama> <url> [token] · remove <nama> · off/on <nama> · list")
     ap.add_argument("--skill", nargs="+", metavar="ARG",
                     help="kelola skill: add <github> · update <nama> · remove <nama> · list")
     ap.add_argument("--list-models", action="store_true", help="tampilkan daftar model dari penyedia aktif (satu per baris)")
@@ -4611,6 +4692,9 @@ def main():
     a = ap.parse_args()
     if a.skill:
         print(skill_command(" ".join(x for x in a.skill if x != "list")))
+        return
+    if a.mcp:
+        print(mcp_command(" ".join(x for x in a.mcp if x != "list")))
         return
     if a.backup is not None:
         backup(a.backup or None)
@@ -4756,9 +4840,7 @@ def main():
             elif cmd == "/jobs":
                 print(t_list_tasks())
             elif cmd == "/mcp":
-                if arg.strip() == "reload":
-                    mcp_connect_all()
-                print(mcp_status())
+                print(mcp_command(arg))
             elif cmd == "/deljob" and arg.strip().isdigit():
                 print(t_delete_task(arg.strip()))
             elif cmd == "/yes":
