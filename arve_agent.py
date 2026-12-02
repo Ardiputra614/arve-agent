@@ -25,11 +25,11 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
-MAX_STEPS = 40            # batas langkah tool per giliran
+MAX_STEPS = int(os.environ.get("ARVE_MAX_STEPS", "60") or 60)   # batas langkah tool per giliran (riset mendalam butuh banyak)
 CTX_CHARS = int(os.environ.get("ARVE_CTX_CHARS", 80_000))  # batas konteks sebelum hasil lama dipangkas
 
 # provider: (base_url, env api key, model default)
@@ -1567,87 +1567,195 @@ def mcp_status():
 DEFAULT_SKILLS = {
 "riset": """---
 name: riset
-description: Riset topik dari web (pasar, kompetitor, teknologi, tren, harga, dokumentasi, berita) lalu buat ringkasan bersumber. Pakai saat pengguna minta riset, cari tahu, bandingkan, atau cek fakta terbaru.
+description: Riset dari web — cepat (cek fakta, harga, versi) atau MENDALAM/deep research (pasar, kompetitor, teknologi, tren, kelayakan) dengan rencana, banyak sumber, silang-cek, dan laporan lengkap bersumber. Pakai saat pengguna minta riset, cari tahu, bandingkan, analisis pasar/kompetitor, atau cek fakta terbaru.
 ---
 # Riset
 
-1. Pecah pertanyaan jadi 2–5 sub-pertanyaan.
-2. web_search tiap sub-pertanyaan dengan kata kunci pendek (3–6 kata). Coba bahasa Indonesia DAN Inggris.
-3. Buka 3–6 sumber terbaik dengan fetch_url (halaman JavaScript otomatis dibaca lewat Reader;
-   kalau hasilnya aneh/kosong, ulangi dengan mode "reader"). Utamakan sumber primer (situs resmi, dokumentasi,
-   laporan, data pemerintah) di atas blog/agregator. Perhatikan tanggal; untuk hal yang cepat
-   berubah (harga, versi, siapa menjabat) pakai sumber terbaru.
-4. Silang-cek angka/klaim penting di minimal 2 sumber. Kalau bertentangan, sebutkan keduanya.
-5. Format hasil:
-   - Jawaban singkat (2–3 kalimat) di awal
-   - Temuan utama: poin-poin, tiap poin diberi nomor sumber [1], [2]
-   - Yang belum pasti / perlu dicek manual
-   - Sumber: [n] judul — URL
-6. Jangan mengarang URL, angka, atau kutipan. Kalau tidak ketemu, katakan tidak ketemu.
-7. Kalau diminta disimpan: write_file ke riset/<topik>-<YYYY-MM-DD>.md
-8. Untuk riset berulang (pantau kompetitor, tren mingguan) tawarkan schedule_task mode baca-saja.
+## Pilih mode
+- **Cepat** (pertanyaan faktual, 1–2 hal): 2–4 pencarian, 2–4 sumber, jawab langsung bersumber.
+- **Mendalam / deep research** bila pengguna menyebut "riset mendalam", "deep research", "laporan lengkap",
+  "analisis pasar/kompetitor", "kelayakan", atau pertanyaannya punya banyak sisi. Ikuti alur di bawah.
+
+## Alur riset mendalam
+1. **Lingkup.** Tulis ulang pertanyaan inti, untuk siapa & untuk keputusan apa. Bila ambigu, tanya SATU
+   pertanyaan; bila pengguna tidak bisa ditanya, ambil asumsi paling wajar dan tulis asumsinya.
+   Pakai profil perusahaan/memori bila ada (produk, pasar, kompetitor yang sudah diketahui).
+2. **Rencana.** 4–8 sub-pertanyaan + jenis sumber yang dicari (resmi, data, berita, ulasan, forum).
+   Simpan ke `riset/<topik>/rencana.md`.
+3. **Pencarian putaran 1.** Per sub-pertanyaan 2–4 kueri pendek, Indonesia DAN Inggris. Variasikan:
+   `site:go.id`, `site:bps.go.id`, `filetype:pdf`, nama kompetitor + "harga"/"pricing", tahun terbaru,
+   "laporan", "statistik", "review". Catat tanggal setiap hasil; buang yang usang untuk topik cepat berubah.
+4. **Membaca.** Buka 10–25 sumber terbaik dengan fetch_url (mode "reader" bila hasil kosong/aneh).
+   Prioritas: sumber primer (situs resmi, dokumentasi, laporan keuangan, data pemerintah/BPS, regulasi)
+   > media kredibel > blog/agregator > forum. Tulis catatan ringkas ke `riset/<topik>/catatan.md`:
+   `[n] judul — URL — tanggal — fakta/angka kunci`.
+5. **Silang-cek.** Setiap angka/klaim penting minimal 2 sumber independen. Beri keyakinan:
+   **tinggi** (≥2 sumber primer/kredibel sepakat), **sedang** (1 sumber kredibel), **rendah** (perkiraan/tidak jelas).
+   Data bertentangan → tampilkan keduanya + kemungkinan sebabnya (definisi, tahun, metodologi).
+6. **Putaran 2 (celah & bantahan).** Daftar yang belum terjawab, lalu cari khusus untuk itu. Cari juga
+   bukti yang MEMBANTAH kesimpulan sementara (mis. "<produk> masalah", "<tren> gagal", "kritik").
+7. **Analisis** sesuai jenis riset:
+   - Pasar: segmen, ukuran (TAM/SAM/SOM dengan asumsi tertulis), pertumbuhan, pendorong, hambatan, harga pasar.
+   - Kompetitor: tabel (produk, harga, target, fitur unggulan, kanal, kekuatan, kelemahan), celah posisi.
+   - Teknologi/alat: matriks perbandingan (fitur, biaya, lisensi, kematangan, komunitas, risiko lock-in).
+   - Tren: linimasa, sinyal, siapa yang sudah bergerak, dampak ke bisnis pengguna.
+8. **Laporan** ke `riset/<topik>/laporan.md`:
+   1. Ringkasan eksekutif (3–5 poin, bisa dibaca dalam 30 detik)
+   2. Jawaban langsung atas pertanyaan
+   3. Temuan per sub-pertanyaan, tiap klaim diberi sumber [n] dan keyakinan bila penting
+   4. Tabel perbandingan (bila relevan)
+   5. Implikasi untuk bisnis pengguna + rekomendasi berprioritas (apa, kenapa, langkah pertama)
+   6. Risiko & ketidakpastian, apa yang perlu dicek manual
+   7. Metodologi singkat (jumlah sumber, rentang tanggal, batasan)
+   8. Sumber: `[n] judul — penerbit — tanggal — URL`
+   Kirim file laporan dengan send_to_user; di chat cukup ringkasan 3–5 poin + lokasi file.
+9. **Anggaran langkah.** Riset mendalam biasanya 20–50 langkah. Bila hampir habis: simpan catatan,
+   tulis apa yang sudah & belum, minta pengguna mengetik "lanjut".
+
+## Aturan
+- Jangan mengarang URL, angka, kutipan, atau nama. Tidak ketemu → katakan tidak ketemu.
+- Kutipan langsung pendek saja; selebihnya parafrase.
+- Sumber Indonesia berguna: BPS, kementerian/OJK/BI, Katadata, DailySocial, Tech in Asia ID, laporan
+  e-Conomy SEA (Google/Temasek/Bain), marketplace (harga riil), Google Trends, ulasan Play Store.
+- Pencarian web lebih baik dengan Tavily (/tavily <key>); halaman berat JavaScript lewat Jina (/jina <key>).
+- Riset berulang (pantau kompetitor, harga, tren mingguan) → tawarkan schedule_task baca-saja yang
+  menyimpan laporan bertanggal.
 """,
 "coding": """---
 name: coding
-description: Alur kerja coding yang rapi — memahami codebase, memperbaiki bug, menambah fitur, refactor, menulis tes, review, dan commit git. Pakai untuk tugas pemrograman yang lebih dari satu langkah.
+description: Alur coding lengkap — memahami codebase, debugging, fitur, refactor, tes, audit keamanan, performa, git, dan kesiapan deploy; panduan Go, React/TypeScript, Node, PHP/Laravel, Python, Flutter, SQL. Pakai untuk tugas pemrograman lebih dari satu langkah, review kode, atau cek keamanan.
 ---
 # Coding
 
-1. Pahami dulu: list_files, baca README/AGENTS.md dan konfigurasi (package.json, pyproject.toml,
-   go.mod, composer.json…), grep simbol terkait. Jangan edit file yang belum dibaca.
-2. Tugas yang menyentuh >3 file: tulis rencana singkat dulu ke pengguna.
-3. Bug: reproduksi dulu (jalankan perintah/tes yang gagal), cari akar masalah, baru perbaiki.
-4. Ubah sekecil mungkin dengan edit_file, ikuti gaya kode yang sudah ada, jangan menyentuh hal
-   di luar permintaan.
-5. Verifikasi: jalankan tes/lint/build yang tersedia (npm test, pytest, go test ./..., cargo test,
-   php artisan test…). Bila ada suite tes, tambahkan tes untuk bug yang diperbaiki.
-6. Review: jalankan `git diff`; buang print debug, pastikan tidak ada secret atau file nyasar.
-7. Commit hanya bila diminta. Pesan gaya conventional: feat:, fix:, refactor:, docs:, test:, chore:.
-8. Laporan akhir: file yang diubah, cara verifikasi, hal yang perlu diperhatikan.
+## Alur umum
+1. **Pahami dulu:** list_files, README/AGENTS.md/CLAUDE.md, konfigurasi (go.mod, package.json, composer.json,
+   pyproject.toml, pubspec.yaml), grep simbol terkait, `git log --oneline -15`, `git status`. Jangan edit file yang belum dibaca.
+2. Tugas >3 file atau berisiko: tulis rencana singkat (file, perubahan, cara uji) dan minta oke.
+3. Ubah sekecil mungkin dengan edit_file; ikuti gaya kode yang ada; jangan menyentuh hal di luar permintaan.
+4. **Verifikasi** dengan tes/lint/build proyek (lihat per stack). Gagal → perbaiki sampai hijau atau jelaskan blokernya.
+5. Review `git diff`: buang debug print, kode mati, secret, file nyasar.
+6. Laporan: file diubah, alasan, cara verifikasi, risiko/sisa pekerjaan. Perintah untuk pengguna dalam blok ```bash.
 
-Larangan tanpa izin eksplisit: rm -rf, git push --force, git reset --hard, drop/truncate database,
-mengubah .env, commit kunci/API key.
+## Debugging
+Reproduksi → baca error & log lengkap (`journalctl -u <svc> -n 200`, log aplikasi) → buat hipotesis →
+persempit (print/log sementara, tes kecil, `git bisect` bila regresi) → perbaiki akar masalah, bukan gejala →
+tambah tes regresi → hapus log sementara.
+
+## Per stack
+- **Go:** `go build ./...`, `go vet ./...`, `go test ./...` (`-race` bila ada konkurensi), `gofmt -l .`;
+  error dibungkus `fmt.Errorf("...: %w", err)`; context untuk timeout; SQL dengan placeholder (`$1`/`?`),
+  jangan string concat; tutup `rows`/`resp.Body`; `go mod tidy` hanya bila dependensi berubah; `govulncheck ./...` bila ada.
+- **React/TypeScript:** `npm ci` (bukan install bila ada lockfile), `npx tsc --noEmit`, lint, `npm test`, `npm run build`;
+  hook sesuai aturan (dependensi useEffect); hindari `dangerouslySetInnerHTML` tanpa sanitasi; state minimal; key stabil pada list.
+- **Node API:** validasi input (zod/joi), async error ditangani, jangan bocorkan stack ke klien, `npm audit --omit=dev`.
+- **PHP/Laravel:** `php artisan test`, validasi FormRequest, `$fillable`/guarded, Eloquent hindari N+1 (`with()`),
+  migrasi bisa di-rollback, jangan `migrate:fresh` di produksi.
+- **Python:** venv, `pytest -q`, `ruff`/`black` bila dipakai proyek, type hints pada kode baru.
+- **Flutter/Dart:** `flutter analyze`, `flutter test`, jangan commit key di kode.
+- **SQL/PostgreSQL/MySQL:** perubahan skema lewat migrasi; tambah index untuk kolom filter/join; transaksi untuk
+  operasi multi-langkah; DROP/TRUNCATE/DELETE massal hanya dengan izin + backup.
+
+## Audit keamanan (bila diminta cek keamanan / review)
+Periksa dan laporkan per temuan: **tingkat** (kritis/tinggi/sedang/rendah), file:baris, dampak, perbaikan.
+- Injeksi: SQL (concat string), command (exec dengan input), template/XSS, path traversal (`../` pada nama file).
+- Autentikasi/otorisasi: endpoint tanpa cek login, IDOR (akses data milik user lain lewat ID), JWT tanpa verifikasi/kedaluwarsa, password tanpa hash kuat (bcrypt/argon2).
+- Rahasia: key/password di kode/repo/log, `.env` ikut ter-commit, CORS `*` dengan kredensial.
+- Input & upload: validasi tipe/ukuran, nama file aman, simpan di luar web root.
+- SSRF (fetch URL dari input), rate limit login/OTP, header keamanan, cookie HttpOnly/Secure/SameSite.
+- Dependensi: `govulncheck`, `npm audit`, `composer audit`, `pip-audit` bila tersedia.
+- Konfigurasi server (baca saja): nginx (TLS, header, body size), systemd service user, izin file `.env`.
+Ringkas di atas: jumlah temuan per tingkat + 3 perbaikan terpenting. Jangan memperbaiki di produksi tanpa izin.
+
+## Performa
+Ukur dulu (log waktu, `pprof` untuk Go, devtools/Lighthouse untuk web). Cari N+1, query tanpa index,
+payload besar, render berulang, alokasi berulang dalam loop. Ubah satu hal, ukur lagi.
+
+## Git
+Branch `agent/<tugas>` (jangan langsung di main). Commit kecil gaya conventional (feat:, fix:, refactor:, docs:, test:, chore:).
+Push, tag, force push, reset --hard, rebase branch bersama → hanya dengan izin.
+
+## Produksi & deploy
+- Kode di folder produksi (mis. /var/www): utamakan kerja di clone/branch, uji di sana, lalu berikan perintah deploy
+  ke pengguna dalam blok ```bash. Agent tidak me-restart service atau deploy sendiri.
+- Checklist siap deploy: build lulus, tes lulus, migrasi + rencana rollback, variabel env baru didokumentasikan,
+  perubahan konfigurasi nginx/systemd ditinjau, cara cek setelah deploy (health check, log).
+
+## Larangan tanpa izin eksplisit
+rm -rf, git push --force, git reset --hard, drop/truncate database, mengubah .env/kredensial,
+commit kunci/API key, menonaktifkan tes agar lulus.
 """,
 "marketing": """---
 name: marketing
-description: Riset audiens, strategi & kalender konten, menulis caption/postingan/email/iklan, lalu menjadwalkannya ke media sosial lewat Buffer atau aplikasi lain lewat Composio. Pakai untuk semua urusan konten, sosmed, kampanye, dan copywriting.
+description: Marketing lengkap — positioning & persona, strategi funnel, rencana kampanye, copywriting (AIDA/PAS), konten & SEO, email/WhatsApp, landing page, promo & harga, KPI/UTM, lalu eksekusi lewat Buffer/Composio. Pakai untuk strategi, kampanye, konten, copy, SEO, dan pertumbuhan pengguna.
 ---
 # Marketing
 
-## Persiapan
-Cek suara brand di AGENTS.md / memori. Kalau belum ada, tanyakan SEKALI: nama brand & produk,
-target audiens, nada (santai/formal), bahasa, CTA utama, akun sosmed. Simpan dengan `remember`.
+## 0. Fondasi (sekali, simpan ke `marketing/brand.md` + remember)
+Cek profil perusahaan/memori dulu. Bila belum ada, susun bersama pengguna (tanya SEKALI, ringkas):
+- **Positioning:** Untuk [segmen] yang [masalah], [produk] adalah [kategori] yang [manfaat utama], tidak seperti [alternatif], kami [pembeda].
+- **Persona (1–3):** siapa, masalah & tujuan, keberatan membeli, di mana mereka nongkrong (platform), kata-kata yang mereka pakai.
+- **Proposisi nilai & 3–5 pilar pesan**, bukti (angka, testimoni, demo), nada bahasa, kata yang dihindari.
+- Produk & harga yang berlaku, promo aktif, CTA utama, akun sosmed, link (web/WA/marketplace).
 
-## Alur
-1. Riset singkat bila perlu (load_skill riset): tren, kompetitor, pertanyaan yang sering muncul.
-2. Strategi: tujuan → 3–5 pilar konten → format per platform → kalender (hari & jam).
-3. Tulis draf per platform:
-   - X 280 karakter · Threads 500 · LinkedIn 3.000 · Instagram 2.200 (hook di 125 karakter awal)
-   - Kalimat pertama = hook kuat; satu ide per postingan; CTA jelas
-   - Hashtag 3–5 yang relevan (Instagram maksimal 10)
-4. TAMPILKAN DRAF DAN TUNGGU PERSETUJUAN sebelum memposting atau menjadwalkan apa pun.
+## 1. Strategi funnel
+| Tahap | Tujuan | Kanal umum | KPI |
+|---|---|---|---|
+| Awareness | dikenal | konten organik, iklan jangkauan, kolaborasi/KOL, PR | reach, view, follower |
+| Pertimbangan | dipercaya | konten edukasi, studi kasus, SEO/blog, demo, review | CTR, waktu baca, save/share |
+| Konversi | beli/daftar | landing page, promo, retargeting, WA closing | konversi, CPA, ROAS |
+| Retensi | dipakai lagi | onboarding, email/WA, komunitas, update fitur | aktif, churn, repeat |
+| Referral | merekomendasikan | program referral, testimoni, UGC | invite, kode referral |
+Pilih 1–2 tahap yang paling bocor untuk difokuskan; jangan semua sekaligus.
 
-## Buffer (tool berawalan buffer__)
-- Mulai dengan buffer__get_account (ambil organizationId), lalu buffer__list_channels untuk
-  channelId. Jangan pernah menebak ID.
-- Jadwalkan dengan buffer__create_post. Default masukkan ke antrean (addToQueue) kecuali
-  pengguna minta waktu tertentu. Waktu harus di masa depan, dengan offset zona waktu akun.
-- Ide yang belum siap → buffer__create_idea. Cek performa → buffer__get_aggregated_post_metrics.
-- Instagram wajib gambar/video: minta URL media publik; jangan posting IG tanpa media.
-- Nama tool pasti bisa berbeda; lihat daftar tool yang berawalan buffer__.
+## 2. Rencana kampanye (simpan ke `marketing/kampanye-<nama>.md`)
+Tujuan SMART · audiens & insight · ide besar (1 kalimat) · pesan per persona · kanal & format ·
+anggaran (organik/iklan) · linimasa (pra-peluncuran, peluncuran, pemeliharaan) · KPI & target ·
+pelacakan (UTM, kode promo) · risiko · siapa mengerjakan apa (divisi).
 
-## Composio (tool berawalan composio__)
-- Untuk aplikasi lain: Gmail, Google Sheets/Docs, Notion, Slack, HubSpot, LinkedIn, dll.
-- Cari tool yang tepat dulu memakai tool pencarian Composio, baru jalankan.
-- Bila aplikasi belum terhubung, Composio memberi link otorisasi: kirimkan ke pengguna.
+## 3. Copywriting
+- Kerangka: **AIDA** (Attention-Interest-Desire-Action), **PAS** (Problem-Agitate-Solution),
+  **BAB** (Before-After-Bridge), **FAB** (Feature-Advantage-Benefit). Judul **4U**: useful, urgent, unique, ultra-specific.
+- Hook: angka spesifik, pertanyaan yang menyentuh masalah, kontras sebelum/sesudah, kesalahan umum, cerita singkat.
+- Satu pesan satu CTA. Manfaat > fitur. Bahasa pelanggan, bukan bahasa internal.
+- Berikan 3 variasi untuk diuji (hook berbeda), tandai mana rekomendasi.
+- Klaim harus benar: tanpa "terbaik/nomor 1" tanpa bukti; promo cantumkan syarat & periode.
 
-## Tugas otomatis
-Laporan rutin (mis. performa mingguan Buffer) → schedule_task mode baca-saja.
-Jangan membuat tugas yang memposting otomatis tanpa persetujuan isi tiap postingan:
-buat draf/ide, lalu kirim ke pengguna untuk disetujui.
+## 4. Konten & SEO
+- Repurpose: 1 konten panjang (artikel/video) → 5–10 potongan (carousel, reels, thread, email, WA status).
+- SEO: riset kata kunci lewat web_search (lihat "orang juga bertanya", pesaing yang ranking), tentukan
+  niat pencarian (info/komersial/transaksi), outline H1–H3, judul ≤60 karakter, meta ≤155 karakter,
+  internal link, FAQ. Artikel simpan ke `marketing/konten/`.
+- Kalender: 3–5 pilar, rasio kira-kira 40% edukasi · 25% bukti/testimoni · 20% hiburan/relatable · 15% jualan.
 
-## Laporan akhir
-Daftar yang dijadwalkan: platform, waktu, ringkasan isi, link bila ada.
+## 5. Email & WhatsApp
+- Segmentasi (baru, aktif, tidak aktif, pelanggan). Alur: sambutan (3 pesan), onboarding, keranjang/belum bayar,
+  win-back, pengumuman. WA: hanya ke yang sudah setuju (opt-in), singkat, ada cara berhenti, jangan spam.
+- Subjek ≤45 karakter, preheader, satu CTA, kirim di jam aktif audiens.
+
+## 6. Landing page
+Struktur: hero (janji + CTA) → masalah → solusi/demo → manfaat (3) → bukti sosial → harga/paket →
+FAQ (keberatan) → CTA akhir. Kecepatan & tampilan HP dulu. Ide uji A/B: headline, CTA, harga jangkar, bukti.
+
+## 7. Harga & promo
+Jangkar harga, paket/bundling, uji coba gratis, diskon waktu terbatas (jujur), referral (dua sisi dapat),
+harga tahunan. Hitung margin sebelum menyarankan diskon.
+
+## 8. Pengukuran
+- UTM: `utm_source` (instagram/facebook/google/wa), `utm_medium` (social/cpc/email/referral),
+  `utm_campaign` (nama-kampanye-bulan). Catat di `marketing/utm.md`.
+- Laporan mingguan: tabel metrik utama vs minggu lalu, 3 temuan, 3 aksi. Catat eksperimen di
+  `marketing/eksperimen.md` (hipotesis, variasi, hasil, keputusan).
+
+## 9. Eksekusi
+- Konten visual & jadwal sosmed → load_skill sosmed-iklan. Buffer (tool buffer__): mulai dengan
+  buffer__get_account lalu buffer__list_channels; jangan menebak ID; default addToQueue; Instagram wajib media.
+- Aplikasi lain (Gmail, Sheets, Notion, HubSpot, dll.) lewat Composio (tool composio__): cari tool dulu, lalu jalankan;
+  bila belum terhubung, kirim link otorisasinya ke pengguna.
+- **Selalu tunjukkan draf dan tunggu persetujuan** sebelum memposting, mengirim email/pesan ke orang luar,
+  atau mengeluarkan uang. Tugas terjadwal: buat draf/laporan saja, bukan posting otomatis.
+
+## Gaya laporan
+Ringkas: apa yang dibuat (file), keputusan yang dibutuhkan, langkah berikutnya.
 """,
 "sosmed-iklan": """---
 name: sosmed-iklan
@@ -1692,12 +1800,30 @@ Singkat: apa yang dibuat, file/visual (kirim dengan send_to_user), apa yang menu
 """,
 }
 
+# sidik (sha256, 16 karakter) isi bawaan versi lama: file yang masih persis sama = belum pernah diubah pengguna,
+# jadi aman diperbarui ke versi baru. File yang sudah kamu ubah tidak pernah ditimpa.
+OLD_DEFAULT_SKILLS = {'riset': ['98c13cb98483508f'], 'coding': ['69fa82d0fe91993c'], 'marketing': ['c04853d4d3854b32'], 'sosmed-iklan': ['0b7c414b9fe935ae']}
+OLD_DEFAULT_ROLES = {'roles/ceo.md': ['5739122584596c25', '7dfd4ab354c84905'], 'roles/riset.md': ['864c985e4c009fbc', 'f10ebeeea31b48f4'], 'roles/coding.md': ['1ae918a6c36da636', 'c0f5582da27bd4b1'], 'roles/marketing.md': ['1a92fc3a28ee8813', '9c224c37463b339c', 'cd1fd3d8de5e758b'], 'roles/sosmed-iklan.md': ['e8c9c25fad21beff']}
+
+def _sha16(text):
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+def _install_or_upgrade(f, text, old_hashes):
+    if not f.exists():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        return
+    try:
+        cur = f.read_text()
+    except OSError:
+        return
+    if cur != text and _sha16(cur) in old_hashes:     # bawaan lama yang belum diubah → perbarui
+        f.write_text(text)
+
 def install_default_skills():
     for name, text in DEFAULT_SKILLS.items():
-        f = HOME / "skills" / name / "SKILL.md"
-        if not f.exists():           # tidak pernah menimpa skill yang sudah kamu ubah
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(text)
+        _install_or_upgrade(HOME / "skills" / name / "SKILL.md", text, OLD_DEFAULT_SKILLS.get(name, []))
 
 # ---------------------------------------------------------------- jadwal (cron)
 # Format jadwal:  "every 30m" | "every 2h" | "every 1d" | "daily 07:00" | "weekdays 09:00"
@@ -2553,40 +2679,50 @@ Status saat ini: ({PLACEHOLDER})
 - memposting/menjadwalkan ke media sosial, deploy, git push, mengirim email/pesan ke orang luar,
   semua pengeluaran uang
 """,
-"roles/ceo.md": f"""---
+"roles/ceo.md": """---
 title: CEO
 model:
 skills:
 tools: read, web, memory
 ---
 ## Tanggung jawab
-- Menjaga perusahaan bergerak ke tujuan di company.md.
-- Setiap siklus: tinjau tujuan, papan tugas, persetujuan yang menunggu, dan log; pilih prioritas;
-  delegasikan ke divisi dengan instruksi yang jelas dan mandiri; perbarui papan tugas.
-- Akhiri dengan laporan singkat untuk pemilik: selesai, berjalan, butuh keputusan/persetujuan.
+- Menjaga perusahaan bergerak ke tujuan di company.md: memilih prioritas, membagi tugas, mengawasi hasil.
+- Setiap pesan/siklus: pahami permintaan pemilik → pecah jadi tugas → delegasikan ke divisi yang tepat
+  (riset, marketing, sosmed-iklan, coding) dengan instruksi lengkap & mandiri (tujuan, konteks, hasil yang
+  diharapkan, batas waktu) → periksa hasilnya → laporkan.
+- Pertanyaan singkat atau obrolan: jawab sendiri, jangan delegasi (hemat waktu & token).
+- Hasil divisi diperiksa: masuk akal, sesuai profil perusahaan, tidak ada klaim/angka tanpa sumber.
 
 ## Tugas rutin
-({PLACEHOLDER})
+- Senin: rencana minggu ini (3 prioritas) dari tujuan & papan tugas.
+- Jumat: laporan mingguan ke pemilik — selesai, berjalan, terhambat, butuh keputusan.
 
 ## Batasan
-- Jangan mendelegasikan pekerjaan yang tidak sesuai tujuan. Maksimal beberapa delegasi per siklus.
+- Maksimal 3–4 delegasi per permintaan; gabungkan tugas kecil.
+- Keputusan yang mengeluarkan uang, memposting, deploy, atau menghubungi pihak luar → ajukan ke pemilik.
+- Laporan ke pemilik ringkas: hasil dulu, detail di file.
 """,
-"roles/riset.md": f"""---
+"roles/riset.md": """---
 title: Divisi Riset
 model:
 skills: riset
 tools: read, web, write, memory
+max_steps: 80
 ---
 ## Tanggung jawab
-({PLACEHOLDER})
+- Riset pasar, kompetitor, harga, tren, teknologi, dan cek fakta untuk divisi lain & pemilik.
+- Riset besar memakai mode **mendalam** di skill riset: rencana, ≥10 sumber, silang-cek, laporan di `riset/<topik>/laporan.md`.
+- Setiap klaim/angka penting bersumber dan diberi tingkat keyakinan.
 
 ## Tugas rutin
-({PLACEHOLDER})
+- Mingguan: pantau kompetitor (harga, fitur, promo, konten yang ramai) dan tren di industri perusahaan;
+  simpan ringkasan bertanggal di `riset/pantauan/`.
 
 ## Batasan
-({PLACEHOLDER})
+- Hanya membaca dari web & menulis catatan/laporan; tidak menghubungi pihak luar atau mendaftar akun.
+- Tidak mengarang data; bila tidak ketemu, katakan tidak ketemu dan sarankan cara memastikannya.
 """,
-"roles/coding.md": f"""---
+"roles/coding.md": """---
 title: Divisi Engineering
 model:
 skills: coding
@@ -2595,10 +2731,11 @@ workdir:
 max_steps: 80
 ---
 ## Tanggung jawab
-({PLACEHOLDER})
+- Membangun fitur, memperbaiki bug, refactor, menulis tes, review & audit keamanan kode.
+- Menjaga kualitas: tes/lint/build hijau sebelum menyatakan selesai.
 
 ## Tugas rutin
-({PLACEHOLDER})
+- Bila diminta: audit keamanan & dependensi berkala (laporan temuan per tingkat, tanpa mengubah produksi).
 
 ## Cara kerja
 - Kerjakan di branch baru (agent/<nama-tugas>), jangan langsung di main.
@@ -2607,22 +2744,29 @@ max_steps: 80
 - Untuk pekerjaan coding besar, boleh memakai claude_code (Claude CLI) — selalu dengan persetujuan pemilik.
 
 ## Batasan
-({PLACEHOLDER})
+- Tidak deploy, tidak me-restart service, tidak mengubah .env/kredensial atau database produksi.
+- Perubahan di folder produksi hanya lewat izin pemilik; utamakan kerja di clone/branch dan beri perintah deploy.
 """,
-"roles/marketing.md": f"""---
+"roles/marketing.md": """---
 title: Divisi Marketing
 model:
 skills: marketing, riset
 tools: read, web, write, mcp, image, memory
 ---
 ## Tanggung jawab
-({PLACEHOLDER})
+- Strategi pertumbuhan: positioning, persona, funnel, rencana kampanye, promo & harga.
+- Copywriting (iklan, landing page, email, WhatsApp, artikel SEO) dengan variasi untuk diuji.
+- Mengukur hasil (KPI, UTM, eksperimen) dan memberi rekomendasi.
+- Bekerja sama dengan divisi sosmed-iklan (eksekusi konten & iklan) dan riset (data pasar/kompetitor).
 
 ## Tugas rutin
-({PLACEHOLDER})
+- Senin: 1 ide kampanye/eksperimen minggu ini + rencana singkat.
+- Jumat: laporan KPI marketing (vs minggu lalu, 3 temuan, 3 aksi).
 
 ## Batasan
-({PLACEHOLDER})
+- Draf dulu, kirim ke pemilik untuk disetujui sebelum dipublikasikan atau dikirim ke orang luar.
+- Tidak menjanjikan diskon/harga di luar yang berlaku; klaim harus bisa dibuktikan.
+- Tidak mengeluarkan uang (iklan, langganan) tanpa persetujuan.
 """,
 "roles/sosmed-iklan.md": """---
 title: Divisi Sosmed & Iklan
@@ -2662,10 +2806,7 @@ def _jsave(f, obj):
 
 def co_init():
     for rel, text in CO_TEMPLATES.items():
-        f = CO / rel
-        if not f.exists():
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(text)
+        _install_or_upgrade(CO / rel, text, OLD_DEFAULT_ROLES.get(rel, []))
     if not (CO / "settings.json").exists():
         _jsave(CO / "settings.json", CO_DEFAULT_SETTINGS)
 
