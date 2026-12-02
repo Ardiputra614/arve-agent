@@ -1064,6 +1064,77 @@ class TestDefaultSkillsUpgrade(unittest.TestCase):
         self.assertNotIn(A._sha16(A.DEFAULT_SKILLS["riset"]), A.OLD_DEFAULT_SKILLS["riset"])
 
 
+class TestTavily(unittest.TestCase):
+    def make(self, status=200):
+        seen = {}
+        def h(method, path, headers, body):
+            seen.update(path=path, auth=headers.get("Authorization"), body=body)
+            if status != 200:
+                return status, {}, {"detail": {"error": "Unauthorized"}}
+            return 200, {}, {"query": body["query"], "results": [
+                {"title": "Harga kopi 2026", "url": "https://contoh.id/kopi", "content": "Rp25.000 per gelas",
+                 "score": 0.9, "published_date": "2026-11-20T00:00:00Z"}], "response_time": 0.5}
+        srv = Mock(h)
+        A.TAVILY_URL = srv.url + "/search"
+        return srv, seen
+
+    def tearDown(self):
+        A.TAVILY_URL = "https://api.tavily.com/search"
+        os.environ.pop("TAVILY_API_KEY", None)
+
+    def test_search_uses_bearer_and_documented_body(self):
+        srv, seen = self.make()
+        os.environ["TAVILY_API_KEY"] = "tvly-abc"
+        try:
+            out = A.t_web_search("harga kopi", 3)
+            self.assertIn("Harga kopi 2026", out)
+            self.assertIn("https://contoh.id/kopi", out)
+            self.assertIn("2026-11-20", out)
+            self.assertEqual(seen["auth"], "Bearer tvly-abc")
+            self.assertNotIn("api_key", seen["body"])                 # tidak ada field di luar dokumentasi
+            self.assertEqual(seen["body"]["max_results"], 3)
+        finally:
+            srv.close()
+
+    def test_bad_key_rejected_by_command_and_falls_back(self):
+        srv, _ = self.make(status=401)
+        saved = A.env_write
+        written = []
+        A.env_write = lambda k, v: written.append((k, v))
+        try:
+            out = A.integration_key_command("tavily", "tvly-salah")
+            self.assertIn("tidak bisa dipakai", out)
+            self.assertEqual(written, [])                               # key salah tidak disimpan
+            os.environ["TAVILY_API_KEY"] = "tvly-salah"
+            A._parse_ddg_orig = A._parse_ddg
+            real_open = urllib.request.urlopen
+            def fake_open(req, *a, **k):                               # DuckDuckGo tiruan
+                if "duckduckgo" in (req.full_url if hasattr(req, "full_url") else str(req)):
+                    raise urllib.error.URLError("offline di tes")
+                return real_open(req, *a, **k)
+            urllib.request.urlopen = fake_open
+            try:
+                with self.assertRaises(urllib.error.URLError):
+                    A.t_web_search("x")
+            finally:
+                urllib.request.urlopen = real_open
+        finally:
+            A.env_write = saved
+            srv.close()
+
+    def test_good_key_saved(self):
+        srv, _ = self.make()
+        saved = A.env_write
+        A.env_write = lambda k, v: None
+        try:
+            out = A.integration_key_command("tavily", "tvly-benar123")
+            self.assertIn("Tavily aktif", out)
+            self.assertEqual(os.environ.get("TAVILY_API_KEY"), "tvly-benar123")
+        finally:
+            A.env_write = saved
+            srv.close()
+
+
 class TestNetwork(unittest.TestCase):
     def test_ipv4_first(self):
         import socket

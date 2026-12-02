@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.15.1 — Tavily diperbaiki & diuji
+
+- Permintaan Tavily sesuai dokumentasi: hanya `Authorization: Bearer`, tanpa `api_key` di body; `published_date` ikut ditampilkan.
+- `/tavily <key>` menguji key dengan satu pencarian sebelum disimpan; key salah ditolak dengan pesan jelas.
+- Bila Tavily gagal (key salah, kuota habis, jaringan), pencarian otomatis memakai DuckDuckGo dengan catatan penyebabnya.
+- `arve doctor` benar-benar menguji Tavily.
+- Tes: `TestTavily` (3 tes, server Tavily tiruan).
+
 ## 1.15.0 — Skill riset (deep research), marketing, coding lengkap; divisi terisi
 
 - **riset:** mode cepat & **mendalam** — lingkup & asumsi, rencana sub-pertanyaan (`riset/<topik>/rencana.md`), pencarian 2 putaran (ID+EN, operator `site:`/`filetype:`, mencari bukti yang membantah), 10–25 sumber dengan catatan, silang-cek ≥2 sumber + tingkat keyakinan, kerangka analisis (pasar/kompetitor/teknologi/tren), laporan terstruktur bersumber.
