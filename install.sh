@@ -413,6 +413,7 @@ ARVE AGENT — perintah
   arve update           tarik versi terbaru dari GitHub & pasang ulang (konfigurasi tetap)
   arve access           atur akses (full / normal / auto / add / remove) dalam satu perintah
   arve skill add URL    pasang skill dari GitHub (owner/repo atau link folder) · update · remove · list
+  arve mcp add N URL [TOKEN]   sambungkan server MCP baru · remove · off/on · list
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
   arve version          versi terpasang
@@ -459,6 +460,7 @@ HELP
   config) as_agent "\${EDITOR:-nano}" "\$ENV_FILE";;
   doctor) shift; set -- --doctor "\$@";;
   skill|skills) shift; if [ \$# -eq 0 ]; then set -- --skill list; else set -- --skill "\$@"; fi;;
+  mcp) shift; if [ \$# -eq 0 ]; then set -- --mcp list; else set -- --mcp "\$@"; fi;;
   backup) shift; set -- --backup "\$@";;
   restore) shift; set -- --restore "\$@";;
   version) set -- --version;;

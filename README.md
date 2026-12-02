@@ -431,7 +431,14 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 - Di Telegram, pesan berisi key **otomatis dihapus** dari chat.
 - Bisa juga lewat admin panel → Konfigurasi.
 - Kalau belum diaktifkan, skill marketing tetap jalan dan hanya membuat draf untuk kamu posting manual.
-- Server MCP lain ditambahkan di `~/.arve/mcp.json`:
+- **Server MCP lain — satu perintah** (Telegram/terminal, atau `arve mcp …` di server):
+  ```
+  /mcp add notion https://mcp.notion.com/mcp <token>          # header Authorization: Bearer <token>
+  /mcp add toolku https://contoh.com/mcp header=x-api-key <key> # header lain
+  /mcp                     # daftar & status   ·  /mcp off|on <nama>  ·  /mcp remove <nama>  ·  /mcp reload
+  ```
+  Token disimpan di `.env` (bukan di `mcp.json`), koneksi langsung diuji dan jumlah tool dilaporkan. Setiap aksi MCP yang mengubah sesuatu tetap minta izin. Bila ditambah lewat `arve mcp` di terminal, jalankan `/mcp reload` di Telegram (atau `arve restart`) agar service ikut memakainya. Saat ini hanya server MCP **remote (HTTP)**; server lokal berbasis `npx`/`uvx` (stdio) belum didukung.
+- Atau tulis manual di `~/.arve/mcp.json`:
   ```json
   {"servers": {"nama": {"url": "https://…/mcp", "headers": {"Authorization": "Bearer ${ENV_VAR}"}}}}
   ```
@@ -481,6 +488,7 @@ Yang bisa kamu lakukan:
 | `/usage` | pemakaian token |
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |
 | `/skills [add\|update\|remove …]` | daftar skill, pasang dari GitHub, perbarui, hapus |
+| `/mcp [add\|remove\|off\|on\|reload …]` | sambungkan & kelola server MCP lain |
 | `/imagegen <key\|off>` | aktifkan generator gambar AI (OpenAI; atau set `ARVE_IMAGE_BASE_URL` untuk 9Router/LiteLLM) |
 | `/mode [ceo\|agent]` | CEO jadi agent utama (membagi tugas ke divisi), atau kembali ke agent biasa |
 | `/mcp [reload]` | status integrasi |
