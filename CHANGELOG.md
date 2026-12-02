@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.12.0 — Gambar AI, pengelola sosmed & iklan, CEO sebagai agent utama
+
+- Tool **`generate_image`**: API gambar kompatibel OpenAI (OpenAI `gpt-image-1` default; 9Router/LiteLLM lewat `ARVE_IMAGE_BASE_URL`/`ARVE_IMAGE_API_KEY`/`ARVE_IMAGE_MODEL`). Berbayar → selalu minta izin (tidak ikut `ARVE_AUTO`). Disimpan aman (atomik, di workspace) dan dikirim ke pengguna. Aktifkan dengan `/imagegen <key>`.
+- Tool **`send_to_user`**: kirim gambar/file dari folder kerja ke Telegram (foto atau dokumen, multipart tanpa library).
+- Skill bawaan **sosmed-iklan**: profil brand, kalender konten, desain SVG→PNG atau gambar AI, ukuran per platform, caption, persetujuan sebelum posting, Buffer, rencana/copy/laporan iklan; iklan sungguhan & anggaran selalu lewat persetujuan.
+- Mode perusahaan: divisi baru **Sosmed & Iklan** (terisi siap pakai); divisi Marketing mendapat tool gambar.
+- **`/mode ceo`**: CEO menjadi agent utama di Telegram (setiap pesan ke CEO, yang mendelegasikan ke divisi); `/mode agent` untuk kembali. `/status` menampilkan agent utama dan status generator gambar.
+- Identitas agent: coding, riset, marketing, serta pengelola sosmed & iklan.
+- Tes: `TestImageAndSosmed` (7 tes).
+
 ## 1.11.2 — Perintah info sistem tanpa didaftarkan
 
 - Default allowlist + tanpa izin (baca saja): `ps`, `free`, `df`, `du`, `uptime`, `uname`, `whoami`, `id`, `date`, `hostname`, `nproc`, `lscpu`, `lsblk`, `top` (otomatis `-b -n 1`), `systemctl` (hanya `status`, `is-active`, `is-enabled`, `is-failed`, `list-units`, `list-timers`, `list-unit-files`, `show`, `cat`; start/stop/restart ditolak).

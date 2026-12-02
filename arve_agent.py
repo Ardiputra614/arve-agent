@@ -25,7 +25,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.11.2"
+VERSION = "1.12.0"
 HOME = pathlib.Path.home() / ".arve"
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -361,6 +361,9 @@ def safe_read_text(p):
     finally:
         os.close(dfd)
 
+def safe_write_bytes(p, data):
+    return safe_write_text(p, data)
+
 def safe_write_text(p, content):
     """Tulis atomik: file sementara (O_EXCL|O_NOFOLLOW) di direktori yang sama, lalu rename via dir fd.
     rename tidak pernah mengikuti symlink; tujuan yang berupa symlink ditolak."""
@@ -379,7 +382,7 @@ def safe_write_text(p, content):
             pass
         ffd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, mode, dir_fd=dfd)
         try:
-            with os.fdopen(ffd, "w") as f:
+            with os.fdopen(ffd, "wb" if isinstance(content, (bytes, bytearray)) else "w") as f:
                 f.write(content)
             os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
         except BaseException:
@@ -516,6 +519,7 @@ class ConsoleUI:
         print(f"  {icon} " + cyan(verb) + " " + dim(detail) + "  " + mark)
     def info(self, text): print(dim(f"  {text}"))
     def retry(self, text): print(yellow(f"  {text}"))
+    def send_file(self, path, caption=""): print(green(f"  🖼  {path}") + (dim(f"  {caption[:80]}") if caption else ""))
     def confirm(self, what):
         try:
             ans = input(yellow(f"  ? {what}\n    izinkan? [y/N" + ("/f=file 10 mnt" if (CURRENT_CALL or ("",))[0] in GRANT_TOOLS else "") + "] ")).strip().lower()
@@ -1002,6 +1006,72 @@ def _fetch_reader(url):
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read(3_000_000).decode("utf-8", errors="replace").strip()
 
+IMAGE_SIZES = {"1024x1024", "1024x1536", "1536x1024", "1024x1792", "1792x1024", "auto"}
+
+def image_config():
+    key = os.environ.get("ARVE_IMAGE_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    base = (os.environ.get("ARVE_IMAGE_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
+    return key, base, os.environ.get("ARVE_IMAGE_MODEL") or "gpt-image-1"
+
+def t_generate_image(prompt, path="", size="1024x1024"):
+    """Buat gambar dengan AI (API kompatibel OpenAI: OpenAI, 9Router/LiteLLM bila menyediakan model gambar)."""
+    key, base, model = image_config()
+    if not key and "openai.com" in base:
+        return ("Generator gambar belum aktif. Aktifkan dengan /imagegen <API key> (OpenAI), atau set "
+                "ARVE_IMAGE_BASE_URL + ARVE_IMAGE_API_KEY + ARVE_IMAGE_MODEL untuk 9Router/LiteLLM.")
+    size = size if size in IMAGE_SIZES else "1024x1024"
+    slug = re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "gambar"
+    path = path or f"gambar/{slug}-{time.strftime('%Y%m%d-%H%M%S')}.png"
+    if not path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        path += ".png"
+    full = check_path(path, write=True)
+    if not _confirm(f"🎨 buat gambar AI ({model}, {size}) — berbayar per gambar\n   “{prompt[:200]}”\n   → {path}" + _where(full)):
+        return "Ditolak oleh pengguna."
+    headers = {"Content-Type": "application/json", "User-Agent": "arve-agent"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    body = json.dumps({"model": model, "prompt": prompt, "size": size, "n": 1}).encode()
+    try:
+        req = urllib.request.Request(base + "/images/generations", data=body, headers=headers)
+        with urllib.request.urlopen(req, timeout=_env_int("ARVE_IMAGE_TIMEOUT", 180)) as r:
+            data = json.loads(r.read())
+        item = (data.get("data") or [{}])[0]
+        if item.get("b64_json"):
+            import base64
+            img = base64.b64decode(item["b64_json"])
+        elif item.get("url"):
+            with urllib.request.urlopen(urllib.request.Request(item["url"], headers={"User-Agent": "arve-agent"}),
+                                        timeout=60) as r:
+                img = r.read(25 * 2**20)
+        else:
+            return f"ERROR: balasan tanpa gambar: {str(data)[:300]}"
+    except urllib.error.HTTPError as e:
+        return f"ERROR: HTTP {e.code}: {e.read().decode(errors='replace')[:300]}"
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return f"ERROR: gagal membuat gambar: {e}"
+    undo_record(full)
+    safe_write_bytes(path, img)
+    _deliver_file(full, prompt[:200])
+    return f"OK: gambar disimpan di {path} ({len(img) // 1024} KB) dan dikirim ke pengguna."
+
+def _deliver_file(full, caption=""):
+    fn = getattr(UI, "send_file", None)
+    if fn:
+        try:
+            fn(full, caption)
+        except Exception as e:
+            print(dim(f"  gagal mengirim file: {e}"))
+
+def t_send_to_user(path, caption=""):
+    """Kirim gambar/file dari workspace ke pengguna (Telegram: foto/dokumen; terminal: tampilkan lokasinya)."""
+    full = check_path(path)
+    if not full.is_file():
+        return f"ERROR: file tidak ada: {path}"
+    if full.stat().st_size > 45 * 2**20:
+        return "ERROR: file lebih dari 45 MB, terlalu besar untuk dikirim."
+    _deliver_file(full, caption)
+    return f"OK: {path} dikirim ke pengguna."
+
 def t_fetch_url(url, mode="auto"):
     """mode: auto (langsung; pakai Reader bila halaman butuh JavaScript/diblokir) | direct | reader"""
     if not re.match(r"https?://", url):
@@ -1229,6 +1299,7 @@ INTEGRATION_KEYS = {   # perintah -> (variabel .env, nama, link ambil key)
     "composio": ("COMPOSIO_API_KEY", "Composio", "dashboard Composio → Install/MCP (key ck_…)"),
     "tavily":   ("TAVILY_API_KEY", "Tavily (pencarian web)", "tavily.com"),
     "jina":     ("JINA_API_KEY", "Jina Reader (baca halaman JS)", "jina.ai/reader"),
+    "imagegen": ("ARVE_IMAGE_API_KEY", "Generator gambar AI", "platform.openai.com/api-keys (atau key 9Router)"),
 }
 
 def integration_key_command(name, arg):
@@ -1351,6 +1422,47 @@ buat draf/ide, lalu kirim ke pengguna untuk disetujui.
 
 ## Laporan akhir
 Daftar yang dijadwalkan: platform, waktu, ringkasan isi, link bila ada.
+""",
+"sosmed-iklan": """---
+name: sosmed-iklan
+description: Kelola media sosial & iklan - kalender konten, desain poster/visual (SVG→PNG atau generate_image), caption, penjadwalan lewat Buffer, laporan performa, serta perencanaan & copy iklan (Meta/Google/TikTok). Pakai untuk semua urusan sosmed, konten, desain promo, kampanye, dan iklan.
+---
+# Pengelola Sosmed & Iklan
+
+## Profil brand (sekali)
+Cek memori/AGENTS.md. Bila kosong, tanyakan SEKALI lalu `remember`: brand & produk, target audiens,
+nada bahasa, warna & font brand, logo (path file), akun sosmed, CTA utama, harga/promo yang berlaku.
+
+## Alur konten
+1. Rencana: tujuan → 3–5 pilar → kalender (platform, hari, jam, format). Ringkas, dalam tabel.
+2. Visual (pilih yang paling cocok):
+   - **Desain berteks (promo, harga, pengumuman)** → tulis SVG di `promo/` lalu
+     `rsvg-convert -w <lebar> -o promo/x.png promo/x.svg`. Teks tajam, murah, mudah direvisi.
+   - **Foto/ilustrasi** → `generate_image` (berbayar, minta izin). Jangan taruh teks penting di
+     gambar AI (sering salah eja); tambahkan teks lewat SVG di atasnya bila perlu.
+   - Ukuran: IG feed 1080×1350 · persegi 1080×1080 · story/reels 1080×1920 · FB/LinkedIn 1200×628 ·
+     X 1600×900. Area aman teks: sisakan ±8% dari tepi.
+   - Kirim hasil ke pengguna dengan `send_to_user` agar bisa dilihat di Telegram.
+3. Caption per platform: hook di kalimat pertama, satu ide, CTA jelas, 3–5 hashtag relevan.
+4. **Tampilkan visual + caption dan TUNGGU PERSETUJUAN** sebelum menjadwalkan/memposting.
+5. Jadwalkan lewat Buffer (load_skill marketing untuk aturan Buffer). Instagram butuh URL media
+   publik: bila belum ada, minta pengguna mengunggah atau sediakan integrasi penyimpanan.
+
+## Iklan
+- Rencana kampanye: tujuan (awareness/traffic/leads/penjualan), audiens (lokasi, usia, minat),
+  anggaran harian & durasi, KPI (CPC, CPM, CTR, CPA, ROAS), jadwal evaluasi.
+- Materi: 3–5 variasi headline + teks utama + CTA, ukuran visual per penempatan; siapkan uji A/B.
+- Menjalankan/mengubah iklan sungguhan hanya lewat integrasi (mis. Composio: Meta Ads, Google Ads)
+  dan **selalu minta persetujuan** untuk membuat kampanye, mengubah anggaran, atau mengaktifkan iklan.
+  Jangan pernah menaikkan anggaran sendiri.
+- Laporan: tabel ringkas metrik utama, 3 temuan, 3 saran tindakan.
+
+## Tugas rutin (schedule_task, baca-saja)
+- Harian/mingguan: siapkan draf konten + visual untuk disetujui; laporan performa Buffer/iklan.
+- Jangan membuat jadwal yang memposting atau mengubah iklan tanpa persetujuan.
+
+## Gaya laporan ke pengguna
+Singkat: apa yang dibuat, file/visual (kirim dengan send_to_user), apa yang menunggu persetujuan.
 """,
 }
 
@@ -1638,6 +1750,13 @@ TOOLS = {
         {"note": "string"}),
     "web_search": (t_web_search, "Cari di web. Kembalikan judul, URL, dan cuplikan. Lanjutkan dengan fetch_url untuk membaca isi.",
         {"query": "string", "max_results": "integer?"}),
+    "generate_image": (t_generate_image, "Buat gambar dengan AI (foto/ilustrasi) dari deskripsi; berbayar per gambar, "
+        "selalu minta izin. size: 1024x1024 (feed persegi), 1024x1536 (portrait/story), 1536x1024 (landscape). "
+        "Hasil disimpan ke path (default gambar/…png) dan dikirim ke pengguna. Untuk desain berisi teks "
+        "(poster harga/promo) lebih baik SVG + rsvg-convert.",
+        {"prompt": "string", "path": "string?", "size": "string?"}),
+    "send_to_user": (t_send_to_user, "Kirim gambar/file dari folder kerja ke pengguna (mis. hasil desain PNG) "
+        "agar bisa dilihat/diunduh di Telegram.", {"path": "string", "caption": "string?"}),
     "fetch_url": (t_fetch_url, "Baca isi halaman web/API sebagai teks. mode 'auto' (bawaan) otomatis memakai Reader "
         "untuk halaman JavaScript/terblokir; 'reader' paksa lewat Reader; 'direct' tanpa Reader.",
         {"url": "string", "mode": "string?"}),
@@ -1960,8 +2079,9 @@ def cmd_models(llm, arg):
 # ---------------------------------------------------------------- agent
 def system_prompt():
     parts = [
-        "Kamu adalah ARVE AGENT, asisten coding yang bekerja langsung di folder proyek pengguna "
-        f"({ROOT}) lewat tools. OS: {sys.platform}.",
+        "Kamu adalah ARVE AGENT: asisten coding, riset, marketing, serta pengelola media sosial & iklan, "
+        f"yang bekerja langsung di folder proyek pengguna ({ROOT}) lewat tools. OS: {sys.platform}. "
+        "Untuk tugas sosmed/iklan/konten/desain, load_skill sosmed-iklan dulu.",
         "Cara kerja: pahami dulu (list_files/grep/read_file), lalu ubah seperlunya dengan edit_file, "
         "lalu verifikasi (jalankan tes/perintah) bila memungkinkan. Jangan mengarang isi file yang belum dibaca. "
         "Gaya jawaban: RINGKAS. Langsung ke hasil/jawaban, maksimal ±5 kalimat atau ±6 poin kecuali pengguna minta "
@@ -2119,6 +2239,26 @@ COMPANY_OFF_MSG = ("Mode perusahaan (CEO + divisi) belum aktif.\n"
 
 def company_on():
     return os.environ.get("ARVE_COMPANY", "0").strip().lower() in ("1", "true", "yes", "on", "ya")
+
+def ceo_main():
+    """ARVE_MAIN=ceo: setiap pesan biasa di Telegram langsung ke CEO (perlu mode perusahaan)."""
+    return os.environ.get("ARVE_MAIN", "agent").strip().lower() == "ceo" and company_on()
+
+def mode_command(arg):
+    arg = arg.strip().lower()
+    if arg in ("ceo", "perusahaan", "company"):
+        env_write("ARVE_COMPANY", "1"); os.environ["ARVE_COMPANY"] = "1"
+        env_write("ARVE_MAIN", "ceo"); os.environ["ARVE_MAIN"] = "ceo"
+        co_init()
+        todo = co_unfilled()
+        return ("👔 Mode CEO aktif: pesanmu langsung ke CEO, yang membagi tugas ke divisi "
+                f"({', '.join(co_roles())}).\nKembali ke agent biasa: /mode agent"
+                + (f"\n\nLengkapi dulu profil: {', '.join(todo)} (lihat /company profil)." if todo else ""))
+    if arg in ("agent", "biasa", "normal"):
+        env_write("ARVE_MAIN", "agent"); os.environ["ARVE_MAIN"] = "agent"
+        return "🤖 Mode agent biasa: pesanmu dijawab langsung (CEO tetap bisa dipanggil dengan /ceo)."
+    return ("Mode sekarang: " + ("CEO (perusahaan)" if ceo_main() else "agent biasa")
+            + "\n/mode ceo — CEO jadi agent utama, membagi tugas ke divisi\n/mode agent — dijawab langsung")
 CO_DEFAULT_SETTINGS = {
     # tool yang boleh jalan tanpa izin saat siklus otomatis (hanya di workspace divisi masing-masing).
     # run_shell, claude_code, schedule_task, delete_task, save_skill TIDAK bisa dimasukkan ke sini.
@@ -2135,10 +2275,13 @@ TOOL_GROUPS = {
     "memory": {"remember"},
     "mcp": {"use_integration"},          # + semua tool integrasi (server__tool)
     "claude": {"claude_code"},
+    "image": {"generate_image", "send_to_user"},
 }
 ALWAYS_TOOLS = {"load_skill", "task_add", "task_update", "task_list", "list_tasks"}
 ROLE_DEFAULT_TOOLS = {"ceo": "read,web,memory", "riset": "read,web,write,memory",
-                      "marketing": "read,web,write,mcp,memory", "coding": "read,write,shell,web,claude,memory"}
+                      "marketing": "read,web,write,mcp,image,shell,memory",
+                      "sosmed-iklan": "read,web,write,mcp,image,shell,memory",
+                      "coding": "read,write,shell,web,claude,memory"}
 
 def role_exclude(groups):
     """Nama tool yang TIDAK boleh dipakai peran dengan kelompok izin ini."""
@@ -2226,7 +2369,7 @@ max_steps: 80
 title: Divisi Marketing
 model:
 skills: marketing, riset
-tools: read, web, write, mcp, memory
+tools: read, web, write, mcp, image, memory
 ---
 ## Tanggung jawab
 ({PLACEHOLDER})
@@ -2236,6 +2379,25 @@ tools: read, web, write, mcp, memory
 
 ## Batasan
 ({PLACEHOLDER})
+""",
+"roles/sosmed-iklan.md": """---
+title: Divisi Sosmed & Iklan
+model:
+skills: sosmed-iklan, marketing
+tools: read, web, write, mcp, image, shell, memory
+---
+## Tanggung jawab
+- Kalender konten mingguan, desain visual (SVG→PNG atau generate_image), dan caption per platform.
+- Menjadwalkan postingan lewat Buffer setelah disetujui pemilik.
+- Rencana & materi iklan (Meta/Google/TikTok): audiens, anggaran, variasi copy & visual, laporan KPI.
+
+## Tugas rutin
+- Senin: rencana konten minggu ini + draf visual & caption untuk disetujui.
+- Jumat: laporan performa sosmed/iklan singkat (3 temuan, 3 saran).
+
+## Batasan
+- Tidak memposting, menjalankan iklan, atau mengubah anggaran tanpa persetujuan pemilik.
+- Generate gambar AI berbayar: buat seperlunya, utamakan desain SVG untuk materi berteks.
 """,
 }
 
@@ -2653,6 +2815,29 @@ class Telegram:
             self.offset = res[-1]["update_id"] + 1
         return res
 
+    def upload(self, chat, path, caption=""):
+        """Kirim file (gambar → sendPhoto, lainnya → sendDocument) dengan multipart/form-data."""
+        path = pathlib.Path(path)
+        photo = path.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and path.stat().st_size < 10 * 2**20
+        method, field = ("sendPhoto", "photo") if photo else ("sendDocument", "document")
+        b = f"----arve{_secrets.token_hex(8)}"
+        parts = [f'--{b}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat}\r\n'.encode()]
+        if caption:
+            parts.append(f'--{b}\r\nContent-Disposition: form-data; name="caption"\r\n\r\n{caption[:1000]}\r\n'.encode())
+        name = re.sub(r'[^\w.-]', '_', path.name)
+        parts.append(f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
+                     f'Content-Type: application/octet-stream\r\n\r\n'.encode() + path.read_bytes() + b"\r\n")
+        parts.append(f"--{b}--\r\n".encode())
+        req = urllib.request.Request(self.api + method, data=b"".join(parts),
+                                     headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return json.loads(r.read()).get("result")
+        except urllib.error.HTTPError as e:
+            print(red(f"  Telegram {method}: HTTP {e.code} {e.read().decode(errors='replace')[:200]}"))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            print(red(f"  Telegram {method}: {e}"))
+
     def send_md(self, chat, text):
         """Kirim jawaban AI dengan format rapi (Markdown → HTML Telegram), per paragraf agar tag tidak terpotong.
         Bila Telegram menolak HTML-nya, bagian itu dikirim sebagai teks biasa."""
@@ -2689,6 +2874,9 @@ class TelegramUI:
 
     def retry(self, text):
         self.bot.send(self.chat, text)
+
+    def send_file(self, path, caption=""):
+        self.bot.upload(self.chat, path, caption)
 
     def say(self, text):
         self.status_id, self.lines = None, []   # pesan tool berikutnya mulai blok baru
@@ -2863,7 +3051,7 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/stop · /status · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/stop · /status · /mode · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
                 elif cmd == "/undo":
                     bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
@@ -2958,6 +3146,19 @@ def run_telegram(llm):
                         run_job(llm, job, deliver)
                     else:
                         bot.send(chat, "Tugas tidak ditemukan.")
+                elif cmd == "/mode":
+                    bot.send(chat, mode_command(arg))
+                elif ceo_main():               # CEO sebagai agent utama
+                    UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
+                    ceo_msgs = sessions.setdefault(("ceo", chat), [{"role": "system", "content": ""}])
+                    mark = len(ceo_msgs)
+                    try:
+                        run_ceo(llm, text, UI, ceo_msgs)
+                    except Exception as e:
+                        bot.send(chat, f"⚠️ {e}")
+                        del ceo_msgs[mark:]
+                    finally:
+                        UI, CURRENT_CHAT = ConsoleUI(), None
                 else:
                     UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
                     mark = len(messages)
@@ -3669,6 +3870,8 @@ def status_text(llm):
     lines = [f"**ARVE AGENT {VERSION}**", f"Model: `{llm.label}`", f"Folder kerja: `{ROOT}`",
              "Akses penuh: " + ("aktif" if full_access() else "tidak"),
              "Mode otomatis (ARVE_AUTO): " + ("aktif" if auto_mode() else "tidak"),
+             "Agent utama: " + ("CEO (perusahaan)" if ceo_main() else "agent biasa"),
+             "Generator gambar: " + ("aktif" if image_config()[0] or "openai.com" not in image_config()[1] else "belum (/imagegen <key>)"),
              "Sandbox shell: " + ("aktif" if sandbox_ok() else "tidak")]
     latest = check_update(timeout=3)
     lines.append(f"🔔 Versi baru **{latest}** tersedia. Jalankan di server:\n```bash\narve update\n```" if latest

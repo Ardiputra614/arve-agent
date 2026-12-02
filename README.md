@@ -12,7 +12,7 @@
 > Quick start: `curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arve-agent/main/install.sh | bash`.
 > The interface and docs are in Indonesian. License: MIT.
 
-Agent AI ringan untuk **coding, riset, dan marketing**. Bisa dipakai lewat terminal, bot Telegram, atau **admin panel web**. Berjalan 24/7, menjalankan tugas terjadwal, dan punya **mode perusahaan** opsional (CEO + divisi).
+Agent AI ringan untuk **coding, riset, marketing, serta sosmed & iklan**. Bisa dipakai lewat terminal, bot Telegram, atau **admin panel web**. Berjalan 24/7, menjalankan tugas terjadwal, dan punya **mode perusahaan** opsional (CEO + divisi).
 Dipasang di server sendiri, open-source (MIT).
 Cukup satu file Python, **tanpa library tambahan**.
 
@@ -25,6 +25,7 @@ Cukup satu file Python, **tanpa library tambahan**.
 4. [Instalasi manual](#4-instalasi-manual)
 5. [Cek instalasi](#5-cek-instalasi)
 6. [Pemakaian pertama](#6-pemakaian-pertama)
+6b. [Sosmed, iklan, dan gambar](#6b-sosmed-iklan-dan-gambar)
 7. [Mode perusahaan](#7-mode-perusahaan)
 7b. [Admin panel](#7b-admin-panel)
 8. [Tugas terjadwal](#8-tugas-terjadwal)
@@ -248,14 +249,36 @@ arve "jelaskan struktur proyek ini"         # sekali jalan
 
 ---
 
+## 6b. Sosmed, iklan, dan gambar
+
+Skill bawaan **sosmed-iklan** menjadikan agent pengelola media sosial & iklan: kalender konten, desain visual, caption, penjadwalan Buffer (setelah kamu setujui), rencana & copy iklan, dan laporan.
+
+**Membuat gambar — dua cara:**
+- **Desain berteks (poster promo, harga, pengumuman):** agent menulis SVG lalu mengubahnya ke PNG dengan `rsvg-convert`. Gratis dan ringan. Sekali saja: `sudo apt install -y librsvg2-bin`.
+- **Foto/ilustrasi AI:** tool `generate_image` (berbayar per gambar, selalu minta izin). Aktifkan:
+  ```
+  /imagegen sk-...                      # key OpenAI, model default gpt-image-1
+  ```
+  Atau lewat 9Router/LiteLLM (bila menyediakan model gambar) di `.env`:
+  ```
+  ARVE_IMAGE_BASE_URL=http://127.0.0.1:PORT/v1
+  ARVE_IMAGE_API_KEY=...
+  ARVE_IMAGE_MODEL=nama-model-gambar
+  ```
+Gambar disimpan di folder kerja (`gambar/…png` atau path yang kamu minta) dan langsung dikirim ke Telegram. Tidak menambah beban server: gambar dibuat di server provider.
+
+Contoh: *"buat 3 poster promo Lirasa ukuran IG feed, caption, lalu tunggu persetujuanku sebelum dijadwalkan di Buffer"*.
+
 ## 7. Mode perusahaan
 
 > Mode ini **mati secara default**. Aktifkan dengan `ARVE_COMPANY=1` di `~/.arve/.env`, lalu restart.
 > Bisa juga lewat pemasang, atau admin panel → Konfigurasi → tombol "Mode perusahaan".
 > Kalau mati, perintah dan tab perusahaan disembunyikan dan tidak memakai token sama sekali.
 
-Ada satu **CEO** dan beberapa divisi (**Riset, Coding, Marketing**). Setiap divisi adalah subagent dengan model, skill, tool, dan folder kerjanya sendiri.
+Ada satu **CEO** dan beberapa divisi (**Riset, Coding, Marketing, Sosmed & Iklan**). Setiap divisi adalah subagent dengan model, skill, tool, dan folder kerjanya sendiri.
 CEO memecah tujuan menjadi tugas, mendelegasikannya ke divisi, mencatatnya di papan tugas, lalu melapor ke Telegram.
+
+**CEO sebagai agent utama:** kirim **`/mode ceo`** di Telegram. Mode perusahaan langsung aktif, dan setiap pesan biasa dijawab CEO, yang membagi pekerjaan ke divisi. Kembali dengan `/mode agent`. Catatan: setiap delegasi = panggilan AI tambahan, jadi lebih lambat dan lebih banyak token daripada agent biasa; untuk pertanyaan singkat, mode agent lebih hemat.
 
 ### Langkah awal
 1. **Tulis profil perusahaan** (tujuan, produk, aturan umum):
@@ -443,6 +466,8 @@ Yang bisa kamu lakukan:
 | `/approvals`, `/approve N`, `/reject N` | persetujuan |
 | `/usage` | pemakaian token |
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |
+| `/imagegen <key\|off>` | aktifkan generator gambar AI (OpenAI; atau set `ARVE_IMAGE_BASE_URL` untuk 9Router/LiteLLM) |
+| `/mode [ceo\|agent]` | CEO jadi agent utama (membagi tugas ke divisi), atau kembali ke agent biasa |
 | `/mcp [reload]` | status integrasi |
 
 Perintah server (`arve setup`, `arve restart`, `arve update`, dll.): lihat bagian [Perintah `arve`](#perintah-arve).
