@@ -399,6 +399,7 @@ ARVE AGENT — perintah
   arve doctor           cek koneksi AI, Telegram, integrasi, folder
   arve update           tarik versi terbaru dari GitHub & pasang ulang (konfigurasi tetap)
   arve access           atur akses (full / normal / auto / add / remove) dalam satu perintah
+  arve skill add URL    pasang skill dari GitHub (owner/repo atau link folder) · update · remove · list
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
   arve version          versi terpasang
@@ -444,6 +445,7 @@ HELP
   logs) need_root "\$@"; exec $SVC_LOG -f -n 100;;
   config) as_agent "\${EDITOR:-nano}" "\$ENV_FILE";;
   doctor) shift; set -- --doctor "\$@";;
+  skill|skills) shift; if [ \$# -eq 0 ]; then set -- --skill list; else set -- --skill "\$@"; fi;;
   backup) shift; set -- --backup "\$@";;
   restore) shift; set -- --restore "\$@";;
   version) set -- --version;;

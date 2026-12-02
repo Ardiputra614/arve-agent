@@ -9,6 +9,7 @@ import re
 import http.server
 import json
 import os
+import stat
 os.environ.setdefault("ARVE_UPDATE_CHECK", "0")     # tes tidak memeriksa GitHub (kecuali tes khusus)
 import pathlib
 import shutil
@@ -857,6 +858,103 @@ class TestImageAndSosmed(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+
+class TestVisionAndSkills(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"y" * 64
+
+    def test_photo_sent_to_model_then_dropped_from_history(self):
+        ws = workdir("vision").resolve()
+        (ws / "poster.png").write_bytes(self.PNG)
+        seen = []
+        def ai(method, path, headers, body):
+            seen.append(body["messages"])
+            if len(seen) == 1:
+                return chat_reply({"role": "assistant", "content": None,
+                                   "tool_calls": [tool_call("v1", "view_image", {"path": "poster.png"})]})
+            return chat_reply({"role": "assistant", "content": "Posternya biru."})
+        srv = Mock(ai)
+        saved = (A.ROOT, A.WORKSPACE, A.UI)
+        A.ROOT = A.WORKSPACE = ws
+        class UI:
+            def say(s, t): pass
+            def tool(s, *a): pass
+            def info(s, t): pass
+            def busy(s): pass
+        A.UI = UI()
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "m", "custom")
+            msgs = [{"role": "system", "content": ""}]
+            A.turn(llm, msgs, "cek poster ini", images=[("foto.png", A.image_part(ws / "poster.png"))])
+            first_user = [m for m in seen[0] if m["role"] == "user"][-1]
+            self.assertIsInstance(first_user["content"], list)
+            self.assertTrue(first_user["content"][1]["image_url"]["url"].startswith("data:image/png;base64,"))
+            last = seen[1][-1]                                     # gambar dari view_image dilampirkan
+            self.assertEqual(last["role"], "user")
+            self.assertTrue(any(p.get("type") == "image_url" for p in last["content"]))
+            self.assertTrue(all(isinstance(m.get("content"), str) for m in msgs))   # riwayat tanpa base64
+            self.assertIn("gambar sudah dilihat", json.dumps(msgs))
+        finally:
+            A.ROOT, A.WORKSPACE, A.UI = saved
+            srv.close()
+
+    def test_image_part_limits(self):
+        ws = workdir("vision2").resolve()
+        (ws / "a.txt").write_text("x")
+        with self.assertRaises(ValueError):
+            A.image_part(ws / "a.txt")
+        big = ws / "big.png"
+        big.write_bytes(b"0" * (8 * 2**20 + 1))
+        with self.assertRaises(ValueError):
+            A.image_part(big)
+
+    def test_skill_install_from_github(self):
+        files = {"skills/poster": [("SKILL.md", "---\nname: Poster Pro\ndescription: bikin poster\n---\nlangkah"),
+                                   ("run.sh", "echo hi")],
+                 "skills/caption": [("SKILL.md", "---\nname: caption\ndescription: tulis caption\n---\nx")]}
+        def gh(method, path, headers, body):
+            p = urllib.parse.unquote(path.split("?")[0])
+            if p.startswith("/raw/"):
+                key, name = p[5:].rsplit("/", 1)
+                return 200, {}, dict(files[key])[name]
+            sub = p.split("/contents", 1)[1].strip("/")
+            if sub == "":
+                return 200, {}, [{"name": "skills", "path": "skills", "type": "dir"},
+                                 {"name": "README.md", "path": "README.md", "type": "file", "size": 5}]
+            if sub == "skills":
+                return 200, {}, [{"name": k.split("/")[1], "path": k, "type": "dir"} for k in files]
+            if sub in files:
+                return 200, {}, [{"name": n, "path": f"{sub}/{n}", "type": "file", "size": len(c),
+                                  "download_url": f"{srv.url}/raw/{sub}/{n}"} for n, c in files[sub]]
+            return 404, {}, {"message": "Not Found"}
+        srv = Mock(gh)
+        real = A._gh_get
+        A._gh_get = lambda url, raw=False: real(url.replace("https://api.github.com", srv.url), raw)
+        try:
+            out = A.skill_install("https://github.com/someone/skills-repo")
+            self.assertIn("poster-pro: terpasang (2 file)", out)
+            self.assertIn("caption: terpasang", out)
+            d = A.HOME / "skills" / "poster-pro"
+            self.assertTrue((d / "SKILL.md").exists())
+            self.assertEqual(stat.S_IMODE((d / "run.sh").stat().st_mode), 0o644)          # tidak bisa dieksekusi
+            self.assertIn("poster-pro", A.find_skills())
+            self.assertIn("sudah ada", A.skill_install("someone/skills-repo/skills/poster"))
+            self.assertIn("terpasang", A.skill_command("update poster-pro"))
+            self.assertIn("dihapus", A.skill_command("remove poster-pro"))
+            self.assertIn("tidak ada", A.skill_remove("../etc"))
+            self.assertIn("HTTP 404", A.skill_command("add someone/skills-repo/tidak-ada"))
+        finally:
+            A._gh_get = real
+            A.skill_remove("caption")
+            srv.close()
+
+    def test_parse_sources(self):
+        P = A._parse_gh_source
+        self.assertEqual(P("o/r"), ("o", "r", None, ""))
+        self.assertEqual(P("https://github.com/o/r/tree/main/skills/x"), ("o", "r", "main", "skills/x"))
+        self.assertEqual(P("https://github.com/o/r/blob/dev/a/SKILL.md"), ("o", "r", "dev", "a"))
+        with self.assertRaises(ValueError):
+            P("bukan url")
 
 
 class TestNetwork(unittest.TestCase):

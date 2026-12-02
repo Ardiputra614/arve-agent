@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.13.0 — Membaca gambar & pasang skill dari GitHub
+
+- **Membaca gambar (vision):** foto/gambar yang dikirim ke bot Telegram (dengan atau tanpa keterangan) disimpan di `telegram/` dalam folder kerja dan dilampirkan ke AI. Tool baru **`view_image`** untuk melihat gambar di folder kerja (mis. memeriksa poster buatan agent); tersedia untuk semua divisi. Gambar hanya dikirim pada giliran itu, lalu diganti catatan teks di riwayat (hemat token). Model tanpa dukungan gambar → pesan jelas untuk memilih model lain. Batas 8 MB per gambar.
+- **Skill dari GitHub:** `arve skill add owner/repo | link folder`, `update`, `remove`, daftar; juga `/skills add …` di Telegram dan terminal. Mendukung satu skill (folder dengan `SKILL.md`) atau banyak (`<x>/SKILL.md`, `skills/<x>/SKILL.md`). Batas 60 file / 2 MB, tanpa izin eksekusi, nama dinormalkan, sumber dicatat untuk `update`, `GITHUB_TOKEN` untuk repo private. Hanya lewat perintah pengguna (bukan tool agent).
+- Tes: `TestVisionAndSkills` (4 tes).
+
 ## 1.12.0 — Gambar AI, pengelola sosmed & iklan, CEO sebagai agent utama
 
 - Tool **`generate_image`**: API gambar kompatibel OpenAI (OpenAI `gpt-image-1` default; 9Router/LiteLLM lewat `ARVE_IMAGE_BASE_URL`/`ARVE_IMAGE_API_KEY`/`ARVE_IMAGE_MODEL`). Berbayar → selalu minta izin (tidak ikut `ARVE_AUTO`). Disimpan aman (atomik, di workspace) dan dikirim ke pengguna. Aktifkan dengan `/imagegen <key>`.

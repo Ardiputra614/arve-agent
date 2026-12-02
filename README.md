@@ -267,6 +267,8 @@ Skill bawaan **sosmed-iklan** menjadikan agent pengelola media sosial & iklan: k
   ```
 Gambar disimpan di folder kerja (`gambar/…png` atau path yang kamu minta) dan langsung dikirim ke Telegram. Tidak menambah beban server: gambar dibuat di server provider.
 
+**Membaca gambar:** kirim foto (atau gambar sebagai file) ke bot, boleh dengan keterangan — mis. *"cek poster ini, ada typo?"*. Foto disimpan di `telegram/` dalam folder kerja lalu dilihat AI. Agent juga bisa melihat gambar di folder kerja sendiri (tool `view_image`), mis. memeriksa poster yang baru dibuatnya. Syarat: **model yang mendukung gambar (vision)** — bila model tidak bisa, bot memberi tahu agar memilih model lain lewat `/models`. Gambar hanya dikirim ke AI pada giliran itu; di riwayat diganti catatan agar tidak boros token.
+
 Contoh: *"buat 3 poster promo Lirasa ukuran IG feed, caption, lalu tunggu persetujuanku sebelum dijadwalkan di Buffer"*.
 
 ## 7. Mode perusahaan
@@ -402,6 +404,18 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 **Skill bawaan:** `riset`, `coding`, `marketing` (ada di `~/.arve/skills/`).
 - Kamu bisa menambah skill sendiri: buat folder `~/.arve/skills/<nama>/SKILL.md`, atau minta agent "simpan alur ini jadi skill".
+- **Pasang skill dari GitHub** (format `SKILL.md`, sama seperti skill Claude/Hermes):
+  ```bash
+  arve skill add owner/repo                                   # semua skill di repo (folder <x>/ atau skills/<x>/)
+  arve skill add https://github.com/owner/repo/tree/main/skills/poster   # satu skill
+  arve skill update poster        # ambil versi terbaru dari sumbernya
+  arve skill remove poster
+  arve skill                      # daftar skill
+  ```
+  Di Telegram: `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
+  Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
+  Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.
+  Hanya kamu yang bisa memasang skill (perintah), bukan agent sendiri.
 - Format skill: frontmatter `name` dan `description`, lalu instruksi.
 
 **Aturan:**
@@ -466,6 +480,7 @@ Yang bisa kamu lakukan:
 | `/approvals`, `/approve N`, `/reject N` | persetujuan |
 | `/usage` | pemakaian token |
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |
+| `/skills [add\|update\|remove …]` | daftar skill, pasang dari GitHub, perbarui, hapus |
 | `/imagegen <key\|off>` | aktifkan generator gambar AI (OpenAI; atau set `ARVE_IMAGE_BASE_URL` untuk 9Router/LiteLLM) |
 | `/mode [ceo\|agent]` | CEO jadi agent utama (membagi tugas ke divisi), atau kembali ke agent biasa |
 | `/mcp [reload]` | status integrasi |
