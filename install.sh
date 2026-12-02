@@ -294,6 +294,33 @@ need_root() {   # layanan sistem butuh root: ulangi perintah dengan sudo bila pe
     exec sudo "\$0" "\$@"
   fi
 }
+run_agent() {   # seperti as_agent, tetapi kembali (tanpa exec)
+  if [ "\$SEP_USER" = "1" ] && [ "\$(id -un)" != "\$RUN_USER" ]; then
+    if [ "\$(id -u)" = "0" ]; then runuser -u "\$RUN_USER" -- env HOME="\$RUN_HOME" "\$@"; return; fi
+    sudo -u "\$RUN_USER" -H "\$@"; return
+  fi
+  "\$@"
+}
+set_kv() {      # ubah/tambah KEY=VALUE di .env, ditulis oleh user agent (atomik, izin 600)
+  run_agent python3 -c '
+import os, sys, tempfile
+f, k, v = sys.argv[1:4]
+lines = open(f).read().splitlines() if os.path.exists(f) else []
+out, done = [], False
+for l in lines:
+    if l.split("=", 1)[0].strip() == k:
+        if not done and v != "":
+            out.append(k + "=" + v)
+        done = True
+    else:
+        out.append(l)
+if not done and v != "":
+    out.append(k + "=" + v)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(f), prefix=".env.")
+os.write(fd, ("\n".join(out) + "\n").encode()); os.close(fd); os.chmod(tmp, 0o600); os.replace(tmp, f)
+' "\$ENV_FILE" "\$1" "\$2"
+}
+get_kv() { run_agent sh -c 'grep -E "^\$1=" "\$2" 2>/dev/null | tail -1 | cut -d= -f2-' sh "\$1" "\$ENV_FILE"; }
 as_agent() {    # jalankan sebagai user agent (root tidak pernah membuka file milik agent)
   if [ "\$SEP_USER" = "1" ] && [ "\$(id -un)" != "\$RUN_USER" ]; then
     if [ "\$(id -u)" = "0" ]; then exec runuser -u "\$RUN_USER" -- env HOME="\$RUN_HOME" "\$@"; fi
@@ -302,6 +329,62 @@ as_agent() {    # jalankan sebagai user agent (root tidak pernah membuka file mi
   exec "\$@"
 }
 case "\$1" in
+  access|allow)
+    shift
+    case "\$1" in
+      full|penuh|on)
+        set_kv ARVE_FULL_ACCESS 1 && set_kv ARVE_AUTO 1
+        echo "✓ akses penuh + mode otomatis diaktifkan untuk user '\$RUN_USER'"
+        [ "\$RUN_USER" = "arve" ] && echo "  catatan: agent berjalan sebagai user khusus 'arve'. Agar aksesnya = akses user-mu, pasang ulang dari akunmu: sudo ARVE_FULL_ACCESS=1 bash install.sh"
+        set -- reinstall;;
+      normal|off|aman)
+        set_kv ARVE_FULL_ACCESS 0 && set_kv ARVE_AUTO 0
+        echo "✓ kembali ke mode aman (hanya folder kerja; setiap edit/perintah ditanya)"
+        set -- reinstall;;
+      auto)
+        [ "\$2" = "off" ] && v=0 || v=1
+        set_kv ARVE_AUTO "\$v"; echo "✓ ARVE_AUTO=\$v"; set -- restart;;
+      add|tambah)
+        p="\$2"; [ -n "\$p" ] || { echo "pakai: arve access add /path/folder [ro]"; exit 1; }
+        case "\$p" in /*) ;; *) echo "path harus absolut (diawali /)"; exit 1;; esac
+        p="\${p%/}"; [ -d "\$p" ] || { echo "folder \$p tidak ada"; exit 1; }
+        if [ "\$3" = "ro" ]; then k=ARVE_WORKSPACES_RO; else k=ARVE_WORKSPACES; fi
+        cur="\$(get_kv \$k)"
+        case ":\$cur:" in *":\$p:"*) echo "sudah terdaftar di \$k";; *) set_kv \$k "\${cur:+\$cur:}\$p"; echo "✓ \$p ditambahkan ke \$k";; esac
+        if [ "\$3" = "ro" ]; then m=rX; else m=rwX; fi
+        echo "  pastikan user '\$RUN_USER' punya izin OS ke folder itu, mis.: sudo setfacl -R -m u:\$RUN_USER:\$m -m d:u:\$RUN_USER:\$m \$p"
+        set -- reinstall;;
+      remove|hapus)
+        p="\${2%/}"; [ -n "\$p" ] || { echo "pakai: arve access remove /path/folder"; exit 1; }
+        for k in ARVE_WORKSPACES ARVE_WORKSPACES_RO; do
+          cur="\$(get_kv \$k)"; new="\$(printf '%s' "\$cur" | tr ':' '\n' | grep -vxF -- "\$p" | paste -sd: -)"
+          [ "\$cur" != "\$new" ] && set_kv \$k "\$new" && echo "✓ \$p dihapus dari \$k"
+        done
+        set -- reinstall;;
+      ""|status)
+        echo "Akses ARVE AGENT (user agent: \$RUN_USER)"
+        for k in ARVE_FULL_ACCESS ARVE_AUTO ARVE_WORKSPACES ARVE_WORKSPACES_RO ARVE_SHELL_ALLOW TELEGRAM_ALLOWED_USERS; do
+          printf '  %-24s %s\n' "\$k" "\$(get_kv \$k)"
+        done
+        cat <<'HELP'
+
+  arve access full              akses penuh + mode otomatis (seperti Hermes, tanpa root)
+  arve access normal            kembali ke mode aman
+  arve access auto [off]        hanya mode otomatis (edit di home tanpa izin, ada /undo)
+  arve access add /path [ro]    izinkan folder lain (ro = baca-saja)
+  arve access remove /path      cabut izin folder
+HELP
+        exit 0;;
+      *) echo "tidak dikenal: \$1 — lihat: arve access"; exit 1;;
+    esac;;
+esac
+case "\$1" in
+  reinstall)      # terapkan perubahan akses: pasang ulang tanpa mengambil versi baru (konfigurasi tetap)
+    need_root "\$@"
+    [ -f "\$SRC/install.sh" ] || { echo "Sumber instalasi tidak ditemukan (\$SRC)."; exit 1; }
+    if [ "\$RUN_USER" = "root" ]; then export ARVE_RUN_AS_ROOT=1; fi
+    export ARVE_SKIP_CONFIG=1 ARVE_NONINTERACTIVE=1
+    ARVE_USER="\${ARVE_USER:-\$RUN_USER}" ARVE_APP_DIR="\${ARVE_APP_DIR:-\$APP_DIR}" exec bash "\$SRC/install.sh";;
   help|-h|--help)
     cat <<'HELP'
 ARVE AGENT — perintah
@@ -315,6 +398,7 @@ ARVE AGENT — perintah
   arve logs             log service live (Ctrl+C untuk keluar)
   arve doctor           cek koneksi AI, Telegram, integrasi, folder
   arve update           tarik versi terbaru dari GitHub & pasang ulang (konfigurasi tetap)
+  arve access           atur akses (full / normal / auto / add / remove) dalam satu perintah
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
   arve version          versi terpasang

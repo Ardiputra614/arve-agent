@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.11.1 — `arve access`: atur akses dalam satu perintah
+
+- `arve access full` (akses penuh + mode otomatis), `arve access normal` (mode aman), `arve access auto [off]`, `arve access add /path [ro]`, `arve access remove /path`, dan `arve access` untuk melihat pengaturan. `.env` diubah oleh user agent (atomik, izin 600), lalu diterapkan (pasang ulang tanpa mengambil versi baru; sudo otomatis untuk instalasi sistem).
+- CI menguji normal → full → add/remove dengan systemd sungguhan.
+
 ## 1.11.0 — Telegram ringkas, perintah default, notifikasi update
 
 - **Allowlist default** ditambah: `grep`, `find`, `sed`, `awk`, `curl`, `journalctl`, `ss`, `rsvg-convert` (`go` sudah ada). Opsi berbahaya diblokir (`find -exec/-delete/-fprint*`, `journalctl --vacuum*/--rotate/…`, `ss -K`), `sed` dipaksa `--sandbox`. `grep/find/journalctl/ss` termasuk perintah baca (tanpa izin, baca-saja di sandbox); `curl` selalu memakai jaringan dan tetap minta izin.

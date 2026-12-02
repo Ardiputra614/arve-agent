@@ -535,6 +535,7 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 | `arve status` · `arve logs` | status & log service (live) |
 | `arve doctor` | cek koneksi AI, Telegram, integrasi, folder |
 | `arve update` | tarik versi terbaru dari GitHub & pasang ulang (konfigurasi & user agent tetap) |
+| `arve access` | atur akses dalam satu perintah: `full` (akses penuh + otomatis), `normal` (mode aman), `auto [off]`, `add /path [ro]`, `remove /path` |
 | `arve backup [FILE]` · `arve restore FILE` | backup / pulihkan data agent |
 | `arve version` · `arve help` | versi & daftar perintah |
 
@@ -597,7 +598,16 @@ Yang tetap berlaku di folder produksi:
 - Direktori sistem (`/`, `/etc`, `/usr`, `/root`, `/var/lib` …) dan folder terlalu luas (`/var/www`, `/srv`, `/home`) selalu ditolak; sebutkan folder proyeknya.
 - Mencabut akses: hapus barisnya dari `.env`, lalu `sudo arve update`.
 
-**Kerja tanpa banyak izin (`ARVE_AUTO=1`)** — tambahkan ke `.env` (`arve config`), lalu `arve restart`:
+**Cara cepat — satu perintah:**
+```bash
+arve access full              # akses penuh + mode otomatis (seperti Hermes, tanpa root)
+arve access normal            # kembali ke mode aman
+arve access add /var/www/projects/toko        # izinkan satu folder (tambah "ro" untuk baca-saja)
+arve access                   # lihat pengaturan akses saat ini
+```
+Perintah ini mengubah `.env` (sebagai user agent) lalu menerapkannya; untuk instalasi sistem otomatis memakai sudo.
+
+**Kerja tanpa banyak izin (`ARVE_AUTO=1`)** — `arve access auto`, atau tambahkan ke `.env` (`arve config`), lalu `arve restart`:
 - Membaca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `git status/log/diff/show`, `read_file`, `grep`) selalu langsung jalan, juga tanpa `ARVE_AUTO`; di sandbox dikunci baca-saja.
 - Edit file di home/folder kerja langsung jalan. Isi lama dicadangkan (200 perubahan terakhir); batalkan dengan `/undo` atau `/undo 3`.
 - Tes, build, `git add`/`commit` di sandbox langsung jalan.

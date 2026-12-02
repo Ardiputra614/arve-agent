@@ -199,6 +199,23 @@ jobs:
           sudo ARVE_NONINTERACTIVE=1 arve setup                        # pasang ulang: user agent tetap budi
           sudo grep -q '^User=budi' /etc/systemd/system/arve-agent.service
           sudo systemctl is-active arve-agent
+      - name: arve access (normal / full / auto / add / remove dalam satu perintah)
+        run: |
+          U=/etc/systemd/system/arve-agent.service
+          sudo arve access | tee /tmp/acc.txt
+          grep -q "ARVE_FULL_ACCESS" /tmp/acc.txt
+          sudo arve access normal
+          sudo grep -qx 'ARVE_FULL_ACCESS=0' /home/budi/.arve/.env
+          sudo grep -q 'ProtectSystem=strict' $U && sudo systemctl is-active arve-agent
+          sudo arve access full
+          sudo grep -qx 'ARVE_FULL_ACCESS=1' /home/budi/.arve/.env && sudo grep -qx 'ARVE_AUTO=1' /home/budi/.arve/.env
+          sudo grep -q 'ProtectSystem=full' $U && sudo systemctl is-active arve-agent
+          sudo arve access add /srv/budi-data
+          sudo grep -q '^ARVE_WORKSPACES=.*/srv/budi-data' /home/budi/.arve/.env
+          sudo arve access remove /srv/budi-data
+          if sudo grep -q '/srv/budi-data' /home/budi/.arve/.env; then exit 1; fi
+          if sudo arve access add relatif/path; then exit 1; fi
+          test "$(sudo stat -c '%U %a' /home/budi/.arve/.env)" = "budi 600"
       - name: Update dari admin panel (file permintaan → arve-update.service sebagai root)
         run: |
           sudo systemctl is-enabled arve-update.path
