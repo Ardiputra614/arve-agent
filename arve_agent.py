@@ -1128,6 +1128,11 @@ def _fetch_reader(url):
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read(3_000_000).decode("utf-8", errors="replace").strip()
 
+# file dari Telegram: tipe yang bisa menjalankan kode atau memasang sesuatu ditolak
+TG_BLOCKED_EXT = {".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".ps1", ".vbs", ".js", ".jse", ".wsf",
+                  ".sh", ".bash", ".run", ".bin", ".elf", ".deb", ".rpm", ".apk", ".jar", ".dll", ".so",
+                  ".dylib", ".appimage", ".pkg", ".dmg"}
+TG_FILE_MAX = 20 * 2**20
 IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
              ".gif": "image/gif"}
 PENDING_IMAGES = []    # gambar yang diminta view_image: dilampirkan ke AI setelah hasil tool
@@ -3531,6 +3536,8 @@ def run_telegram(llm):
                             or (doc.get("file_id") if str(doc.get("mime_type", "")).startswith("image/") else None))
                 if photo_id and not text:
                     text = "Lihat gambar ini."
+                if doc.get("file_id") and not photo_id and not text:
+                    text = "Lihat file ini."
                 if not chat or not text:
                     continue
                 if msg.get("date", started) < started - _env_int("ARVE_TG_MAX_AGE", 120):
@@ -3545,6 +3552,23 @@ def run_telegram(llm):
                 print(dim(f"  [{uid}] {text[:80]}" + ("  🖼" if photo_id else "")))
                 activity(f"💬 Telegram: {text[:80]}")
                 images = []
+                if doc.get("file_id") and not photo_id:   # dokumen non-gambar: simpan di telegram/, tolak tipe berbahaya
+                    fname = doc.get("file_name") or "file"
+                    if pathlib.Path(fname).suffix.lower() in TG_BLOCKED_EXT:
+                        bot.send(chat, f"⛔ Tipe file {pathlib.Path(fname).suffix.lower()} ditolak demi keamanan.")
+                        continue
+                    if int(doc.get("file_size") or 0) > TG_FILE_MAX:
+                        bot.send(chat, "⚠️ File terlalu besar (maks. 20 MB).")
+                        continue
+                    try:
+                        data, _ = bot.download(doc["file_id"], limit=TG_FILE_MAX)
+                        safe = re.sub(r"[^A-Za-z0-9._-]", "_", fname)[:80] or "file"
+                        rel = f"telegram/{time.strftime('%Y%m%d-%H%M%S')}-{msg.get('message_id', 0)}-{safe}"
+                        safe_write_bytes(rel, data)
+                        text += f"\n(file dari pengguna disimpan di {rel})"
+                    except Exception as e:
+                        bot.send(chat, f"⚠️ File gagal diambil: {e}")
+                        continue
                 if photo_id:          # simpan di folder kerja (bisa dipakai lagi), lalu lampirkan untuk dilihat AI
                     try:
                         data, ext = bot.download(photo_id)

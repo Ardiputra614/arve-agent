@@ -1321,3 +1321,14 @@ def tearDownModule():
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestTelegramFiles(unittest.TestCase):
+    def test_berbahaya_ditolak_zip_dibolehkan(self):
+        for ext in (".exe", ".sh", ".msi", ".bat", ".apk", ".jar"):
+            self.assertIn(ext, A.TG_BLOCKED_EXT)
+        for ext in (".zip", ".pdf", ".csv", ".xlsx", ".docx", ".txt"):
+            self.assertNotIn(ext, A.TG_BLOCKED_EXT)
+
+    def test_batas_ukuran_20mb(self):
+        self.assertEqual(A.TG_FILE_MAX, 20 * 2**20)
