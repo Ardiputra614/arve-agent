@@ -354,6 +354,16 @@ case "\$1" in
         set_kv ARVE_FULL_ACCESS 0 && set_kv ARVE_AUTO 0
         echo "✓ kembali ke mode aman (hanya folder kerja; setiap edit/perintah ditanya)"
         set -- reinstall;;
+      all)
+        v=1; [ "\$2" = "off" ] && v=0
+        set_kv ARVE_AUTO_ALL "\$v"; echo "✓ ARVE_AUTO_ALL=\$v (sesi pemilik \$( [ "\$v" = 1 ] && echo tanpa tanya izin || echo minta izin lagi ))"; set -- restart;;
+      ask)
+        case "\$2" in
+          "") echo "pakai: arve access ask /path/folder   (selalu ditanya)  ·  arve access ask clear"; exit 1;;
+          clear|hapus) set_kv ARVE_ASK_PATHS ""; echo "✓ daftar folder yang selalu ditanya dikosongkan"; set -- restart;;
+          /*) cur="\$(get_kv ARVE_ASK_PATHS)"; set_kv ARVE_ASK_PATHS "\${cur:+\$cur,}\$2"; echo "✓ \$2 selalu ditanya"; set -- restart;;
+          *) echo "path harus absolut (diawali /)"; exit 1;;
+        esac;;
       auto)
         [ "\$2" = "off" ] && v=0 || v=1
         set_kv ARVE_AUTO "\$v"; echo "✓ ARVE_AUTO=\$v"; set -- restart;;

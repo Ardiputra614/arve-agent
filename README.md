@@ -583,7 +583,7 @@ rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
 | `arve status` · `arve logs` | status & log service (live) |
 | `arve doctor` | cek koneksi AI, Telegram, integrasi, folder |
 | `arve update` | tarik versi terbaru dari GitHub & pasang ulang (konfigurasi & user agent tetap) |
-| `arve access` | atur akses dalam satu perintah: `full` (akses penuh + otomatis), `normal` (mode aman), `auto [off]`, `add /path [ro]`, `remove /path` |
+| `arve access` | atur akses dalam satu perintah: `full` (akses penuh + otomatis), `normal` (mode aman), `auto [off]`, `all [off]` (tanpa tanya izin untuk sesi pemilik), `ask /path` (selalu ditanya) · `ask clear`, `add /path [ro]`, `remove /path` |
 | `arve backup [FILE]` · `arve restore FILE` | backup / pulihkan data agent |
 | `arve version` · `arve help` | versi & daftar perintah |
 
@@ -669,7 +669,9 @@ sudo ARVE_FULL_ACCESS=1 bash install.sh      # atau tanpa sudo: ARVE_FULL_ACCESS
 - Agent = user `budi`: bisa membaca/menulis semua file yang bisa diakses budi (proyek, `/var/www/...` bila budi punya izin).
 - **Tidak pernah root:** `/root` tidak terlihat, `sudo`/setuid diblokir (`NoNewPrivileges`), `/etc`, `/usr`, `/boot` read-only, `/proc` `/sys` `/dev` `/run` diblokir. Mode ini otomatis mati bila agent berjalan sebagai root.
 - Tetap dilindungi: `.env`/kunci/kredensial, data agent (`~/.arve`), folder program, `.git/`.
-- Beda dengan Hermes: tidak ada mode YOLO. Setiap tulis/edit/shell di luar folder kerja minta izin (`⚠ DI LUAR HOME AGENT`); tugas terjadwal & mode perusahaan tidak menyetujuinya otomatis, dan perintah otomatis tetap memakai sandbox ketat.
+- Secara bawaan tidak ada mode tanpa izin: setiap tulis/edit/shell di luar folder kerja minta izin (`⚠ DI LUAR HOME AGENT`). Tugas terjadwal & mode perusahaan tidak pernah disetujui otomatis.
+- Opsi tanpa tanya izin untuk sesi pemilik: `arve access all` (`ARVE_AUTO_ALL=1`). Ini melewati semua izin, kecuali batas yang tetap berlaku (`.env`, kunci, `/root`, `~/.arve`, dan folder terlarang). Pakai hanya kalau kamu siap dengan akibatnya.
+- Folder yang selalu ditanya walau mode tanpa izin aktif: `arve access ask /path/folder` (`ARVE_ASK_PATHS`). Hapus semua dengan `arve access ask clear`.
 - Mematikan: hapus `ARVE_FULL_ACCESS=1` dari `.env` lalu `sudo arve update` (kembali ke user khusus `arve` hanya bila dipasang ulang tanpa `ARVE_FULL_ACCESS`).
 - Risiko: semua yang bisa dirusak user itu bisa dirusak agent (dengan izinmu). Di VPS produksi lebih aman memakai `ARVE_WORKSPACES` per proyek.
 
@@ -677,6 +679,15 @@ Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke 
 - Cek setelah pasang:
   - `sudo -u arve ls /var/www` harus gagal.
   - `systemctl show arve-agent -p MemoryMax,MemoryHigh,TasksMax,CPUQuotaPerSecUSec,OOMScoreAdjust` harus menampilkan batasnya.
+
+**Ringkasan perintah izin:**
+```bash
+arve access auto          # edit di home & perintah aman tanpa tanya
+arve access all           # semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL=1)
+arve access all off       # kembali minta izin
+arve access ask /path    # folder ini selalu ditanya
+arve access ask clear    # hapus daftar folder yang selalu ditanya
+```
 
 **Yang tetap jadi tanggung jawabmu:**
 - Isi **`TELEGRAM_ALLOWED_USERS`**.
