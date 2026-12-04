@@ -1401,3 +1401,35 @@ class TestStopResponsive(unittest.TestCase):
         self.assertEqual(A._wait_polling(lambda: 42), 42)
         with self.assertRaises(ValueError):
             A._wait_polling(lambda: (_ for _ in ()).throw(ValueError("x")))
+
+
+class TestSpinner(unittest.TestCase):
+    def test_tidak_aktif_tanpa_terminal(self):
+        import io, contextlib
+        old = A.TTY
+        A.TTY = False
+        try:
+            sp = A.Spinner()
+            with contextlib.redirect_stdout(io.StringIO()):
+                sp.start("uji")
+            self.assertFalse(sp.on)
+            sp.stop()
+        finally:
+            A.TTY = old
+
+    def test_aktif_lalu_berhenti_dan_bersihkan_baris(self):
+        import io, contextlib
+        old = A.TTY
+        A.TTY = True
+        buf = io.StringIO()
+        try:
+            sp = A.Spinner()
+            with contextlib.redirect_stdout(buf):
+                sp.start("uji")
+                time.sleep(0.25)
+                sp.stop()
+            self.assertFalse(sp.on)
+            self.assertIn("uji", buf.getvalue())
+            self.assertTrue(buf.getvalue().endswith("\r\x1b[2K"))
+        finally:
+            A.TTY = old

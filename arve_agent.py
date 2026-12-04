@@ -523,18 +523,62 @@ def undo(n=1):
 def _where(full):
     return f"\n   {PROD_MARK}: {full}" if outside_home(full) else ""
 
+class Spinner:
+    """Status satu baris di terminal (seperti Claude Code): ikon berputar + keterangan, ditimpa di tempat, bukan daftar ke bawah."""
+    FR = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+    def __init__(self):
+        self.label, self.on, self.th = "", False, None
+        import threading
+        self.lock = threading.Lock()
+    def start(self, label):
+        self.label = label
+        if not TTY or self.on:
+            return
+        self.on = True
+        import threading
+        self.th = threading.Thread(target=self._run, daemon=True)
+        self.th.start()
+    def _run(self):
+        i = 0
+        while self.on:
+            with self.lock:
+                sys.stdout.write(f"\r\x1b[2K{cyan(self.FR[i % len(self.FR)])} {dim(self.label)}")
+                sys.stdout.flush()
+            i += 1
+            time.sleep(0.1)
+    def stop(self):
+        if not self.on:
+            return
+        self.on = False
+        if self.th:
+            self.th.join(0.5)
+        with self.lock:
+            sys.stdout.write("\r\x1b[2K")
+            sys.stdout.flush()
+
+SPIN = Spinner()
+
 class ConsoleUI:
     """Tampilan terminal. Mode Telegram memakai kelas TelegramUI dengan method yang sama."""
-    def busy(self): pass
-    def say(self, text): print("\n" + md_to_ansi(text) + "\n")
+    def busy(self): SPIN.start("berpikir…")
+    def working(self, name, args):
+        try:
+            _, verb, detail, _ = tool_step(name, args, "")
+            SPIN.start(f"{verb} {detail}".strip())
+        except Exception:
+            SPIN.start(f"menjalankan {name}")
+    def say(self, text):
+        SPIN.stop(); print("\n" + md_to_ansi(text) + "\n")
     def tool(self, name, args, result):
+        SPIN.stop()
         icon, verb, detail, status = tool_step(name, args, result)
         mark = green(status) if status == "✓" else (yellow(status) if status.startswith("⏳") else red(status))
         print(f"  {icon} " + cyan(verb) + " " + dim(detail) + "  " + mark)
-    def info(self, text): print(dim(f"  {text}"))
-    def retry(self, text): print(yellow(f"  {text}"))
-    def send_file(self, path, caption=""): print(green(f"  🖼  {path}") + (dim(f"  {caption[:80]}") if caption else ""))
+    def info(self, text): SPIN.stop(); print(dim(f"  {text}"))
+    def retry(self, text): SPIN.stop(); print(yellow(f"  {text}"))
+    def send_file(self, path, caption=""): SPIN.stop(); print(green(f"  🖼  {path}") + (dim(f"  {caption[:80]}") if caption else ""))
     def confirm(self, what):
+        SPIN.stop()
         try:
             ans = input(yellow(f"  ? {what}\n    izinkan? [y/N" + ("/f=file 10 mnt" if (CURRENT_CALL or ("",))[0] in GRANT_TOOLS else "") + "] ")).strip().lower()
         except EOFError:
@@ -2761,6 +2805,9 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
                 result = f"ERROR: tool '{name}' tidak tersedia untuk peran ini."
             else:
                 CURRENT_CALL = (name, args)
+                _w = getattr(UI, "working", None)
+                if _w:
+                    _w(name, args)
                 result = run_tool(name, args)
                 activity(f"🔧 {CURRENT_ROLE or 'agent'} › {name}")
             UI.tool(name, args, result)
@@ -4861,6 +4908,7 @@ def main():
     print(dim("Ketik /help untuk perintah. Ctrl+C untuk batal.\n"))
     ceo_msgs = None
     while True:
+        SPIN.stop()
         try:
             text = input(green("› ")).strip()
         except (EOFError, KeyboardInterrupt):
