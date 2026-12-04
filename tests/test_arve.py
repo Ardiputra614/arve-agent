@@ -1433,3 +1433,55 @@ class TestSpinner(unittest.TestCase):
             self.assertTrue(buf.getvalue().endswith("\r\x1b[2K"))
         finally:
             A.TTY = old
+
+
+class TestGithubConnect(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self._home = A.HOME
+        A.HOME = pathlib.Path(self._tmp.name)
+        self._old_post = A._gh_post
+        self._old_env = os.environ.pop("GITHUB_TOKEN", None)
+
+    def tearDown(self):
+        A.HOME = self._home
+        A._gh_post = self._old_post
+        os.environ.pop("GITHUB_TOKEN", None)
+        if self._old_env is not None:
+            os.environ["GITHUB_TOKEN"] = self._old_env
+        self._tmp.cleanup()
+
+    def test_client_id_bawaan_dan_bisa_diganti(self):
+        self.assertEqual(A.github_client_id(), A.GITHUB_CLIENT_ID_DEFAULT)
+        old = os.environ.get("GITHUB_CLIENT_ID")
+        os.environ["GITHUB_CLIENT_ID"] = "Ov23test"
+        try:
+            self.assertEqual(A.github_client_id(), "Ov23test")
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_CLIENT_ID", None)
+            else:
+                os.environ["GITHUB_CLIENT_ID"] = old
+
+    def test_device_flow_simpan_token(self):
+        import contextlib, io, pathlib
+        calls = []
+        responses = [
+            {"device_code": "dc", "user_code": "ABCD-1234", "verification_uri": "https://github.com/login/device",
+             "interval": 0, "expires_in": 60},
+            {"error": "authorization_pending"},
+            {"access_token": "gho_testtoken123"},
+        ]
+        def fake(url, data):
+            calls.append((url, data))
+            return responses.pop(0)
+        A._gh_post = fake
+        with contextlib.redirect_stdout(io.StringIO()):
+            msg = A.github_device_login("Ov23x")
+        self.assertIn("tersambung", msg)
+        self.assertEqual(calls[0][0], "https://github.com/login/device/code")
+        self.assertIn("urn:ietf:params:oauth:grant-type:device_code", calls[-1][1]["grant_type"])
+        self.assertNotIn("client_secret", calls[0][1])
+        envtext = (pathlib.Path(self._tmp.name) / ".env").read_text()
+        self.assertIn("GITHUB_TOKEN=gho_testtoken123", envtext)

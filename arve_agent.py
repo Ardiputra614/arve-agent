@@ -1662,6 +1662,105 @@ def _mcp_file_save(data):
     os.chmod(tmp, 0o600)
     tmp.replace(MCP_FILE)
 
+# GitHub login (seperti 'Connect' di claude.ai). Client ID publik: bukan rahasia; client secret TIDAK dipakai.
+GITHUB_CLIENT_ID_DEFAULT = "Ov23lin5MI5XrZb056fn"
+GITHUB_SCOPE = "repo read:user"
+
+def github_client_id():
+    return os.environ.get("GITHUB_CLIENT_ID") or GITHUB_CLIENT_ID_DEFAULT
+
+def _gh_post(url, data):
+    import urllib.parse
+    body = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(url, data=body, headers={"Accept": "application/json",
+                                 "User-Agent": f"arve-agent/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode("utf-8", "replace") or "{}")
+
+def _github_save(token):
+    env_write("GITHUB_TOKEN", token)
+    os.environ["GITHUB_TOKEN"] = token
+    return f"✅ GitHub tersambung. Token disimpan di {HOME / '.env'} (GITHUB_TOKEN)."
+
+def github_device_login(client_id):
+    """Device flow: kode pendek dimasukkan di github.com/login/device. Cocok untuk VPS/server."""
+    dc = _gh_post("https://github.com/login/device/code", {"client_id": client_id, "scope": GITHUB_SCOPE})
+    if "device_code" not in dc:
+        return f"GAGAL: {dc.get('error_description') or dc}"
+    print(f"Buka {dc.get('verification_uri')} lalu masukkan kode: {dc.get('user_code')}")
+    interval = int(dc.get("interval") or 5)
+    end = time.time() + int(dc.get("expires_in") or 900)
+    while time.time() < end:
+        time.sleep(interval)
+        r = _gh_post("https://github.com/login/oauth/access_token", {
+            "client_id": client_id, "device_code": dc["device_code"],
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+        if r.get("access_token"):
+            return _github_save(r["access_token"])
+        err = r.get("error")
+        if err == "slow_down":
+            interval += 5
+        elif err != "authorization_pending":
+            return f"GAGAL: {r.get('error_description') or err or r}"
+    return "GAGAL: kode kedaluwarsa. Jalankan lagi."
+
+def github_browser_login(client_id):
+    """Alur seperti Claude: browser terbuka, setujui, kembali ke localhost. PKCE: tanpa client secret."""
+    import base64, hashlib, http.server, secrets, urllib.parse, webbrowser
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(16)
+    got = {}
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(self.path).query))
+            if urllib.parse.urlparse(self.path).path != "/callback":
+                self.send_response(404); self.end_headers(); return
+            got.update(q)
+            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers()
+            self.wfile.write("<p>Selesai. Kamu bisa kembali ke terminal ARVE.</p>".encode())
+        def log_message(self, *a): pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    redirect = f"http://localhost:{srv.server_port}/callback"
+    url = "https://github.com/login/oauth/authorize?" + urllib.parse.urlencode({
+        "client_id": client_id, "redirect_uri": redirect, "scope": GITHUB_SCOPE, "state": state,
+        "code_challenge": challenge, "code_challenge_method": "S256"})
+    print(f"Membuka browser. Kalau tidak terbuka, buka alamat ini:\n{url}")
+    try:
+        webbrowser.open(url)
+    except Exception:
+        pass
+    end = time.time() + 300
+    try:
+        while "code" not in got and "error" not in got and time.time() < end:
+            srv.timeout = 1
+            srv.handle_request()
+    finally:
+        srv.server_close()
+    if "error" in got:
+        return f"GAGAL: {got.get('error_description') or got['error']}"
+    if "code" not in got:
+        return "GAGAL: waktu login habis."
+    if got.get("state") != state:
+        return "GAGAL: state tidak cocok (kemungkinan permintaan palsu). Coba lagi."
+    r = _gh_post("https://github.com/login/oauth/access_token", {
+        "client_id": client_id, "code": got["code"], "redirect_uri": redirect, "code_verifier": verifier})
+    if r.get("access_token"):
+        return _github_save(r["access_token"])
+    return f"GAGAL: {r.get('error_description') or r.get('error') or r}"
+
+def github_connect(arg=""):
+    """arve connect github [device|browser]. Default: browser bila ada layar, selain itu device."""
+    client_id = github_client_id()
+    mode = (arg or "").strip().lower()
+    gui = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or sys.platform in ("darwin", "win32"))
+    try:
+        if mode == "device" or (mode != "browser" and not gui):
+            return github_device_login(client_id)
+        return github_browser_login(client_id)
+    except Exception as e:
+        return f"GAGAL: {e}"
+
 def mcp_command(arg):
     """/mcp · /mcp add <nama> <url> [token | header=Nama-Header token] · /mcp remove <nama> · /mcp off|on <nama> · /mcp reload"""
     parts = arg.split()
@@ -4816,6 +4915,8 @@ def main():
     ap.add_argument("--panel", action="store_true", help="admin panel web + penjadwal (butuh ARVE_PANEL_PASSWORD)")
     ap.add_argument("--install-service", action="store_true", help="pasang service systemd agar jalan 24/7")
     ap.add_argument("--doctor", action="store_true", help="cek instalasi: API AI, Telegram, integrasi, folder")
+    ap.add_argument("--connect-github", nargs="*", metavar="MODE", default=None,
+                    help="login GitHub (browser atau device) dan simpan GITHUB_TOKEN")
     ap.add_argument("--mcp", nargs="+", metavar="ARG",
                     help="kelola MCP: add <nama> <url> [token] · remove <nama> · off/on <nama> · list")
     ap.add_argument("--skill", nargs="+", metavar="ARG",
@@ -4831,6 +4932,9 @@ def main():
         return
     if a.mcp:
         print(mcp_command(" ".join(x for x in a.mcp if x != "list")))
+        return
+    if a.connect_github is not None:
+        print(github_connect(" ".join(a.connect_github)))
         return
     if a.backup is not None:
         backup(a.backup or None)
