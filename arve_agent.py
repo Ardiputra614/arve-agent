@@ -812,7 +812,7 @@ def run_argv(argv, net, timeout=120, readonly=False):
         except FileNotFoundError:
             return f"GAGAL: program '{argv[0]}' tidak terpasang."
         try:
-            code = p.wait(timeout=timeout)
+            code = _wait_proc(p, timeout)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(p.pid, 9)
@@ -862,7 +862,7 @@ def t_claude_code(task, timeout=900):
         p = subprocess.Popen(argv, cwd=ROOT, env=_clean_env(extra), stdin=subprocess.DEVNULL, stdout=out,
                              stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            code = p.wait(timeout=timeout)
+            code = _wait_proc(p, timeout)
         except subprocess.TimeoutExpired:
             try:
                 os.killpg(p.pid, 9)
@@ -2419,8 +2419,11 @@ class LLM:
             last = attempt == tries - 1
             req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    data = _parse_completion(r.read(), r.headers.get("Content-Type", ""))
+                def _fetch(req=req):
+                    with urllib.request.urlopen(req, timeout=timeout) as r:
+                        return r.read(), r.headers.get("Content-Type", "")
+                raw, ctype = _wait_polling(_fetch)
+                data = _parse_completion(raw, ctype)
                 if not isinstance(data, dict) or not data.get("choices"):
                     err = data.get("error") if isinstance(data, dict) else None
                     msg = (err.get("message") if isinstance(err, dict) else err) or str(data)[:300]
@@ -2641,6 +2644,54 @@ def _check_stop():
     if STOP.is_set():
         STOP.clear()
         raise Stopped()
+
+def _poll_telegram_stop():
+    poll = getattr(UI, "poll_stop", None)
+    if poll:
+        try:
+            poll()
+        except Exception:
+            pass
+
+def _wait_proc(p, timeout):
+    """Tunggu proses. Sambil menunggu, /stop dicek tiap 0.5 detik; bila diminta, proses dimatikan."""
+    end = time.time() + timeout
+    while True:
+        try:
+            return p.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
+        _poll_telegram_stop()
+        if STOP.is_set() or time.time() >= end:
+            try:
+                os.killpg(p.pid, 9)
+            except OSError:
+                pass
+            p.wait()
+            if STOP.is_set():
+                STOP.clear()
+                raise Stopped()
+            raise subprocess.TimeoutExpired(p.args, timeout)
+
+def _wait_polling(fn):
+    """Jalankan fn (mis. panggilan HTTP) di thread; sambil menunggu, /stop dicek. Bila diminta, Stopped dilempar."""
+    box = {}
+    def run():
+        try:
+            box["r"] = fn()
+        except BaseException as e:
+            box["e"] = e
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    while th.is_alive():
+        th.join(0.5)
+        _poll_telegram_stop()
+        if STOP.is_set():
+            STOP.clear()
+            raise Stopped()        # thread lama dibiarkan selesai sendiri; hasilnya dibuang
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
 
 def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude=None, images=None):
     global CURRENT_CALL
