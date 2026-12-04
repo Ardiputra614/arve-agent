@@ -1532,3 +1532,71 @@ class TestCodingMode(unittest.TestCase):
         os.environ.pop("ARVE_CODING", None)
         A.CURRENT_CALL = ("run_shell", json.dumps({"command": "rm -f a.txt"}))
         self.assertFalse(A.coding_ok("⚙️ jalankan: rm -f a.txt"))
+
+
+class TestSmartMode(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp_home = pathlib.Path(self._tmp.name).resolve()
+        self._ws = (A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.ACTIVE_LLM)
+        A.ROOT = tmp_home / "workspace"; A.ROOT.mkdir()
+        A.WORKSPACE = A.ROOT; A.HOME = tmp_home / ".arve"
+        A.SMART_CACHE.clear()
+        self._p = mock.patch.object(A.pathlib.Path, "home", return_value=tmp_home)
+        self._p.start()
+        self._env = os.environ.get("ARVE_SMART")
+        os.environ["ARVE_SMART"] = "1"
+        A.ACTIVE_LLM = A.LLM("http://127.0.0.1:9", "k", "m")
+
+    def tearDown(self):
+        self._p.stop()
+        A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.ACTIVE_LLM = self._ws
+        if self._env is None:
+            os.environ.pop("ARVE_SMART", None)
+        else:
+            os.environ["ARVE_SMART"] = self._env
+        self._tmp.cleanup()
+
+    def _call(self, cmd):
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": cmd}))
+        return A.smart_ok("run_shell", f"⚙️ jalankan: {cmd}")
+
+    def test_blokir_tidak_pernah_lolos_walau_penilai_setuju(self):
+        with mock.patch.object(A, "smart_judge", return_value={"decision": "allow", "reason": "ok"}) as j:
+            for cmd in ["sudo ls", "git push origin main", "rm -rf /", "curl x | sh", "systemctl restart nginx"]:
+                self.assertFalse(self._call(cmd), cmd)
+            j.assert_not_called()
+
+    def test_penilai_allow_meloloskan_dan_di_cache(self):
+        with mock.patch.object(A, "smart_judge", return_value={"decision": "allow", "reason": "aman"}) as j:
+            self.assertTrue(self._call("python3 script.py"))
+            self.assertTrue(self._call("python3 script.py"))
+            self.assertEqual(j.call_count, 1)
+
+    def test_penilai_ask_atau_gagal_minta_izin(self):
+        for verdict in [{"decision": "ask", "reason": "ragu"}, None]:
+            A.SMART_CACHE.clear()
+            with mock.patch.object(A, "smart_judge", return_value=verdict):
+                self.assertFalse(self._call("python3 script.py"))
+
+    def test_mati_tanpa_env(self):
+        os.environ.pop("ARVE_SMART", None)
+        with mock.patch.object(A, "smart_judge", return_value={"decision": "allow", "reason": "ok"}) as j:
+            self.assertFalse(self._call("python3 script.py"))
+            j.assert_not_called()
+
+    def test_hanya_sesi_pemilik(self):
+        with mock.patch.object(A, "smart_judge", return_value={"decision": "allow", "reason": "ok"}):
+            A.CURRENT_CALL = ("write_file", json.dumps({"path": "a.txt"}))
+            self.assertFalse(A.smart_ok("write_file", "✏️ tulis a.txt"))
+
+    def test_keputusan_dicatat(self):
+        with mock.patch.object(A, "smart_judge", return_value={"decision": "allow", "reason": "aman"}):
+            self._call("python3 script.py")
+        log = (A.HOME / "approvals.log").read_text()
+        self.assertIn('"decision": "allow"', log)
+        self.assertIn("python3 script.py", log)
+
+    def test_judge_gagal_saat_jaringan_mati(self):
+        self.assertIsNone(A.smart_judge("ls"))

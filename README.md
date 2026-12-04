@@ -718,6 +718,7 @@ sudo ARVE_FULL_ACCESS=1 bash install.sh      # atau tanpa sudo: ARVE_FULL_ACCESS
 - Secara bawaan tidak ada mode tanpa izin: setiap tulis/edit/shell di luar folder kerja minta izin (`⚠ DI LUAR HOME AGENT`). Tugas terjadwal & mode perusahaan tidak pernah disetujui otomatis.
 - Opsi tanpa tanya izin untuk sesi pemilik: `arve access all` (`ARVE_AUTO_ALL=1`). Ini melewati semua izin, kecuali batas yang tetap berlaku (`.env`, kunci, `/root`, `~/.arve`, dan folder terlarang). Pakai hanya kalau kamu siap dengan akibatnya.
 - Mode coding (`arve access coding`, `ARVE_CODING=1`): aksi di dalam workspace (tulis, edit, shell, git kecuali push) jalan tanpa tanya; di luar workspace tetap minta izin, `git push` selalu minta izin.
+- Mode smart (`arve access smart`, `ARVE_SMART=1`): perintah shell yang kena pola berbahaya dinilai model kecil. Daftar blokir tetap (`rm -rf /`, `sudo`, `git push`, `systemctl`, pipe ke shell, dan lainnya) tidak pernah diloloskan penilai. Jika penilai gagal atau tidak jelas, perintah tetap ditanya. Setiap keputusan dicatat di `~/.arve/approvals.log`.
 - Folder yang selalu ditanya walau mode tanpa izin aktif: `arve access ask /path/folder` (`ARVE_ASK_PATHS`). Hapus semua dengan `arve access ask clear`.
 - Mematikan: hapus `ARVE_FULL_ACCESS=1` dari `.env` lalu `sudo arve update` (kembali ke user khusus `arve` hanya bila dipasang ulang tanpa `ARVE_FULL_ACCESS`).
 - Risiko: semua yang bisa dirusak user itu bisa dirusak agent (dengan izinmu). Di VPS produksi lebih aman memakai `ARVE_WORKSPACES` per proyek.
