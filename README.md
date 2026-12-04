@@ -450,6 +450,39 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 ---
 
+### GitHub: git, skill privat, dan MCP
+
+Satu login GitHub dipakai untuk tiga keperluan: `git clone/pull/push` oleh agent, skill dari repo privat, dan server MCP GitHub. Setup dilakukan **sekali dari terminal VPS** (bukan dari agent), karena login `gh` itu interaktif.
+
+**1. Login `gh` (sebagai user agent, mis. `ardiputra`)**
+```bash
+gh auth login          # GitHub.com → HTTPS → Login with a web browser; masukkan kode di github.com/login/device
+gh auth setup-git      # git memakai login gh untuk HTTPS
+gh auth status         # harus menampilkan akun kamu
+```
+
+**2. Token untuk skill privat dan MCP**
+Skill dari GitHub dan MCP memerlukan token di `.env`. Ambil dari `gh` tanpa menampilkannya di chat:
+```bash
+arve config           # tambahkan baris: GITHUB_TOKEN=<hasil `gh auth token`>, simpan
+arve restart
+```
+
+**3. Sambungkan MCP GitHub** (di Telegram atau terminal ARVE):
+```
+/mcp add github https://api.githubcopilot.com/mcp/ <token>
+```
+Lihat `/mcp` untuk memastikan status "tersambung".
+
+**Cek hasilnya:**
+- `git ls-remote https://github.com/OWNER/REPO` dari VPS harus menampilkan daftar referensi, tanpa minta password.
+- `/skill install owner/repo` untuk repo privat harus berhasil.
+
+**Catatan keamanan:**
+- Token `gh` punya izin sesuai akun kamu. Untuk agent yang lebih terbatas, buat fine-grained PAT hanya untuk repo tertentu, lalu pakai token itu di `GITHUB_TOKEN` dan di `/mcp add`.
+- `git push` tetap minta izin kecuali `ARVE_AUTO_ALL` aktif (lihat bagian 14).
+- Jangan menulis token di chat, di README, atau di commit. Token di `.env` dan `~/.config/gh` hanya bisa dibaca user agent.
+
 ## 10. Hemat token
 
 Sudah otomatis:
