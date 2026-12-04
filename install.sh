@@ -354,6 +354,9 @@ case "\$1" in
         set_kv ARVE_FULL_ACCESS 0 && set_kv ARVE_AUTO 0
         echo "✓ kembali ke mode aman (hanya folder kerja; setiap edit/perintah ditanya)"
         set -- reinstall;;
+      smart)
+        v=1; [ "\$2" = "off" ] && v=0
+        set_kv ARVE_SMART "\$v"; echo "✓ ARVE_SMART=\$v (perintah berisiko dinilai model; daftar blokir tetap)"; set -- restart;;
       coding)
         v=1; [ "\$2" = "off" ] && v=0
         set_kv ARVE_CODING "\$v"; echo "✓ ARVE_CODING=\$v (workspace tanpa tanya; git push tetap tanya)"; set -- restart;;
@@ -400,6 +403,7 @@ case "\$1" in
   arve access add /path [ro]    izinkan folder lain (ro = baca-saja)
   arve access remove /path      cabut izin folder
   arve access coding [off]      workspace tanpa tanya (ARVE_CODING); git push tetap tanya
+  arve access smart [off]      perintah shell berisiko dinilai model; blokir tetap berlaku (ARVE_SMART)
   arve access all [off]        semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL)
   arve access ask /path        folder ini selalu ditanya · ask clear hapus daftar
 HELP
