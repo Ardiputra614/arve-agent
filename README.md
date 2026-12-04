@@ -531,14 +531,27 @@ sudo systemctl restart arve-agent
 - **Teruji otomatis:** backup dan restore diuji di CI.
 - **Backup rutin:** contoh crontab root, `0 3 * * * sudo -u arve -H arve --backup /home/arve/backup-$(date +\%u).tgz` (menyimpan 7 hari).
 
-**Uninstall:**
+**Uninstall.** Pilih sesuai cara kamu memasang. Kalau tidak yakin, jalankan dua-duanya; perintah yang tidak cocok hanya memberi pesan "does not exist" dan aman diabaikan.
+
+*Pemasangan sebagai user biasa (default, tanpa sudo):*
 ```bash
-sudo systemctl disable --now arve-agent; sudo rm -f /etc/systemd/system/arve-agent.service
-sudo rm -rf /opt/arve-agent; sudo userdel -r arve      # kalau dipasang sebagai root (hapus juga data /home/arve)
-systemctl --user disable --now arve-agent 2>/dev/null; rm -f ~/.config/systemd/user/arve-agent.service
-rm -rf ~/arve-agent /usr/local/bin/arve ~/.local/bin/arve
-# hapus data & konfigurasi juga (permanen):  rm -rf ~/.arve
+systemctl --user disable --now arve-agent 2>/dev/null
+rm -f ~/.config/systemd/user/arve-agent.service
+systemctl --user daemon-reload 2>/dev/null
+rm -rf ~/arve-agent ~/.arve-src ~/.local/bin/arve
+rm -rf ~/.arve          # data & konfigurasi (permanen): memori, log, .env, workspace
 ```
+
+*Pemasangan sistem (dengan sudo, user khusus `arve`):*
+```bash
+sudo systemctl disable --now arve-agent
+sudo rm -f /etc/systemd/system/arve-agent.service /etc/systemd/system/arve-update.path /etc/systemd/system/arve-update.service
+sudo systemctl daemon-reload
+sudo rm -rf /opt/arve-agent /usr/local/bin/arve
+sudo userdel -r arve 2>/dev/null   # hanya bila kamu juga mau menghapus user dan datanya
+```
+
+Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus menunjukkan "not found" atau tidak ada output.
 
 ---
 
