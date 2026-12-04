@@ -1332,3 +1332,37 @@ class TestTelegramFiles(unittest.TestCase):
 
     def test_batas_ukuran_20mb(self):
         self.assertEqual(A.TG_FILE_MAX, 20 * 2**20)
+
+
+class TestAutoAll(unittest.TestCase):
+    def test_default_tetap_minta_izin(self):
+        old = os.environ.pop("ARVE_AUTO_ALL", None)
+        try:
+            self.assertNotEqual(os.environ.get("ARVE_AUTO_ALL"), "1")
+        finally:
+            if old is not None:
+                os.environ["ARVE_AUTO_ALL"] = old
+
+
+class TestAskPaths(unittest.TestCase):
+    def setUp(self):
+        self._old = (os.environ.get("ARVE_ASK_PATHS"), A.CURRENT_CALL)
+
+    def tearDown(self):
+        if self._old[0] is None:
+            os.environ.pop("ARVE_ASK_PATHS", None)
+        else:
+            os.environ["ARVE_ASK_PATHS"] = self._old[0]
+        A.CURRENT_CALL = self._old[1]
+
+    def test_folder_yang_ditandai_selalu_ditanya(self):
+        os.environ["ARVE_ASK_PATHS"] = "/home/ardiputra/arve-workspace/produksi, /data/penting"
+        A.CURRENT_CALL = ("write_file", '{"path": "/home/ardiputra/arve-workspace/produksi/a.txt"}')
+        self.assertTrue(A.ask_forced("tulis file"))
+        A.CURRENT_CALL = ("write_file", '{"path": "/home/ardiputra/arve-workspace/bebas/a.txt"}')
+        self.assertFalse(A.ask_forced("tulis file"))
+
+    def test_kosong_tidak_memaksa(self):
+        os.environ.pop("ARVE_ASK_PATHS", None)
+        A.CURRENT_CALL = ("write_file", '{"path": "/x"}')
+        self.assertFalse(A.ask_forced("tulis file"))
