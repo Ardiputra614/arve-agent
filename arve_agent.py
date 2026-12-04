@@ -426,15 +426,29 @@ def mark_auto():
     LAST_AUTO = True
     return True
 
+def ask_forced(what):
+    """ARVE_ASK_PATHS: folder yang selalu minta izin (dipisah koma/titik dua), walau mode otomatis aktif."""
+    raw = os.environ.get("ARVE_ASK_PATHS", "")
+    paths = [x.strip().rstrip("/") for x in re.split(r"[,:]", raw) if x.strip()]
+    if not paths:
+        return False
+    args = (CURRENT_CALL or ("", ""))[1] or ""
+    text = f"{what}\n{args}"
+    return any(p and p in text for p in paths)
+
 def _confirm(what):
     global LAST_AUTO
     LAST_AUTO = False
-    if AUTO_YES:
+    if AUTO_YES and not ask_forced(what):
         return True
     name = (CURRENT_CALL or ("", ""))[0]
-    if name in GRANT_TOOLS and grant_active() and not risky(what):
+    if name in GRANT_TOOLS and grant_active() and not risky(what) and not ask_forced(what):
         return True
     if _auto_ok(name, what) and not isinstance(UI, (JobUI, CompanyUI, SubUI)):   # hanya sesi dengan pemilik
+        return True
+    if (os.environ.get("ARVE_AUTO_ALL") == "1" and not ask_forced(what)
+            and not isinstance(UI, (JobUI, CompanyUI, SubUI))):
+        # opsi 'seperti Hermes': sesi pemilik menyetujui semua aksi. Batas path (DENY, rahasia, /root) tetap berlaku
         return True
     return UI.confirm(f"{what}\n📁 {ROOT}")
 
@@ -445,7 +459,7 @@ def auto_mode():
 
 def _auto_ok(name, what):
     """Boleh disetujui otomatis oleh ARVE_AUTO? (bukan untuk tugas terjadwal/perusahaan: itu punya aturan sendiri)"""
-    if not auto_mode() or risky(what):
+    if not auto_mode() or risky(what) or ask_forced(what):
         return False
     if name in GRANT_TOOLS:
         return True
