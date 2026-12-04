@@ -424,7 +424,7 @@ ARVE AGENT — perintah
   arve access           atur akses (full / normal / auto / add / remove) dalam satu perintah
   arve skill add URL    pasang skill dari GitHub (owner/repo atau link folder) · update · remove · list
   arve mcp add N URL [TOKEN]   sambungkan server MCP baru · remove · off/on · list
-  arve connect github [device]  login GitHub (browser; device di server tanpa layar)
+  arve connect github          login GitHub: buka github.com/login/device dan masukkan kode
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
   arve version          versi terpasang
@@ -472,7 +472,7 @@ HELP
   doctor) shift; set -- --doctor "\$@";;
   skill|skills) shift; if [ \$# -eq 0 ]; then set -- --skill list; else set -- --skill "\$@"; fi;;
   mcp) shift; if [ \$# -eq 0 ]; then set -- --mcp list; else set -- --mcp "\$@"; fi;;
-  connect) shift; if [ "\${1:-}" = github ]; then shift; fi; set -- --connect-github "\$@";;
+  connect) shift; if [ "\${1:-}" = github ]; then shift; fi; set -- --connect-github;;
   backup) shift; set -- --backup "\$@";;
   restore) shift; set -- --restore "\$@";;
   version) set -- --version;;
