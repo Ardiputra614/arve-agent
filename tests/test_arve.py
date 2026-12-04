@@ -1366,3 +1366,38 @@ class TestAskPaths(unittest.TestCase):
         os.environ.pop("ARVE_ASK_PATHS", None)
         A.CURRENT_CALL = ("write_file", '{"path": "/x"}')
         self.assertFalse(A.ask_forced("tulis file"))
+
+
+class TestStopResponsive(unittest.TestCase):
+    def test_stop_hentikan_proses_shell(self):
+        p = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        t = threading.Timer(0.7, A.STOP.set)
+        t.start()
+        t0 = time.time()
+        try:
+            with self.assertRaises(A.Stopped):
+                A._wait_proc(p, 60)
+        finally:
+            t.cancel()
+            p.wait()
+        self.assertLess(time.time() - t0, 15)
+        self.assertFalse(A.STOP.is_set())
+
+    def test_stop_lepas_panggilan_model(self):
+        ev = threading.Event()
+        t = threading.Timer(0.7, A.STOP.set)
+        t.start()
+        t0 = time.time()
+        try:
+            with self.assertRaises(A.Stopped):
+                A._wait_polling(lambda: ev.wait(30))
+        finally:
+            t.cancel()
+            ev.set()
+        self.assertLess(time.time() - t0, 15)
+        self.assertFalse(A.STOP.is_set())
+
+    def test_wait_polling_kembalikan_hasil(self):
+        self.assertEqual(A._wait_polling(lambda: 42), 42)
+        with self.assertRaises(ValueError):
+            A._wait_polling(lambda: (_ for _ in ()).throw(ValueError("x")))
