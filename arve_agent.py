@@ -436,10 +436,33 @@ def ask_forced(what):
     text = f"{what}\n{args}"
     return any(p and p in text for p in paths)
 
+def coding_ok(what):
+    """ARVE_CODING=1: sesi pemilik boleh semua aksi di dalam workspace, kecuali 'git push' dan folder yang dipaksa tanya."""
+    if os.environ.get("ARVE_CODING") != "1" or isinstance(UI, (JobUI, CompanyUI, SubUI)):
+        return False
+    if risky(what) or ask_forced(what):
+        return False
+    if re.search(r"\bgit\s+push\b", what or ""):
+        return False
+    args = (CURRENT_CALL or ("", ""))[1] or ""
+    try:
+        a = json.loads(args) if args.strip().startswith("{") else {}
+    except ValueError:
+        a = {}
+    target = a.get("path")
+    if target:
+        full = os.path.realpath(target if os.path.isabs(target) else os.path.join(str(ROOT), target))
+        root = os.path.realpath(str(ROOT))
+        if full != root and not full.startswith(root + os.sep):
+            return False
+    return True
+
 def _confirm(what):
     global LAST_AUTO
     LAST_AUTO = False
     if AUTO_YES and not ask_forced(what):
+        return True
+    if coding_ok(what):
         return True
     name = (CURRENT_CALL or ("", ""))[0]
     if name in GRANT_TOOLS and grant_active() and not risky(what) and not ask_forced(what):
