@@ -717,6 +717,7 @@ sudo ARVE_FULL_ACCESS=1 bash install.sh      # atau tanpa sudo: ARVE_FULL_ACCESS
 - Tetap dilindungi: `.env`/kunci/kredensial, data agent (`~/.arve`), folder program, `.git/`.
 - Secara bawaan tidak ada mode tanpa izin: setiap tulis/edit/shell di luar folder kerja minta izin (`⚠ DI LUAR HOME AGENT`). Tugas terjadwal & mode perusahaan tidak pernah disetujui otomatis.
 - Opsi tanpa tanya izin untuk sesi pemilik: `arve access all` (`ARVE_AUTO_ALL=1`). Ini melewati semua izin, kecuali batas yang tetap berlaku (`.env`, kunci, `/root`, `~/.arve`, dan folder terlarang). Pakai hanya kalau kamu siap dengan akibatnya.
+- Mode coding (`arve access coding`, `ARVE_CODING=1`): aksi di dalam workspace (tulis, edit, shell, git kecuali push) jalan tanpa tanya; di luar workspace tetap minta izin, `git push` selalu minta izin.
 - Folder yang selalu ditanya walau mode tanpa izin aktif: `arve access ask /path/folder` (`ARVE_ASK_PATHS`). Hapus semua dengan `arve access ask clear`.
 - Mematikan: hapus `ARVE_FULL_ACCESS=1` dari `.env` lalu `sudo arve update` (kembali ke user khusus `arve` hanya bila dipasang ulang tanpa `ARVE_FULL_ACCESS`).
 - Risiko: semua yang bisa dirusak user itu bisa dirusak agent (dengan izinmu). Di VPS produksi lebih aman memakai `ARVE_WORKSPACES` per proyek.
@@ -730,6 +731,8 @@ Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke 
 ```bash
 arve access auto          # edit di home & perintah aman tanpa tanya
 arve access all           # semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL=1)
+arve access coding        # workspace tanpa tanya; git push tetap tanya (ARVE_CODING=1)
+arve access coding off    # kembali minta izin
 arve access all off       # kembali minta izin
 arve access ask /path    # folder ini selalu ditanya
 arve access ask clear    # hapus daftar folder yang selalu ditanya

@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import urllib.error
 import urllib.request
 
@@ -1485,3 +1486,49 @@ class TestGithubConnect(unittest.TestCase):
         self.assertNotIn("client_secret", calls[0][1])
         envtext = (pathlib.Path(self._tmp.name) / ".env").read_text()
         self.assertIn("GITHUB_TOKEN=gho_testtoken123", envtext)
+
+
+class TestCodingMode(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self._root = A.ROOT
+        self._old = (os.environ.get("ARVE_CODING"), A.CURRENT_CALL)
+        self._home = A.HOME
+        self._ws = A.WORKSPACE
+        tmp_home = pathlib.Path(self._tmp.name).resolve()
+        A.ROOT = tmp_home / "workspace"
+        A.ROOT.mkdir(exist_ok=True)
+        A.WORKSPACE = A.ROOT
+        self._patch = mock.patch.object(A.pathlib.Path, "home", return_value=tmp_home)
+        self._patch.start()
+        os.environ["ARVE_CODING"] = "1"
+
+    def tearDown(self):
+        self._patch.stop()
+        A.ROOT = self._root
+        A.WORKSPACE = self._ws
+        A.HOME = self._home
+        if self._old[0] is None:
+            os.environ.pop("ARVE_CODING", None)
+        else:
+            os.environ["ARVE_CODING"] = self._old[0]
+        A.CURRENT_CALL = self._old[1]
+        self._tmp.cleanup()
+
+    def test_di_workspace_otomatis(self):
+        A.CURRENT_CALL = ("write_file", json.dumps({"path": "proyek/a.py"}))
+        self.assertTrue(A.coding_ok("✏️ tulis proyek/a.py"))
+
+    def test_di_luar_workspace_tetap_tanya(self):
+        A.CURRENT_CALL = ("write_file", json.dumps({"path": "/etc/passwd"}))
+        self.assertFalse(A.coding_ok("✏️ tulis /etc/passwd"))
+
+    def test_git_push_tetap_tanya(self):
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": "git push origin main"}))
+        self.assertFalse(A.coding_ok("⚙️ jalankan: git push origin main"))
+
+    def test_mati_tanpa_env(self):
+        os.environ.pop("ARVE_CODING", None)
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": "rm -f a.txt"}))
+        self.assertFalse(A.coding_ok("⚙️ jalankan: rm -f a.txt"))
