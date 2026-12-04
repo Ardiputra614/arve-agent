@@ -1665,6 +1665,7 @@ def _mcp_file_save(data):
 # GitHub login (seperti 'Connect' di claude.ai). Client ID publik: bukan rahasia; client secret TIDAK dipakai.
 GITHUB_CLIENT_ID_DEFAULT = "Ov23lin5MI5XrZb056fn"
 GITHUB_SCOPE = "repo read:user"
+GITHUB_CALLBACK_PORT = 8765     # OAuth App -> Authorization callback URL: http://localhost:8765/callback
 
 def github_client_id():
     return os.environ.get("GITHUB_CLIENT_ID") or GITHUB_CLIENT_ID_DEFAULT
@@ -1720,8 +1721,9 @@ def github_browser_login(client_id):
             self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers()
             self.wfile.write("<p>Selesai. Kamu bisa kembali ke terminal ARVE.</p>".encode())
         def log_message(self, *a): pass
-    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-    redirect = f"http://localhost:{srv.server_port}/callback"
+    port = int(os.environ.get("ARVE_GITHUB_PORT") or GITHUB_CALLBACK_PORT)
+    srv = http.server.HTTPServer(("127.0.0.1", port), H)     # port tetap: harus sama dengan callback di OAuth App
+    redirect = f"http://localhost:{port}/callback"
     url = "https://github.com/login/oauth/authorize?" + urllib.parse.urlencode({
         "client_id": client_id, "redirect_uri": redirect, "scope": GITHUB_SCOPE, "state": state,
         "code_challenge": challenge, "code_challenge_method": "S256"})
