@@ -1,6 +1,6 @@
 # Rancangan: satu pengaturan persetujuan untuk ARVE
 
-Status: usulan (belum diimplementasikan). Dibuat setelah banyak variabel persetujuan saling bertabrakan.
+Status: disetujui dengan keputusan di bagian "Keputusan". Implementasi di `feat/approval-modes`. Dibuat setelah banyak variabel persetujuan saling bertabrakan.
 
 ## Masalah sekarang
 
@@ -73,7 +73,13 @@ Yang wajib lolos:
 - sesi jadwal, perusahaan, dan sub-agent tidak pernah dapat persetujuan otomatis
 - migrasi variabel lama menghasilkan mode yang sama dengan sebelumnya
 
-## Pertanyaan terbuka
+## Keputusan
+
+1. `git push` di mode `all`: default tetap tanya. Bisa dibuka dengan opt-in eksplisit `ARVE_ALLOW_PUSH=1`.
+2. Instalasi paket (`npm install`, `pip install`) di `coding`: tetap tanya. Pertanyaan menampilkan perintah lengkap dan keterangan bahwa perintah butuh jaringan.
+3. Nama final: `ARVE_APPROVAL`. `ARVE_AUTO_ALL` dibaca sebagai alias `all` selama satu rilis.
+
+## Pertanyaan terbuka (sudah dijawab, dipertahankan untuk riwayat)
 
 1. `git push` di mode `all`: tetap tanya (usulan) atau ikut lolos?
 2. Instalasi paket (`npm install`, `pip install`) di `coding`: lolos otomatis, atau tanya karena butuh jaringan?
