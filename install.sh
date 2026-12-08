@@ -357,6 +357,9 @@ case "\$1" in
       smart)
         v=1; [ "\$2" = "off" ] && v=0
         set_kv ARVE_SMART "\$v"; echo "✓ ARVE_SMART=\$v (perintah berisiko dinilai model; daftar blokir tetap)"; set -- restart;;
+      mode)
+        case "\$2" in manual|auto|coding|smart|all) ;; *) echo "pakai: arve access mode manual|auto|coding|smart|all"; exit 1;; esac
+        set_kv ARVE_APPROVAL "\$2"; echo "✓ ARVE_APPROVAL=\$2"; set -- restart;;
       coding)
         v=1; [ "\$2" = "off" ] && v=0
         set_kv ARVE_CODING "\$v"; echo "✓ ARVE_CODING=\$v (workspace tanpa tanya; git push tetap tanya)"; set -- restart;;
@@ -402,6 +405,7 @@ case "\$1" in
   arve access auto [off]        hanya mode otomatis (edit di home tanpa izin, ada /undo)
   arve access add /path [ro]    izinkan folder lain (ro = baca-saja)
   arve access remove /path      cabut izin folder
+  arve access mode <nama>      satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
   arve access coding [off]      workspace tanpa tanya (ARVE_CODING); git push tetap tanya
   arve access smart [off]      perintah shell berisiko dinilai model; blokir tetap berlaku (ARVE_SMART)
   arve access all [off]        semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL)

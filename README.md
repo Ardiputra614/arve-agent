@@ -730,6 +730,7 @@ Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke 
 
 **Ringkasan perintah izin:**
 ```bash
+arve access mode coding    # satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
 arve access auto          # edit di home & perintah aman tanpa tanya
 arve access all           # semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL=1)
 arve access coding        # workspace tanpa tanya; git push tetap tanya (ARVE_CODING=1)

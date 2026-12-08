@@ -415,6 +415,59 @@ def grant_active():
     return GRANT["until"] > time.time() and GRANT["root"] == ROOT
 
 PROD_MARK = "⚠ DI LUAR HOME AGENT"
+APPROVAL_MODES = ("manual", "auto", "coding", "smart", "all")
+
+def approval_mode():
+    """Satu pengaturan seberapa sering agent boleh jalan tanpa tanya. ARVE_APPROVAL didahulukan;
+    variabel lama (ARVE_AUTO_ALL, ARVE_SMART, ARVE_CODING, ARVE_AUTO) dibaca sebagai cadangan."""
+    v = os.environ.get("ARVE_APPROVAL", "").strip().lower()
+    if v in APPROVAL_MODES:
+        return v
+    for flag, mode in (("ARVE_AUTO_ALL", "all"), ("ARVE_SMART", "smart"), ("ARVE_CODING", "coding"), ("ARVE_AUTO", "auto")):
+        if os.environ.get(flag) == "1":
+            return mode
+    return "manual"
+
+def _cmd_of_call():
+    try:
+        return json.loads((CURRENT_CALL or ("", "{}"))[1] or "{}").get("command", "") or ""
+    except ValueError:
+        return ""
+
+def hard_ask(name, what):
+    """Batas keras: selalu minta izin di mode apa pun (kecuali git push yang dibuka eksplisit di mode all)."""
+    if re.search(r"\bgit\s+push\b", what or "") and not (approval_mode() == "all" and os.environ.get("ARVE_ALLOW_PUSH") == "1"):
+        return True
+    if name == "run_shell" and smart_blocked(_cmd_of_call()):    # sudo, systemctl, pipe ke shell, dst.
+        return True
+    return ask_forced(what)
+
+def mode_allows(name, what):
+    """Keputusan mode aktif. Batas keras sudah dicek pemanggil."""
+    mode = approval_mode()
+    if mode == "all":
+        return True
+    if mode == "coding":
+        return coding_ok(what)
+    if mode == "auto":
+        return _auto_ok(name, what)
+    if mode == "smart":
+        return smart_ok(name, what)
+    return False
+
+def shell_outside_paths(argv):
+    """Path yang disebut perintah dan berada di luar home agent (heuristik: argumen yang tampak seperti path)."""
+    found = []
+    for a in argv[1:]:
+        if not a or a.startswith("-") or ("/" not in a and not a.startswith("~")):
+            continue
+        p = pathlib.Path(os.path.expanduser(a))
+        full = pathlib.Path(os.path.realpath(p if p.is_absolute() else pathlib.Path(str(ROOT)) / p))
+        if outside_home(full):
+            found.append(str(full))
+    if outside_home(ROOT):
+        found.append(str(ROOT))
+    return found
 LAST_AUTO = False     # True bila izin terakhir diberikan otomatis (jadwal/perusahaan), bukan oleh manusia
 
 def risky(what=""):
@@ -438,7 +491,7 @@ def ask_forced(what):
 
 def coding_ok(what):
     """ARVE_CODING=1: sesi pemilik boleh semua aksi di dalam workspace, kecuali 'git push' dan folder yang dipaksa tanya."""
-    if os.environ.get("ARVE_CODING") != "1" or isinstance(UI, (JobUI, CompanyUI, SubUI)):
+    if approval_mode() != "coding" or isinstance(UI, (JobUI, CompanyUI, SubUI)):
         return False
     if risky(what) or ask_forced(what):
         return False
@@ -462,25 +515,18 @@ def _confirm(what):
     LAST_AUTO = False
     if AUTO_YES and not ask_forced(what):
         return True
-    if coding_ok(what):
-        return True
     name = (CURRENT_CALL or ("", ""))[0]
+    if hard_ask(name, what):
+        return UI.confirm(f"{what}\n📁 {ROOT}")
     if name in GRANT_TOOLS and grant_active() and not risky(what) and not ask_forced(what):
         return True
-    if _auto_ok(name, what) and not isinstance(UI, (JobUI, CompanyUI, SubUI)):   # hanya sesi dengan pemilik
-        return True
-    if (os.environ.get("ARVE_AUTO_ALL") == "1" and not ask_forced(what)
-            and not isinstance(UI, (JobUI, CompanyUI, SubUI))):
-        # opsi 'seperti Hermes': sesi pemilik menyetujui semua aksi. Batas path (DENY, rahasia, /root) tetap berlaku
-        return True
-    if smart_ok(name, what):
+    if not isinstance(UI, (JobUI, CompanyUI, SubUI)) and mode_allows(name, what):   # tugas terjadwal/perusahaan/sub-agent: tidak pernah
         return True
     return UI.confirm(f"{what}\n📁 {ROOT}")
 
 def auto_mode():
-    """ARVE_AUTO=1: kerja tanpa banyak izin — edit di home langsung jalan (dengan cadangan & /undo),
-    perintah aman (tes/build/git commit) di sandbox langsung jalan. Produksi & perintah berisiko tetap ditanya."""
-    return os.environ.get("ARVE_AUTO") == "1"
+    """Mode auto: edit di home langsung jalan (dengan cadangan & /undo), perintah aman di sandbox langsung jalan."""
+    return approval_mode() == "auto"
 
 def _auto_ok(name, what):
     """Boleh disetujui otomatis oleh ARVE_AUTO? (bukan untuk tugas terjadwal/perusahaan: itu punya aturan sendiri)"""
@@ -902,11 +948,8 @@ def t_run_shell(command, timeout=120):
         # hanya membaca: tanpa izin, seperti read_file (ss perlu melihat jaringan host, tetap tanpa akses keluar)
         return run_argv(argv, argv[0] in HOST_NET_READ, timeout, readonly=True)
     box = "sandbox ✓" if sandbox_ok() else "TANPA sandbox ⚠"
-    prod = [str(r) for r in allowed_roots() if outside_home(r) and r not in readonly_roots()]
-    if full_access():
-        prod = ["semua folder yang bisa diakses user agent (ARVE_FULL_ACCESS)"]
-    where = (f"\n   {PROD_MARK}: perintah bisa mengubah {', '.join(prod)}"
-             if prod and (outside_home(ROOT) or not sandbox_ok() or full_access()) else "")
+    outside = shell_outside_paths(argv)
+    where = f"\n   {PROD_MARK}: perintah menyentuh {', '.join(outside)}" if outside else ""
     if not _confirm(f"⚙️ jalankan: {shlex.join(argv)}\n   {box} · jaringan: {'ya' if net else 'tidak'} · timeout {timeout}s" + where):
         return "Ditolak oleh pengguna."
     return run_argv(argv, net, timeout)
@@ -958,7 +1001,7 @@ def shell_auto_ok(command):
 # Daftar blokir tetap TIDAK PERNAH diloloskan penilai. Penilai gagal/timeout = minta izin (fail-closed).
 SMART_BLOCK = [
     r"\brm\s+-\w*[rf]\w*\s+/(\s|$)", r"\bmkfs", r"\bdd\b.*\bof=/dev", r"\b(shutdown|reboot|poweroff|halt)\b",
-    r"\|\s*(sh|bash|zsh)\b", r"\bchmod\b.*\b(777|666|-R)", r"\bgit\s+push\b", r"\bsudo\b", r"\bsu\s+-?\s*root\b",
+    r"\|\s*(sh|bash|zsh)\b", r"\bchmod\b.*\b(777|666|-R)", r"\bsudo\b", r"\bsu\s+-?\s*root\b",
     r"\bsystemctl\b", r"\bjournalctl\b", r"\bkill\s+-9", r"\bchown\b", r"\bcrontab\b", r"\bnc\s+-", r"\beval\b",
 ]
 SMART_PROMPT = ("Kamu penilai keamanan perintah shell. Jawab HANYA JSON: "
@@ -968,7 +1011,7 @@ SMART_PROMPT = ("Kamu penilai keamanan perintah shell. Jawab HANYA JSON: "
 SMART_CACHE = set()     # perintah persis yang sudah disetujui penilai dalam sesi ini
 
 def smart_mode():
-    return os.environ.get("ARVE_SMART") == "1"
+    return approval_mode() == "smart"
 
 def smart_blocked(cmd):
     return any(re.search(p, cmd) for p in SMART_BLOCK)
@@ -1006,7 +1049,7 @@ def smart_ok(name, what):
     """ARVE_SMART=1: perintah shell berisiko dinilai penilai. Hanya sesi pemilik; selain itu tetap minta izin."""
     if not smart_mode() or name != "run_shell" or isinstance(UI, (JobUI, CompanyUI, SubUI)):
         return False
-    if risky(what) or ask_forced(what):
+    if risky(what) or hard_ask(name, what):
         return False
     try:
         cmd = json.loads((CURRENT_CALL or ("", "{}"))[1] or "{}").get("command", "")
@@ -4670,7 +4713,7 @@ def check_update(force=False, timeout=4):
 def status_text(llm):
     lines = [f"**ARVE AGENT {VERSION}**", f"Model: `{llm.label}`", f"Folder kerja: `{ROOT}`",
              "Akses penuh: " + ("aktif" if full_access() else "tidak"),
-             "Mode otomatis (ARVE_AUTO): " + ("aktif" if auto_mode() else "tidak"),
+             "Mode persetujuan (ARVE_APPROVAL): " + approval_mode(),
              "Agent utama: " + ("CEO (perusahaan)" if ceo_main() else "agent biasa"),
              "Generator gambar: " + _image_status(),
              "Sandbox shell: " + ("aktif" if sandbox_ok() else "tidak")]
