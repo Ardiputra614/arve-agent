@@ -606,7 +606,8 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `fetch_url` "alamat internal diblokir" | disengaja (anti-SSRF); untuk server di jaringanmu sendiri set `ARVE_ALLOW_PRIVATE_FETCH=1` |
 | Divisi coding tidak bisa membuka repo di `/root/...` | pindahkan repo ke `/home/arve/` dan cantumkan di `ARVE_WORKSPACES` (lihat bagian 14) |
 | "Di luar workspace yang diizinkan" | disengaja; tambahkan folder ke `ARVE_WORKSPACES` (dipisah `:`) bila memang boleh |
-| "Program '…' tidak ada di allowlist" | disengaja; tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2` |
+| "Program '…' tidak ada di allowlist" | hanya kalau sandbox tidak aktif; dengan sandbox, program di luar daftar diminta izin. Tambah permanen lewat `ARVE_SHELL_ALLOW=prog1,prog2` |
+| "… adalah perintah bawaan shell" | `cd`, `export`, `source`, dll. tidak didukung. Pakai opsi program (`npm --prefix`, `make -C`) |
 | Doctor: "Sandbox shell TIDAK aktif" | `sudo apt install bubblewrap`. Di Ubuntu 24.04+ kalau `bwrap --ro-bind / / true` gagal karena AppArmor: `echo 'kernel.apparmor_restrict_unprivileged_userns=0' \| sudo tee /etc/sysctl.d/60-userns.conf && sudo sysctl --system` (pertimbangkan dampaknya di servermu) |
 | `systemctl --user` error "Failed to connect to bus" | jalankan install sebagai root, atau `sudo loginctl enable-linger $USER` lalu login ulang |
 | `arve: command not found` | `source ~/.bashrc`, atau pakai `python3 ~/arve-agent/arve_agent.py` |
@@ -647,7 +648,7 @@ Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandb
 - **File:** agent hanya bisa membaca dan menulis di workspace yang diizinkan.
   - Symlink yang keluar ditolak, termasuk symlink yang muncul setelah pengecekan (operasi file memakai `openat` + `O_NOFOLLOW`).
   - `.env`, kunci, kredensial, data agent (`~/.arve`), dan folder `.git/` dilindungi.
-- **Shell:** tanpa `shell=True`, hanya program di allowlist, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
+- **Shell:** tanpa `shell=True`, program di luar allowlist hanya bisa jalan di sandbox dan selalu diminta izin, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
   - Allowlist default: git, python/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, perintah file dasar, jq, tar/zip, **grep, find, sed, awk, curl, journalctl, ss, rsvg-convert**, dan info sistem **ps, free, df, du, uptime, uname, whoami, id, date, hostname, nproc, lscpu, lsblk, top, systemctl** (systemctl hanya melihat status). Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`. Akses penuh mengatur folder, bukan daftar program.
   - Opsi berbahaya diblokir: `find -exec/-delete/-fprint…`, `journalctl --vacuum…/--rotate`, `ss -K`; `sed` selalu dijalankan dengan `--sandbox` (tanpa `e`/`r`/`w`).
   - Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `grep`, `find`, `journalctl`, `ss`, `git status/log/diff/show`) tanpa izin, dijalankan baca-saja di sandbox. `curl`, `sed -i`, `awk`, dan lainnya tetap minta izin.
