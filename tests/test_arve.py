@@ -1600,3 +1600,81 @@ class TestSmartMode(unittest.TestCase):
 
     def test_judge_gagal_saat_jaringan_mati(self):
         self.assertIsNone(A.smart_judge("ls"))
+
+
+class TestApprovalModes(unittest.TestCase):
+    ENV = ("ARVE_APPROVAL", "ARVE_AUTO", "ARVE_CODING", "ARVE_SMART", "ARVE_AUTO_ALL", "ARVE_ALLOW_PUSH", "ARVE_FULL_ACCESS")
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp_home = pathlib.Path(self._tmp.name).resolve()
+        self._saved = {k: os.environ.get(k) for k in self.ENV}
+        for k in self.ENV:
+            os.environ.pop(k, None)
+        self._ws = (A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.UI)
+        A.ROOT = tmp_home / "workspace"; A.ROOT.mkdir()
+        A.WORKSPACE = A.ROOT; A.HOME = tmp_home / ".arve"
+        self._p = mock.patch.object(A.pathlib.Path, "home", return_value=tmp_home)
+        self._p.start()
+
+    def tearDown(self):
+        self._p.stop()
+        A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.UI = self._ws
+        for k, v in self._saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def _shell(self, cmd):
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": cmd}))
+        return f"⚙️ jalankan: {cmd}"
+
+    def test_approval_didahulukan_dari_variabel_lama(self):
+        os.environ["ARVE_AUTO_ALL"] = "1"
+        os.environ["ARVE_APPROVAL"] = "coding"
+        self.assertEqual(A.approval_mode(), "coding")
+
+    def test_variabel_lama_jadi_cadangan(self):
+        self.assertEqual(A.approval_mode(), "manual")
+        os.environ["ARVE_CODING"] = "1"
+        self.assertEqual(A.approval_mode(), "coding")
+        os.environ["ARVE_AUTO_ALL"] = "1"
+        self.assertEqual(A.approval_mode(), "all")
+
+    def test_akses_penuh_tidak_menandai_perintah_di_workspace(self):
+        os.environ["ARVE_APPROVAL"] = "coding"
+        os.environ["ARVE_FULL_ACCESS"] = "1"
+        what = self._shell("python3 script.py")
+        self.assertNotIn(A.PROD_MARK, what)
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": "python3 script.py"}))
+        self.assertTrue(A.coding_ok(what))
+
+    def test_perintah_menyebut_path_luar_home_tetap_ditandai(self):
+        self.assertEqual(A.shell_outside_paths(["cat", "/etc/hosts"]), ["/etc/hosts"])
+        self.assertEqual(A.shell_outside_paths(["ls", "-la"]), [])
+
+    def test_push_selalu_tanya_di_semua_mode(self):
+        os.environ["ARVE_APPROVAL"] = "all"
+        self.assertTrue(A.hard_ask("run_shell", self._shell("git push origin main")))
+
+    def test_push_bisa_dibuka_eksplisit_di_mode_all(self):
+        os.environ["ARVE_APPROVAL"] = "all"
+        os.environ["ARVE_ALLOW_PUSH"] = "1"
+        self.assertFalse(A.hard_ask("run_shell", self._shell("git push origin main")))
+        os.environ["ARVE_APPROVAL"] = "coding"
+        self.assertTrue(A.hard_ask("run_shell", self._shell("git push origin main")))
+
+    def test_sudo_dan_systemctl_tanya_di_mode_all(self):
+        os.environ["ARVE_APPROVAL"] = "all"
+        for cmd in ["sudo ls", "systemctl restart nginx"]:
+            self.assertTrue(A.hard_ask("run_shell", self._shell(cmd)), cmd)
+
+    def test_manual_tidak_pernah_otomatis(self):
+        self.assertFalse(A.mode_allows("run_shell", self._shell("python3 script.py")))
+
+    def test_mode_all_tanpa_batas_keras_otomatis(self):
+        os.environ["ARVE_APPROVAL"] = "all"
+        self.assertTrue(A.mode_allows("run_shell", self._shell("python3 script.py")))
