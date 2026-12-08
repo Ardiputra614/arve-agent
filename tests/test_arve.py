@@ -1678,3 +1678,38 @@ class TestApprovalModes(unittest.TestCase):
     def test_mode_all_tanpa_batas_keras_otomatis(self):
         os.environ["ARVE_APPROVAL"] = "all"
         self.assertTrue(A.mode_allows("run_shell", self._shell("python3 script.py")))
+
+
+class TestUnknownProgramAsk(unittest.TestCase):
+    def test_program_di_luar_allowlist_diterima_dengan_sandbox(self):
+        argv, net = A.parse_command("ruby script.rb", allow_unknown=True)
+        self.assertEqual(argv[0], "ruby")
+        self.assertFalse(A.program_known(argv))
+
+    def test_program_di_luar_allowlist_ditolak_tanpa_sandbox(self):
+        with self.assertRaises(PermissionError):
+            A.parse_command("ruby script.rb", allow_unknown=False)
+
+    def test_shell_builtin_tetap_ditolak(self):
+        for cmd in ["cd dashboard", "export A=1", "source x.sh"]:
+            with self.assertRaises(PermissionError, msg=cmd):
+                A.parse_command(cmd, allow_unknown=True)
+
+    def test_path_absolut_tetap_ditolak(self):
+        with self.assertRaises(PermissionError):
+            A.parse_command("/usr/bin/ruby x", allow_unknown=True)
+
+    def test_program_tak_dikenal_harus_lewat_izin(self):
+        asked = []
+        def fake_confirm(what):
+            asked.append(what)
+            return False
+        ui = mock.Mock(); ui.confirm.side_effect = fake_confirm
+        with mock.patch.object(A, "sandbox_ok", return_value=True), \
+             mock.patch.object(A, "UI", ui), \
+             mock.patch.object(A, "run_argv") as ra:
+            A.CURRENT_CALL = ("run_shell", json.dumps({"command": "ruby script.rb"}))
+            out = A.t_run_shell("ruby script.rb")
+        self.assertEqual(out, "Ditolak oleh pengguna.")
+        ra.assert_not_called()
+        self.assertIn("di luar allowlist", asked[0])

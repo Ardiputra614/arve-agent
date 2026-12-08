@@ -811,8 +811,16 @@ def sandbox_ok():
                 pass
     return _SANDBOX["ok"]
 
-def parse_command(command):
-    """Validasi perintah: allowlist program, tanpa operator shell, argumen path harus di workspace."""
+SHELL_BUILTINS = {"cd", "export", "source", ".", "eval", "exec", "alias", "set", "unset", "trap", "ulimit",
+                  "umask", "pushd", "popd", "bg", "fg", "jobs", "wait", "read", "hash"}
+
+def program_known(argv):
+    """Program ada di allowlist (atau ARVE_SHELL_ALLOW)?"""
+    return argv[0] in (SHELL_ALLOW | {x.strip() for x in os.environ.get("ARVE_SHELL_ALLOW", "").split(",") if x.strip()})
+
+def parse_command(command, allow_unknown=False):
+    """Validasi perintah: allowlist program, tanpa operator shell, argumen path harus di workspace.
+    allow_unknown=True (sandbox aktif): program di luar allowlist diizinkan, tetapi harus lewat izin (lihat t_run_shell)."""
     if SHELL_OPERATORS.search(command):
         raise PermissionError("Operator shell (; | & > < ` $( ) tidak didukung. Jalankan satu perintah per panggilan.")
     try:
@@ -821,8 +829,9 @@ def parse_command(command):
         raise PermissionError(f"Perintah tidak valid: {e}")
     if not argv:
         raise PermissionError("Perintah kosong.")
-    allow = SHELL_ALLOW | {x.strip() for x in os.environ.get("ARVE_SHELL_ALLOW", "").split(",") if x.strip()}
-    if argv[0] not in allow or "/" in argv[0]:
+    if argv[0] in SHELL_BUILTINS:
+        raise PermissionError(f"'{argv[0]}' adalah perintah bawaan shell. Pakai opsi program itu (mis. npm --prefix, make -C).")
+    if "/" in argv[0] or (not program_known(argv) and not allow_unknown):
         raise PermissionError(f"Program '{argv[0]}' tidak ada di allowlist (ARVE_SHELL_ALLOW untuk menambah).")
     for a in argv[1:]:
         if argv[0] == "git" and GIT_BAD.match(a):
@@ -941,15 +950,18 @@ def run_argv(argv, net, timeout=120, readonly=False):
 
 def t_run_shell(command, timeout=120):
     try:
-        argv, net = parse_command(command)
+        argv, net = parse_command(command, allow_unknown=sandbox_ok())
     except PermissionError as e:
         return f"DITOLAK: {e}"
-    if read_only_cmd(argv) and not net:
+    unknown = not program_known(argv)
+    if read_only_cmd(argv) and not net and not unknown:
         # hanya membaca: tanpa izin, seperti read_file (ss perlu melihat jaringan host, tetap tanpa akses keluar)
         return run_argv(argv, argv[0] in HOST_NET_READ, timeout, readonly=True)
     box = "sandbox ✓" if sandbox_ok() else "TANPA sandbox ⚠"
     outside = shell_outside_paths(argv)
     where = f"\n   {PROD_MARK}: perintah menyentuh {', '.join(outside)}" if outside else ""
+    if unknown:
+        where += f"\n   ⚠ program '{argv[0]}' di luar allowlist (dijalankan di sandbox, tanpa jaringan)"
     if not _confirm(f"⚙️ jalankan: {shlex.join(argv)}\n   {box} · jaringan: {'ya' if net else 'tidak'} · timeout {timeout}s" + where):
         return "Ditolak oleh pengguna."
     return run_argv(argv, net, timeout)
