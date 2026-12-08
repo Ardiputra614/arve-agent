@@ -35,7 +35,7 @@ Mode saling eksklusif. Tidak ada kombinasi.
 - folder di `ARVE_ASK_PATHS`
 - tugas terjadwal, mode perusahaan, dan sub-agent (tidak pernah dapat persetujuan otomatis)
 
-Catatan: `arve access all` tetap melewati batas keras kecuali `git push`? Usulan saya: tidak. `git push` selalu tanya walau mode `all` aktif, karena itu keputusan yang paling sulit dibatalkan. Ini perlu konfirmasi pengguna (lihat pertanyaan terbuka).
+Catatan: mode `all` tetap tidak melewati batas keras. Usulan: `git push` tetap ditanya walau mode `all` aktif, karena paling sulit dibatalkan. Ini perlu konfirmasi pengguna (lihat pertanyaan terbuka).
 
 ### Urutan keputusan di `_confirm`
 
