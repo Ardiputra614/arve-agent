@@ -3803,6 +3803,9 @@ class TelegramUI:
                {"text": "⏹ Stop", "callback_data": tag + ":s"}]
         if file_tool:   # izin sementara hanya untuk tool file, bukan shell/integrasi
             row.append({"text": "📁 File 10 mnt", "callback_data": tag + ":a"})
+        shell_sess = (CURRENT_CALL or ("",))[0] == "run_shell"
+        if shell_sess:  # 'sesi ini' untuk program shell (tombol 'stop' memakai 's', jadi pakai 'p')
+            row.append({"text": "🔁 Sesi ini", "callback_data": tag + ":p"})
         kb = {"inline_keyboard": [row]}
         m = self.bot.send(self.chat, f"❓ {what}", reply_markup=kb)
         self.status_id, self.lines = None, []
@@ -3816,14 +3819,21 @@ class TelegramUI:
                     if choice == "a" and not file_tool:
                         choice = "y"
                     label = {"y": "✅ diizinkan (aksi ini saja)", "n": "❌ ditolak", "a": "📁 diizinkan + file 10 menit",
-                             "s": "⏹ tugas dihentikan"}.get(choice, "❌ ditolak")
+                             "s": "⏹ tugas dihentikan", "p": "🔁 diizinkan untuk sesi ini"}.get(choice, "❌ ditolak")
+                    if choice == "p" and shell_sess:
+                        try:
+                            argv, _ = parse_command(_cmd_of_call(), allow_unknown=True)
+                            SESSION_OK.add(session_key(argv))
+                        except PermissionError:
+                            choice = "n"
+                            label = "❌ ditolak"
                     self.bot.call("editMessageText", chat_id=self.chat, message_id=m["message_id"],
                                   text=f"{what}\n→ {label}")
                     if choice == "a":
                         grant_files()
                     if choice == "s":
                         STOP.set()
-                    return choice in ("y", "a")
+                    return choice in ("y", "a", "p")
                 msg = u.get("message") or {}
                 if is_stop(msg.get("text")) and msg.get("from", {}).get("id") in self.allowed:
                     STOP.set()

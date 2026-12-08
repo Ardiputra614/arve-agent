@@ -1773,3 +1773,33 @@ class TestApprovalAuditSession(unittest.TestCase):
         self.assertEqual(A.approval_timeout(), 300)
         os.environ["ARVE_APPROVAL_TIMEOUT"] = "60"
         self.assertEqual(A.approval_timeout(), 60)
+
+
+class TestTelegramSessionButton(unittest.TestCase):
+    def setUp(self):
+        A.SESSION_OK.clear()
+
+    def tearDown(self):
+        A.SESSION_OK.clear()
+
+    def test_tombol_sesi_ini_mengizinkan_program_untuk_sesi(self):
+        import itertools
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": "npm run build"}))
+        sent = {}
+        bot = mock.Mock()
+        def send(chat, text, reply_markup=None):
+            sent["kb"] = reply_markup
+            return {"message_id": 1}
+        def updates(timeout=0):
+            tag = sent["kb"]["inline_keyboard"][0][-1]["callback_data"].split(":")[0]
+            return [{"callback_query": {"id": "q", "data": tag + ":p", "from": {"id": 7}}}]
+        bot.send.side_effect = send
+        bot.updates.side_effect = updates
+        bot.call.return_value = {}
+        ui = A.TelegramUI.__new__(A.TelegramUI)
+        ui.bot, ui.chat, ui.allowed, ui.status_id, ui.lines = bot, 1, {7}, None, []
+        clock = itertools.count(0, 1)
+        with mock.patch.object(A.time, "time", side_effect=lambda: float(next(clock))):
+            ok = ui.confirm("⚙️ jalankan: npm run build")
+        self.assertTrue(ok)
+        self.assertIn(("npm", "run"), A.SESSION_OK)
