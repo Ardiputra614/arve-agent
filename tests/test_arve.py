@@ -1713,3 +1713,63 @@ class TestUnknownProgramAsk(unittest.TestCase):
         self.assertEqual(out, "Ditolak oleh pengguna.")
         ra.assert_not_called()
         self.assertIn("di luar allowlist", asked[0])
+
+
+class TestApprovalAuditSession(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp_home = pathlib.Path(self._tmp.name).resolve()
+        self._ws = (A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.UI)
+        A.ROOT = tmp_home / "workspace"; A.ROOT.mkdir()
+        A.WORKSPACE = A.ROOT; A.HOME = tmp_home / ".arve"
+        self._p = mock.patch.object(A.pathlib.Path, "home", return_value=tmp_home)
+        self._p.start()
+        self._env = {k: os.environ.get(k) for k in ("ARVE_APPROVAL", "ARVE_APPROVAL_TIMEOUT")}
+        os.environ.pop("ARVE_APPROVAL", None)
+        A.SESSION_OK.clear()
+
+    def tearDown(self):
+        self._p.stop()
+        A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.UI = self._ws
+        A.SESSION_OK.clear()
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def _call(self, cmd):
+        A.CURRENT_CALL = ("run_shell", json.dumps({"command": cmd}))
+        return f"⚙️ jalankan: {cmd}"
+
+    def test_setiap_keputusan_dicatat(self):
+        os.environ["ARVE_APPROVAL"] = "all"
+        A.mode_allows  # warm
+        A._confirm(self._call("python3 script.py"))
+        log = (A.HOME / "approvals.log").read_text()
+        self.assertIn('"source": "mode all"', log)
+
+    def test_sesi_ini_berlaku_untuk_program_dan_subperintah(self):
+        A.SESSION_OK.add(("npm", "run"))
+        self.assertTrue(A.session_ok("run_shell", self._call("npm run build")))
+        self.assertFalse(A.session_ok("run_shell", self._call("npm install x")))
+
+    def test_batas_keras_tetap_tanya_walau_sesi_diizinkan(self):
+        A.SESSION_OK.add(("git", "push"))
+        ui = mock.Mock(); ui.confirm.return_value = False
+        A.UI = ui
+        self.assertFalse(A._confirm(self._call("git push origin main")))
+        ui.confirm.assert_called_once()
+
+    def test_timeout_dianggap_tolak(self):
+        ui = mock.Mock()
+        with mock.patch("select.select", return_value=([], [], [])):
+            self.assertIsNone(A.read_line_timeout("? ", 1))
+
+    def test_batas_waktu_default_dan_bisa_diubah(self):
+        os.environ.pop("ARVE_APPROVAL_TIMEOUT", None)
+        self.assertEqual(A.approval_timeout(), 300)
+        os.environ["ARVE_APPROVAL_TIMEOUT"] = "60"
+        self.assertEqual(A.approval_timeout(), 60)

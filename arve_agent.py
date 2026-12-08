@@ -510,19 +510,52 @@ def coding_ok(what):
             return False
     return True
 
+def approval_timeout():
+    """Batas menunggu jawaban izin (detik). Lewat batas = ditolak (default aman)."""
+    return max(10, _env_int("ARVE_APPROVAL_TIMEOUT", 300))
+
+SESSION_OK = set()     # izin 'sesi ini' untuk program shell (terminal): program + subperintah
+
+def session_key(argv):
+    return (argv[0], argv[1] if len(argv) > 1 and not argv[1].startswith("-") else None)
+
+def session_ok(name, what):
+    if name != "run_shell" or not SESSION_OK:
+        return False
+    try:
+        argv, _ = parse_command(_cmd_of_call(), allow_unknown=True)
+    except PermissionError:
+        return False
+    return session_key(argv) in SESSION_OK
+
+def audit(what, decision, source):
+    """Catat setiap keputusan izin ke ~/.arve/approvals.log (sumber: mode, batas keras, sesi, pengguna)."""
+    smart_log(what.split("\n")[0][:300], decision, source)
+
 def _confirm(what):
     global LAST_AUTO
     LAST_AUTO = False
-    if AUTO_YES and not ask_forced(what):
-        return True
     name = (CURRENT_CALL or ("", ""))[0]
+    if AUTO_YES and not ask_forced(what):
+        audit(what, "allow", "internal")
+        return True
     if hard_ask(name, what):
-        return UI.confirm(f"{what}\n📁 {ROOT}")
+        return _ask_user(what, name, "batas keras")
     if name in GRANT_TOOLS and grant_active() and not risky(what) and not ask_forced(what):
+        audit(what, "allow", "izin file sementara")
+        return True
+    if session_ok(name, what):
+        audit(what, "allow", "sesi ini")
         return True
     if not isinstance(UI, (JobUI, CompanyUI, SubUI)) and mode_allows(name, what):   # tugas terjadwal/perusahaan/sub-agent: tidak pernah
+        audit(what, "allow", f"mode {approval_mode()}")
         return True
-    return UI.confirm(f"{what}\n📁 {ROOT}")
+    return _ask_user(what, name, "pengguna")
+
+def _ask_user(what, name, why):
+    ok = UI.confirm(f"{what}\n📁 {ROOT}")
+    audit(what, "allow" if ok else "ask-deny", why if not ok else f"{why} (diizinkan)")
+    return ok
 
 def auto_mode():
     """Mode auto: edit di home langsung jalan (dengan cadangan & /undo), perintah aman di sandbox langsung jalan."""
@@ -650,14 +683,43 @@ class ConsoleUI:
     def send_file(self, path, caption=""): SPIN.stop(); print(green(f"  🖼  {path}") + (dim(f"  {caption[:80]}") if caption else ""))
     def confirm(self, what):
         SPIN.stop()
+        name = (CURRENT_CALL or ("",))[0]
+        shell_sess = name == "run_shell"
+        prompt = yellow(f"  ? {what}\n    izinkan? [y/N" + ("/f=file 10 mnt" if name in GRANT_TOOLS else "")
+                        + ("/s=sesi ini" if shell_sess else "") + "] ")
         try:
-            ans = input(yellow(f"  ? {what}\n    izinkan? [y/N" + ("/f=file 10 mnt" if (CURRENT_CALL or ("",))[0] in GRANT_TOOLS else "") + "] ")).strip().lower()
+            ans = read_line_timeout(prompt, approval_timeout())
         except EOFError:
             return False
-        if ans == "f" and (CURRENT_CALL or ("",))[0] in GRANT_TOOLS:
+        if ans is None:
+            print(dim(f"  ⏱ tidak dijawab {approval_timeout()} detik, dianggap ditolak"))
+            return False
+        ans = ans.strip().lower()
+        if ans == "f" and name in GRANT_TOOLS:
             print(dim("  " + grant_files()))
             return True
+        if ans == "s" and shell_sess:
+            try:
+                argv, _ = parse_command(_cmd_of_call(), allow_unknown=True)
+                SESSION_OK.add(session_key(argv))
+                print(dim(f"  ✓ '{session_key(argv)[0]}{' ' + session_key(argv)[1] if session_key(argv)[1] else ''}' diizinkan sampai sesi ini berakhir"))
+                return True
+            except PermissionError:
+                return False
         return ans in ("y", "ya", "yes")
+
+def read_line_timeout(prompt, seconds):
+    """input() dengan batas waktu. Mengembalikan None bila lewat batas. Tanpa TTY/select: tanpa batas."""
+    sys.stdout.write(prompt); sys.stdout.flush()
+    try:
+        import select
+        ready, _, _ = select.select([sys.stdin], [], [], seconds)
+    except (ImportError, OSError, ValueError):
+        return input()
+    if not ready:
+        print()
+        return None
+    return sys.stdin.readline()
 
 UI = ConsoleUI()
 
@@ -3744,7 +3806,7 @@ class TelegramUI:
         kb = {"inline_keyboard": [row]}
         m = self.bot.send(self.chat, f"❓ {what}", reply_markup=kb)
         self.status_id, self.lines = None, []
-        deadline = time.time() + 600
+        deadline = time.time() + approval_timeout()
         while time.time() < deadline:
             for u in self.bot.updates(timeout=20):
                 cq = u.get("callback_query")
@@ -4083,7 +4145,7 @@ class WebUI:
         c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None,
              "file": (CURRENT_CALL or ("",))[0] in GRANT_TOOLS}
         PANEL["confirm"] = c
-        answered = c["ev"].wait(900)
+        answered = c["ev"].wait(approval_timeout())
         PANEL["confirm"] = None
         if not answered:
             PANEL["log"].append({"r": "info", "t": "⏱ Tidak dijawab 15 menit, dianggap ditolak."})
