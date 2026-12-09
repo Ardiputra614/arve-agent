@@ -1,5 +1,35 @@
 # Changelog
 
+## Belum dirilis
+
+**Persetujuan & keamanan**
+- Satu pengaturan persetujuan `ARVE_APPROVAL` dengan lima mode: `manual` (default), `auto`, `coding`, `smart`, `all`. Ganti lewat `arve access mode <nama>`. Variabel lama (`ARVE_AUTO`, `ARVE_CODING`, `ARVE_SMART`, `ARVE_AUTO_ALL`) tetap dibaca sebagai cadangan.
+- Batas keras di semua mode: `git push` (kecuali `ARVE_ALLOW_PUSH=1` di mode `all`), `sudo`, `systemctl`, pola blokir, aksi di luar home, dan folder `ARVE_ASK_PATHS`. Tugas terjadwal, mode perusahaan, dan sub-agent tidak pernah mendapat izin otomatis.
+- Mode `coding`: semua aksi di dalam workspace jalan tanpa tanya, termasuk `git pull` dan shell. Instalasi paket tetap ditanya.
+- Mode `smart`: perintah shell dinilai model kecil. Daftar blokir tetap tidak bisa diloloskan penilai, dan penilai yang gagal atau ragu berarti minta izin.
+- `ARVE_FULL_ACCESS=1` hanya memperluas folder yang boleh dijangkau. Peringatan `⚠ DI LUAR HOME AGENT` kini hanya muncul untuk perintah yang benar-benar menyentuh path di luar home.
+- Izin "sesi ini": jawab `s` di terminal atau tekan 🔁 Sesi ini di Telegram untuk program shell tertentu (misalnya `npm run`).
+- Batas waktu jawaban izin: `ARVE_APPROVAL_TIMEOUT` (default 300 detik). Lewat batas = ditolak.
+- Setiap keputusan izin dicatat di `~/.arve/approvals.log`.
+- Program di luar allowlist diminta izin (hanya dengan sandbox aktif). Shell builtin seperti `cd` dan `export` tetap ditolak.
+- `ARVE_ALLOW_PUSH=1` membuka `git push` hanya di mode `all`.
+
+**GitHub**
+- `arve connect github` memakai device login. Tidak ada client secret yang disimpan.
+
+**Terminal & Telegram**
+- Spinner di terminal menampilkan status saat agent bekerja.
+- `/stop` langsung memutus perintah shell dan panggilan model.
+- Telegram menerima dokumen dan zip (dengan batas ukuran dan daftar ekstensi yang diblokir).
+
+**Installer & dokumentasi**
+- `arve access mode`, `arve access smart`, `arve access coding`, `arve access all`, dan `arve access ask` ditambahkan.
+- README bagian keamanan dan uninstall diperbarui.
+- Rancangan pengaturan persetujuan ada di `docs/design-approval-modes.md`.
+
+**Tes**
+- Matriks tes untuk setiap mode × skenario, dan tes untuk batas keras, izin sesi, batas waktu, serta program di luar allowlist.
+
 ## 1.16.0 — Sambungkan MCP baru dengan satu perintah
 
 - `/mcp add <nama> <url> [token]` (juga `header=<Nama-Header> <token>`), `/mcp remove`, `/mcp off|on`, `/mcp reload`, `/mcp` — di Telegram, terminal, dan `arve mcp …`. Token disimpan di `.env` sebagai `MCP_<NAMA>_TOKEN` (mcp.json hanya berisi `${…}`, izin 600), koneksi diuji langsung, URL harus https (http hanya untuk localhost), nama bawaan (buffer/composio) dilindungi, menghapus server ikut menghapus tokennya.
