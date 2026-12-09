@@ -480,7 +480,7 @@ Lihat `/mcp` untuk memastikan status "tersambung".
 
 **Catatan keamanan:**
 - Token `gh` punya izin sesuai akun kamu. Untuk agent yang lebih terbatas, buat fine-grained PAT hanya untuk repo tertentu, lalu pakai token itu di `GITHUB_TOKEN` dan di `/mcp add`.
-- `git push` tetap minta izin kecuali `ARVE_AUTO_ALL` aktif (lihat bagian 14).
+- `git push` selalu minta izin, kecuali `ARVE_ALLOW_PUSH=1` di mode `all` (lihat bagian 14).
 - Jangan menulis token di chat, di README, atau di commit. Token di `.env` dan `~/.config/gh` hanya bisa dibaca user agent.
 
 ## 10. Hemat token
@@ -717,9 +717,23 @@ sudo ARVE_FULL_ACCESS=1 bash install.sh      # atau tanpa sudo: ARVE_FULL_ACCESS
 - **Tidak pernah root:** `/root` tidak terlihat, `sudo`/setuid diblokir (`NoNewPrivileges`), `/etc`, `/usr`, `/boot` read-only, `/proc` `/sys` `/dev` `/run` diblokir. Mode ini otomatis mati bila agent berjalan sebagai root.
 - Tetap dilindungi: `.env`/kunci/kredensial, data agent (`~/.arve`), folder program, `.git/`.
 - Secara bawaan tidak ada mode tanpa izin: setiap tulis/edit/shell di luar folder kerja minta izin (`⚠ DI LUAR HOME AGENT`). Tugas terjadwal & mode perusahaan tidak pernah disetujui otomatis.
-- Opsi tanpa tanya izin untuk sesi pemilik: `arve access all` (`ARVE_AUTO_ALL=1`). Ini melewati semua izin, kecuali batas yang tetap berlaku (`.env`, kunci, `/root`, `~/.arve`, dan folder terlarang). Pakai hanya kalau kamu siap dengan akibatnya.
-- Mode coding (`arve access coding`, `ARVE_CODING=1`): aksi di dalam workspace (tulis, edit, shell, git kecuali push) jalan tanpa tanya; di luar workspace tetap minta izin, `git push` selalu minta izin.
-- Mode smart (`arve access smart`, `ARVE_SMART=1`): perintah shell yang kena pola berbahaya dinilai model kecil. Daftar blokir tetap (`rm -rf /`, `sudo`, `git push`, `systemctl`, pipe ke shell, dan lainnya) tidak pernah diloloskan penilai. Jika penilai gagal atau tidak jelas, perintah tetap ditanya. Setiap keputusan dicatat di `~/.arve/approvals.log`.
+**Satu pengaturan persetujuan: `ARVE_APPROVAL`** (`arve access mode <nama>`). Variabel lama (`ARVE_AUTO`, `ARVE_CODING`, `ARVE_SMART`, `ARVE_AUTO_ALL`) tetap dibaca sebagai cadangan, tapi `ARVE_APPROVAL` didahulukan.
+
+| mode | yang jalan tanpa tanya | tetap ditanya |
+|---|---|---|
+| `manual` (default) | hanya baca | semua tulis dan shell |
+| `auto` | edit di home, perintah aman (`git status`, `pytest`, dll.) | perintah lain, di luar home, install |
+| `coding` | semua aksi di dalam workspace, termasuk `git pull` dan shell | `git push`, install paket, di luar workspace |
+| `smart` | perintah shell yang dinilai model sebagai aman | sisanya, dan daftar blokir |
+| `all` | semua aksi sesi pemilik | `git push` (kecuali `ARVE_ALLOW_PUSH=1`), `sudo`, `systemctl`, di luar home, folder `ARVE_ASK_PATHS` |
+
+**Batas keras di semua mode:** file rahasia (`.env`, kunci, `~/.arve`), `/root`, folder terlarang, tugas terjadwal, mode perusahaan, dan sub-agent tidak pernah mendapat izin otomatis.
+
+**Lainnya:**
+- Batas waktu jawaban: `ARVE_APPROVAL_TIMEOUT` (default 300 detik). Lewat batas = ditolak.
+- Di terminal, jawab `s` untuk izin "sesi ini" pada program shell tertentu. Di Telegram, pakai tombol 🔁 Sesi ini.
+- Setiap keputusan dicatat di `~/.arve/approvals.log`.
+- Program di luar allowlist diminta izin, bukan ditolak, asal sandbox aktif. `cd`, `export`, dan builtin shell lain tetap ditolak.
 - Batas waktu izin: `ARVE_APPROVAL_TIMEOUT` (default 300 detik). Lewat batas = ditolak. Di terminal, jawab `s` untuk mengizinkan program/subperintah itu sampai sesi berakhir (contoh: `npm run`). Batas keras tetap ditanya.
 - Log keputusan: setiap izin, tolak, dan persetujuan otomatis dicatat di `~/.arve/approvals.log`.
 - Folder yang selalu ditanya walau mode tanpa izin aktif: `arve access ask /path/folder` (`ARVE_ASK_PATHS`). Hapus semua dengan `arve access ask clear`.
@@ -735,10 +749,8 @@ Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke 
 ```bash
 arve access mode coding    # satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
 arve access auto          # edit di home & perintah aman tanpa tanya
-arve access all           # semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL=1)
-arve access coding        # workspace tanpa tanya; git push tetap tanya (ARVE_CODING=1)
-arve access coding off    # kembali minta izin
-arve access all off       # kembali minta izin
+arve access mode coding  # satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
+arve access mode manual   # kembali minta izin untuk semua aksi tulis dan shell
 arve access ask /path    # folder ini selalu ditanya
 arve access ask clear    # hapus daftar folder yang selalu ditanya
 ```

@@ -440,6 +440,8 @@ def hard_ask(name, what):
         return True
     if name == "run_shell" and smart_blocked(_cmd_of_call()):    # sudo, systemctl, pipe ke shell, dst.
         return True
+    if PROD_MARK in (what or ""):                                 # di luar folder yang diizinkan (home agent)
+        return True
     return ask_forced(what)
 
 def mode_allows(name, what):
@@ -497,6 +499,8 @@ def coding_ok(what):
         return False
     if re.search(r"\bgit\s+push\b", what or ""):
         return False
+    if re.search(r"\b(npm|pnpm|yarn|bun|pip3?|cargo|composer)\s+(install|i|add|ci|require)\b|\bgo\s+get\b", what or ""):
+        return False            # instalasi paket: selalu tanya (keputusan rancangan)
     args = (CURRENT_CALL or ("", ""))[1] or ""
     try:
         a = json.loads(args) if args.strip().startswith("{") else {}
