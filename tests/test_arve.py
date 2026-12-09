@@ -1803,3 +1803,82 @@ class TestTelegramSessionButton(unittest.TestCase):
             ok = ui.confirm("⚙️ jalankan: npm run build")
         self.assertTrue(ok)
         self.assertIn(("npm", "run"), A.SESSION_OK)
+
+
+class TestApprovalMatrix(unittest.TestCase):
+    """Setiap mode × skenario: apakah agent bertanya (UI.confirm dipanggil) atau jalan otomatis."""
+    MODES = ["manual", "auto", "coding", "smart", "all"]
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        tmp_home = pathlib.Path(self._tmp.name).resolve()
+        self._ws = (A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.UI)
+        A.ROOT = tmp_home / "workspace"; A.ROOT.mkdir()
+        A.WORKSPACE = A.ROOT; A.HOME = tmp_home / ".arve"
+        self._p = mock.patch.object(A.pathlib.Path, "home", return_value=tmp_home)
+        self._p.start()
+        self._env = {k: os.environ.get(k) for k in ("ARVE_APPROVAL", "ARVE_ALLOW_PUSH", "ARVE_ASK_PATHS")}
+        for k in self._env:
+            os.environ.pop(k, None)
+        A.SESSION_OK.clear()
+
+    def tearDown(self):
+        self._p.stop()
+        A.ROOT, A.WORKSPACE, A.HOME, A.CURRENT_CALL, A.UI = self._ws
+        A.SESSION_OK.clear()
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self._tmp.cleanup()
+
+    def _asks(self, mode, name, args, what, judge=True):
+        """True bila agent bertanya ke pengguna untuk aksi ini di mode tersebut."""
+        os.environ["ARVE_APPROVAL"] = mode
+        ui = mock.Mock(); ui.confirm.return_value = False
+        A.UI = ui
+        A.CURRENT_CALL = (name, json.dumps(args))
+        verdict = {"decision": "allow", "reason": "uji"} if judge else None
+        with mock.patch.object(A, "sandbox_ok", return_value=True), \
+             mock.patch.object(A, "smart_judge", return_value=verdict):
+            A._confirm(what)
+        return ui.confirm.called
+
+    def _shell(self, mode, cmd):
+        return self._asks(mode, "run_shell", {"command": cmd}, f"⚙️ jalankan: {cmd}")
+
+    def test_perintah_shell(self):
+        # (perintah, hasil per mode: True = bertanya)
+        expected = {
+            "python3 script.py": {"manual": True, "auto": True, "coding": False, "smart": False, "all": False},
+            "git status":        {"manual": True, "auto": False, "coding": False, "smart": False, "all": False},
+            "git pull origin main": {"manual": True, "auto": True, "coding": False, "smart": False, "all": False},
+            "git push origin main": {"manual": True, "auto": True, "coding": True, "smart": True, "all": True},
+            "sudo ls":           {"manual": True, "auto": True, "coding": True, "smart": True, "all": True},
+            "npm install":       {"manual": True, "auto": True, "coding": True, "smart": False, "all": False},
+        }
+        for cmd, per_mode in expected.items():
+            for mode in self.MODES:
+                with self.subTest(cmd=cmd, mode=mode):
+                    self.assertEqual(self._shell(mode, cmd), per_mode[mode], f"{cmd} @ {mode}")
+
+    def test_tulis_file(self):
+        ws = {"manual": True, "auto": False, "coding": False, "smart": True, "all": False}
+        for mode in self.MODES:
+            with self.subTest(mode=mode):
+                asked = self._asks(mode, "write_file", {"path": "a.txt"}, "✏️ tulis a.txt")
+                self.assertEqual(asked, ws[mode])
+
+    def test_tulis_di_luar_home_selalu_tanya(self):
+        for mode in self.MODES:
+            with self.subTest(mode=mode):
+                asked = self._asks(mode, "write_file", {"path": "/etc/hosts"}, f"✏️ tulis /etc/hosts\n   {A.PROD_MARK}")
+                self.assertTrue(asked)
+
+    def test_path_yang_dipaksa_tanya_selalu_tanya(self):
+        os.environ["ARVE_ASK_PATHS"] = "rahasia"
+        for mode in self.MODES:
+            with self.subTest(mode=mode):
+                self.assertTrue(self._asks(mode, "write_file", {"path": "rahasia/a.txt"}, "✏️ tulis rahasia/a.txt"))

@@ -408,7 +408,7 @@ case "\$1" in
   arve access mode <nama>      satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
   arve access coding [off]      workspace tanpa tanya (ARVE_CODING); git push tetap tanya
   arve access smart [off]      perintah shell berisiko dinilai model; blokir tetap berlaku (ARVE_SMART)
-  arve access all [off]        semua aksi sesi pemilik tanpa tanya (ARVE_AUTO_ALL)
+  arve access all [off]        semua aksi sesi pemilik tanpa tanya, kecuali batas keras (ARVE_AUTO_ALL)
   arve access ask /path        folder ini selalu ditanya · ask clear hapus daftar
 HELP
         exit 0;;
