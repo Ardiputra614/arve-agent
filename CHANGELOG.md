@@ -2,6 +2,14 @@
 
 ## Belum dirilis
 
+**Penyimpanan SQLite (Fase 1)**
+- Papan tugas, antrean persetujuan, dan pemakaian token kini disimpan di `~/.arve/arve.db` (SQLite stdlib, mode WAL, izin 600).
+- Saat pertama jalan, `company/board.json`, `company/approvals.json`, dan `usage.json` dipindah sekali ke database. File aslinya tidak dihapus, hanya diberi akhiran `.dipindah`.
+- Pemakaian token dicatat per panggilan (provider, model), disimpan 400 hari (`ARVE_USAGE_KEEP_DAYS`).
+- Keputusan persetujuan diklaim secara atomik, jadi dua klik bersamaan (dari panel, Telegram, atau terminal) tidak bisa menjalankan aksi dua kali.
+- `arve --backup` menyertakan salinan database yang konsisten walau agent sedang berjalan.
+- Program kini terdiri dari `arve_agent.py` dan folder `arve/`. `install.sh` dan `arve update` menyalin keduanya.
+
 **Persetujuan & keamanan**
 - Satu pengaturan persetujuan `ARVE_APPROVAL` dengan lima mode: `manual` (default), `auto`, `coding`, `smart`, `all`. Ganti lewat `arve access mode <nama>`. Variabel lama (`ARVE_AUTO`, `ARVE_CODING`, `ARVE_SMART`, `ARVE_AUTO_ALL`) tetap dibaca sebagai cadangan.
 - Batas keras di semua mode: `git push` (kecuali `ARVE_ALLOW_PUSH=1` di mode `all`), `sudo`, `systemctl`, pola blokir, aksi di luar home, dan folder `ARVE_ASK_PATHS`. Tugas terjadwal, mode perusahaan, dan sub-agent tidak pernah mendapat izin otomatis.

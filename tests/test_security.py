@@ -227,13 +227,8 @@ class TestApproval(Base):
         A.CO.mkdir(parents=True, exist_ok=True)
         A.ROOT = self.ws
         aid = A.approval_create("tes", "write_file", json.dumps({"path": "q.txt", "content": "persis"}), "x")
-        aps = A._approvals()
         old = A.approval_create("tes", "write_file", json.dumps({"path": "old.txt", "content": "x"}), "x")
-        aps = A._approvals()
-        for a in aps:
-            if a["id"] == old:
-                a["ts"] = time.time() - 3 * 86400
-        A._jsave(A.CO / "approvals.json", aps)
+        A.DB.approval_set(A.db_path(), old, ts=time.time() - 3 * 86400)
         self.assertIn("kedaluwarsa", A.approval_decide(old, True))
         self.assertFalse((self.ws / "old.txt").exists())
         self.assertIn("disetujui", A.approval_decide(aid, True))

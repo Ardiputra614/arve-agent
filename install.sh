@@ -279,6 +279,9 @@ if [ "$SEP_USER" = "1" ]; then
 fi
 mkdir -p "$APP_DIR"
 cp "$SRC_DIR/arve_agent.py" "$APP_DIR/arve_agent.py"
+[ -d "$SRC_DIR/arve" ] || die "folder arve/ tidak ditemukan di $SRC_DIR."
+rm -rf "$APP_DIR/arve.new" && cp -R "$SRC_DIR/arve" "$APP_DIR/arve.new" && rm -rf "$APP_DIR/arve.new/__pycache__"
+rm -rf "$APP_DIR/arve" && mv "$APP_DIR/arve.new" "$APP_DIR/arve"
 for f in README.md .env.example; do [ -f "$SRC_DIR/$f" ] && cp "$SRC_DIR/$f" "$APP_DIR/$f"; done
 chmod +x "$APP_DIR/arve_agent.py"
 if [ "$IS_ROOT" = "1" ]; then BIN=/usr/local/bin/arve; else BIN="$HOME/.local/bin/arve"; mkdir -p "$HOME/.local/bin"; fi
