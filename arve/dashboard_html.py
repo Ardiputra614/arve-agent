@@ -68,7 +68,7 @@ async function api(path,method="GET",body){
   return j}
 function toast(t){alert(t)}
 const PAGES=[["overview","Overview"],["chat","Chat"],["tasks","Tasks"],["agents","Agents"],["automations","Automations"],
-["approvals","Approvals"],["usage","Usage"],["integrations","Integrations"],["audit","Audit logs"],["settings","Settings"]];
+["approvals","Approvals"],["usage","Usage"],["integrations","Koneksi"],["audit","Audit logs"],["settings","Settings"]];
 let page="overview",timer=null,es=null;
 function nav(){$("#nav").innerHTML='<div class="logo">ARVE Agent</div>'+PAGES.map(([k,t])=>`<button data-p="${k}" class="${k===page?"on":""}">${t}</button>`).join("");
   $("#nav").querySelectorAll("button").forEach(b=>b.onclick=()=>go(b.dataset.p))}
@@ -160,12 +160,28 @@ async usage(){const s=await api("/usage/summary"),h=await api("/usage/history?da
   <div class="card"><div class="k">Panggilan bulan ini</div><div class="v">${num(s.month.calls)}</div></div></div>
   <div class="card" style="margin-top:12px"><div class="k">60 hari</div><div class="bar">${h.items.map(d=>`<div title="${esc(d.day)}: ${num((d.in||0)+(d.out||0))}" style="height:${100*((d.in||0)+(d.out||0))/mx}%"></div>`).join("")}</div></div><div id="um"></div>`;
   table($("#um"),s.by_model||[],[["model","Model"],["provider","Provider"],["tokens_in","Masuk",r=>num(r.tokens_in)],["tokens_out","Keluar",r=>num(r.tokens_out)],["calls","Panggilan",r=>num(r.calls)]])},
-async integrations(){const i=await api("/integrations");
-  $("#content").innerHTML=`<p class="k">Laporan baca-saja. Disambungkan lewat .env (lihat docs/BUSINESS_REPORTS.md).</p><div id="it"></div><div class="detail" id="ir" style="margin-top:12px" hidden></div>`;
-  table($("#it"),i.items,[["title","Sistem"],["connected","Status",r=>r.connected?'<span class="s-ok">terhubung</span>':'<span class="k">belum diatur</span>'],
-    ["reports","Laporan",r=>Object.entries(r.reports).map(([x,d])=>r.connected?`<button class="btn" title="${esc(d)}" data-s="${esc(r.id)}" data-r="${esc(x)}">${esc(d)}</button>`:esc(d)).join(" · ")]]);
-  $("#it").onclick=async e=>{const b=e.target;if(!b.dataset.r)return;$("#ir").hidden=false;$("#ir").textContent="Memuat…";
-    try{$("#ir").textContent=JSON.stringify(await api(`/reports/${b.dataset.s}/${b.dataset.r}`),null,2)}catch(x){$("#ir").textContent=x.message}}},
+async integrations(){const [c,t]=await Promise.all([api("/connections"),api("/connections/templates")]);
+  $("#content").innerHTML=`<p class="k">Koneksi berjalan di server. Mulai kosong; tambah sendiri server MCP (mis. GitHub) atau laporan ARVEPoS/ARVEMART. Aksi yang mengubah sesuatu tetap minta izin.</p>
+  <form id="cfm" class="tools"><select id="ct">${t.items.map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")}</select>
+  <input id="cn" placeholder="nama (huruf kecil)" size="12"><input id="cu" placeholder="URL" size="34"><input id="ck" type="password" placeholder="token" size="18" autocomplete="off">
+  <button class="btn pri">Tambah</button></form><p class="k" id="ch"></p><div id="it"></div><div class="detail" id="ir" style="margin-top:12px" hidden></div>`;
+  const tp=()=>t.items.find(x=>x.id===$("#ct").value),fill=()=>{const x=tp();$("#cu").value=x.url||"";$("#cn").value=x.type==="report"?x.id:(x.id==="mcp"?"":x.id);
+    $("#cn").disabled=x.type==="report";$("#ck").placeholder=x.token_hint||"token";$("#ch").textContent=x.help||""};$("#ct").onchange=fill;fill();
+  $("#cfm").onsubmit=async e=>{e.preventDefault();const x=tp();
+    try{const r=await api("/connections","POST",{type:x.type,name:$("#cn").value,source:x.id,url:$("#cu").value,token:$("#ck").value,title:x.type==="mcp"&&x.id!=="mcp"?x.title:""});
+      toast(r.info);go("integrations")}catch(err){toast(err.message)}};
+  table($("#it"),c.items,[["title","Koneksi"],["type","Jenis",r=>r.type==="mcp"?"MCP":"Laporan"],
+    ["status","Status",r=>r.status==="ok"?'<span class="s-ok">tersambung</span>':r.status==="off"?'<span class="k">mati</span>':`<span class="s-failed">${esc(r.error||"gagal")}</span>`],
+    ["tools","Tool",r=>r.type==="mcp"?`${r.tools}${r.tools_off?` (${r.tools_off} mati)`:""}`:Object.entries(r.reports).map(([x,d])=>`<button class="btn" data-s="${esc(r.id)}" data-r="${esc(x)}">${esc(d)}</button>`).join(" ")],
+    ["id","Aksi",r=>(r.type==="mcp"?`<button class="btn" data-tl="${esc(r.id)}">Atur tool</button> <button class="btn" data-on="${esc(r.id)}" data-v="${r.enabled?0:1}">${r.enabled?"Matikan":"Nyalakan"}</button> `:"")+`<button class="btn bad" data-rm="${esc(r.id)}">Hapus</button>`]],{per:20});
+  $("#it").onclick=async e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+    try{if(d.r){$("#ir").hidden=false;$("#ir").textContent="Memuat…";$("#ir").textContent=JSON.stringify(await api(`/reports/${d.s}/${d.r}`),null,2);return}
+      if(d.rm){if(confirm(`Hapus koneksi ${d.rm}? Token-nya ikut dihapus dari server.`)){await api(`/connections/${d.rm}`,"DELETE");go("integrations")}return}
+      if(d.on){await api(`/connections/${d.on}`,"PATCH",{enabled:d.v==="1"});go("integrations");return}
+      if(d.tl){const r=await api(`/connections/${d.tl}/tools`);$("#ir").hidden=false;
+        $("#ir").innerHTML=`<b>Tool ${esc(d.tl)}</b> <span class="k">(baca = tanpa izin; ubah = selalu minta izin)</span><br>`+(r.items.length?r.items.map(x=>`<label style="display:block;margin:4px 0"><input type="checkbox" data-c="${esc(d.tl)}" data-t="${esc(x.name)}" ${x.enabled?"checked":""}> ${esc(x.name)} <span class="k">${x.readonly?"baca":"ubah"} · ${esc(x.description).slice(0,120)}</span></label>`).join(""):'<span class="k">Belum ada tool (koneksi mati atau gagal).</span>');
+        $("#ir").onchange=async ev=>{const cb=ev.target;try{await api(`/connections/${cb.dataset.c}/tools`,"PATCH",{tool:cb.dataset.t,enabled:cb.checked})}catch(err){toast(err.message);cb.checked=!cb.checked}}}}
+    catch(err){toast(err.message)}}},
 async audit(){const a=await api("/audit?limit=500");
   $("#content").innerHTML='<div id="lt"></div>';
   table($("#lt"),a.items,[["ts","Waktu",r=>fmt(r.ts)],["actor","Oleh"],["action","Aksi"],["target","Target"],["detail","Detail",r=>esc(JSON.stringify(r.detail)).slice(0,200)]],

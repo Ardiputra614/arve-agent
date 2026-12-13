@@ -46,7 +46,13 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
 | GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS` |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
-| GET | `/integrations` | sumber laporan bisnis dan statusnya |
+| GET | `/integrations` | sumber laporan bisnis yang sudah disambungkan saja |
+| GET | `/connections` | semua koneksi (MCP dan laporan bisnis); mulai kosong |
+| GET | `/connections/templates` | pilihan koneksi yang bisa ditambah (GitHub, server MCP lain, ARVEPoS, ARVEMART) |
+| POST | `/connections` | MCP: `{"type":"mcp","name","url","token","header"}` · laporan: `{"type":"report","source":"arvepos","url","token"}` |
+| GET/PATCH/DELETE | `/connections/{id}` | detail (dengan daftar tool) · `{"enabled": false}` mematikan · hapus beserta token-nya |
+| GET/PATCH | `/connections/{id}/tools` | daftar tool · `{"tool": "...", "enabled": false}` mematikan satu tool |
+| POST | `/connections/{id}/test` | sambung ulang dan kembalikan statusnya |
 | GET | `/reports/{source}/{report}?start=&end=&outlet=` | laporan ARVEPoS/ARVEMART (baca-saja), lihat `BUSINESS_REPORTS.md` |
 
 Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`.
@@ -84,3 +90,9 @@ Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
 | `task.failed` | `error`, `cancelled` |
 
 Bila koneksi putus atau agent dimulai ulang, ambil status lewat `GET /tasks/{id}` dan pesan lewat `/conversations/{id}/messages`.
+
+## Koneksi
+
+Koneksi berjalan di server, bukan di aplikasi. Token disimpan di `.env` server dan tidak pernah dikembalikan oleh API.
+Tool MCP yang dimatikan tidak pernah dikirim ke model. Tool yang bisa mengubah sesuatu selalu lewat izin pemilik;
+tool yang hanya membaca langsung jalan. Laporan ARVEPoS dan ARVEMART baru muncul setelah ditambahkan.
