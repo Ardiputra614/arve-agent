@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "1.16.0"
+VERSION = "2.0.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402

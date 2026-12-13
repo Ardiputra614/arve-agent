@@ -1,6 +1,10 @@
 # Changelog
 
-## Belum dirilis
+## 2.0.0
+
+Rilis besar mengikuti `ARVE_AGENT_SPEC.md` (cakupan pribadi). Fitur lama tetap jalan. Setelah update di server, database dinaikkan otomatis ke skema v5 dan salinan lama disimpan sebagai `arve.db.sebelum-vN`. Bila ada masalah, `arve rollback`.
+
+Aplikasi Android ada di repo `arve-agent-app` (APK dibangun otomatis di GitHub Actions).
 
 **Pengerasan (Fase 6)**
 - Persetujuan kini terikat hash isi aksinya. Bila argumen berubah setelah diminta, aksi ditolak otomatis, dicatat, dan pemilik diberi tahu.
