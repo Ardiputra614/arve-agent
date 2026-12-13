@@ -8,6 +8,7 @@ import http.cookiejar
 import re
 import http.server
 import json
+import urllib.parse
 import os
 import stat
 os.environ.setdefault("ARVE_UPDATE_CHECK", "0")     # tes tidak memeriksa GitHub (kecuali tes khusus)
@@ -261,6 +262,56 @@ class TestMCP(unittest.TestCase):
         finally:
             A.mcp_command("remove notion")
             srv.close()
+
+    def test_github_login_device_flow(self):
+        """Sambung GitHub dari aplikasi tanpa tempel token: kode perangkat, tunggu, lalu token tersimpan di server."""
+        api = lambda m, path, body=None: A.api_v1(None, m, "/api/v1" + path, {}, body or {})
+        mcp = self.make_server(False)
+        polls = []
+
+        def fake(url, data):
+            if url.endswith("/login/device/code"):
+                self.assertNotIn("client_secret", data)
+                return {"device_code": "DEV123", "user_code": "ABCD-1234", "interval": 1,
+                        "verification_uri": "https://github.com/login/device", "expires_in": 900}
+            self.assertEqual(data["device_code"], "DEV123")
+            polls.append(1)
+            if len(polls) == 1:
+                return {"error": "authorization_pending"}
+            return {"access_token": "gho_KUNCIGITHUB", "token_type": "bearer"}
+        saved = (A._gh_post, os.environ.get("ARVE_GITHUB_MCP_URL"), os.environ.get("GITHUB_TOKEN"))
+        A._gh_post = fake
+        os.environ["ARVE_GITHUB_MCP_URL"] = mcp.url + "/mcp"
+        try:
+            self.assertTrue(next(t for t in api("GET", "/connections/templates")[1]["items"] if t["id"] == "github")["login"])
+            code, r = api("POST", "/github/login")
+            self.assertEqual(code, 200, r)
+            self.assertEqual(r["user_code"], "ABCD-1234")
+            self.assertNotIn("DEV123", json.dumps(r))
+            self.assertEqual(api("POST", "/github/login/poll", {"login_id": "salah"})[0], 410)
+            self.assertEqual(api("POST", "/github/login/poll", {"login_id": r["login_id"]}), (200, {"status": "pending", "interval": 5}))
+            code, done = api("POST", "/github/login/poll", {"login_id": r["login_id"]})
+            self.assertEqual((code, done["status"]), (200, "authorized"), done)
+            self.assertEqual((done["connection"]["id"], done["connection"]["status"]), ("github", "ok"))
+            self.assertEqual(os.environ.get("GITHUB_TOKEN"), "gho_KUNCIGITHUB")
+            self.assertNotIn("KUNCIGITHUB", json.dumps(api("GET", "/connections")[1]))
+            self.assertEqual(api("POST", "/github/login/poll", {"login_id": r["login_id"]})[0], 410)
+            # login ulang memperbarui token koneksi yang sudah ada
+            code, r = api("POST", "/github/login")
+            polls.clear()
+            api("POST", "/github/login/poll", {"login_id": r["login_id"]})
+            self.assertEqual(api("POST", "/github/login/poll", {"login_id": r["login_id"]})[1]["connection"]["status"], "ok")
+        finally:
+            A.mcp_command("remove github")
+            mcp.close()
+            A._gh_post = saved[0]
+            for k, v in (("ARVE_GITHUB_MCP_URL", saved[1]), ("GITHUB_TOKEN", saved[2])):
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            A.env_write("GITHUB_TOKEN", saved[2] or "")
+        self.assertNotIn("KUNCIGITHUB", (A.HOME / ".env").read_text())
 
     def test_connections_api(self):
         """Koneksi gaya MCP: daftar mulai kosong, tambah, matikan tool, matikan koneksi, hapus."""

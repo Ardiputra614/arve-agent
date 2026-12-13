@@ -53,6 +53,8 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET/PATCH/DELETE | `/connections/{id}` | detail (dengan daftar tool) · `{"enabled": false}` mematikan · hapus beserta token-nya |
 | GET/PATCH | `/connections/{id}/tools` | daftar tool · `{"tool": "...", "enabled": false}` mematikan satu tool |
 | POST | `/connections/{id}/test` | sambung ulang dan kembalikan statusnya |
+| POST | `/github/login` | mulai login GitHub (kode perangkat): `{login_id, user_code, verification_uri, interval}` |
+| POST | `/github/login/poll` | `{"login_id"}`; panggil tiap `interval` detik sampai `status` = `authorized` (410 = kedaluwarsa/dibatalkan) |
 | GET | `/reports/{source}/{report}?start=&end=&outlet=` | laporan ARVEPoS/ARVEMART (baca-saja), lihat `BUSINESS_REPORTS.md` |
 
 Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`.
@@ -96,3 +98,12 @@ Bila koneksi putus atau agent dimulai ulang, ambil status lewat `GET /tasks/{id}
 Koneksi berjalan di server, bukan di aplikasi. Token disimpan di `.env` server dan tidak pernah dikembalikan oleh API.
 Tool MCP yang dimatikan tidak pernah dikirim ke model. Tool yang bisa mengubah sesuatu selalu lewat izin pemilik;
 tool yang hanya membaca langsung jalan. Laporan ARVEPoS dan ARVEMART baru muncul setelah ditambahkan.
+
+### Login GitHub (seperti ARVEDEPLOY)
+
+GitHub bisa disambungkan tanpa menempel token: aplikasi menampilkan kode, pemilik membuka github.com/login/device,
+memasukkan kode, lalu server menerima token dan menyimpannya di `.env` (`MCP_GITHUB_TOKEN`). Personal access token tetap
+bisa dipakai sebagai cadangan. Tidak perlu menyiapkan apa pun: server memakai OAuth App ARVE Agent yang sama dengan
+`arve connect github` (ganti dengan `GITHUB_CLIENT_ID` bila punya sendiri, Device Flow harus aktif). Token juga disimpan
+sebagai `GITHUB_TOKEN` untuk alat GitHub bawaan. Kode perangkat hanya disimpan di memori server dan
+tidak pernah dikirim ke aplikasi.
