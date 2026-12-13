@@ -43,6 +43,8 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET | `/usage/history?days=30` | per hari |
 | GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS` |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
+| GET | `/integrations` | sumber laporan bisnis dan statusnya |
+| GET | `/reports/{source}/{report}?start=&end=&outlet=` | laporan ARVEPoS/ARVEMART (baca-saja), lihat `BUSINESS_REPORTS.md` |
 
 Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`.
 
