@@ -349,6 +349,43 @@ def task_delete(path, tid):
         return con.execute("DELETE FROM tasks WHERE id = ?", (int(tid),)).rowcount > 0
 
 
+def tasks_clear(path):
+    """Hapus semua tugas yang sudah selesai/gagal/dibatalkan. Yang masih berjalan dibiarkan."""
+    with tx(path) as con:
+        return con.execute(f"DELETE FROM tasks WHERE status IN ({','.join('?' * len(FINAL))})", FINAL).rowcount
+
+
+def approval_delete(path, aid):
+    with tx(path) as con:
+        return con.execute("DELETE FROM approvals WHERE id = ? AND status != 'pending'", (int(aid),)).rowcount > 0
+
+
+def approvals_clear(path):
+    """Hapus riwayat persetujuan. Yang masih menunggu dibiarkan."""
+    with tx(path) as con:
+        return con.execute("DELETE FROM approvals WHERE status != 'pending'").rowcount
+
+
+def convs_clear(path):
+    with tx(path) as con:
+        con.execute("UPDATE tasks SET conversation_id = NULL WHERE conversation_id IS NOT NULL")
+        return con.execute("DELETE FROM conversations").rowcount
+
+
+def usage_clear(path):
+    with tx(path) as con:
+        return con.execute("DELETE FROM usage_records").rowcount
+
+
+def audit_clear(path, actor=""):
+    """Kosongkan log audit, lalu sisakan satu catatan bahwa log dikosongkan dan kapan."""
+    with tx(path) as con:
+        n = con.execute("DELETE FROM audit_logs").rowcount
+        con.execute("INSERT INTO audit_logs(ts, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                    (time.time(), actor or "", "audit.cleared", "", json.dumps({"deleted": n})))
+        return n
+
+
 # ---------------------------------------------------------------- persetujuan
 _AP_COLS = ("role", "tool", "args", "cwd", "why", "preview", "status", "created", "ts", "decided", "result",
             "payload_hash")

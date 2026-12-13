@@ -32,9 +32,12 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET | `/tasks/{id}/events?after=` | riwayat sejak id tertentu (untuk polling) |
 | POST | `/tasks/{id}/cancel` | `{"reason"}` |
 | PATCH | `/tasks/{id}` | `{"status", "note"}` (pemilik boleh memaksa status) |
+| DELETE | `/tasks/{id}` | hapus tugas yang sudah selesai/gagal/dibatalkan (409 bila masih berjalan) |
+| DELETE | `/tasks` | hapus semua tugas yang sudah selesai/gagal/dibatalkan |
 | GET | `/approvals?status=pending` | antrean persetujuan |
 | GET | `/approvals/{id}` | |
 | POST | `/approvals/{id}/decision` | `{"decision": "approve" \| "reject"}` |
+| DELETE | `/approvals/{id}` · `/approvals` | hapus satu / semua riwayat persetujuan (yang menunggu tidak ikut) |
 | GET | `/agents` | divisi perusahaan (mode perusahaan) |
 | GET/PATCH | `/agents/{id}` | `{"text"}` isi file peran |
 | GET/POST | `/workflows` | tugas terjadwal; POST `{"schedule", "prompt", "allow_actions", "allow_shell"}` |
@@ -42,10 +45,12 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | POST | `/workflows/{id}/run` | jalankan sekarang |
 | GET | `/usage/summary` | hari ini, bulan ini, batas, per model |
 | GET | `/usage/history?days=30` | per hari |
+| DELETE | `/usage` | kosongkan riwayat pemakaian token |
 | GET | `/emergency` | `{active, state}` |
 | POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
 | GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS` |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
+| DELETE | `/audit` | kosongkan log audit; tersisa satu catatan `audit.cleared` beserta waktunya |
 | GET | `/integrations` | sumber laporan bisnis yang sudah disambungkan saja |
 | GET | `/connections` | semua koneksi (MCP dan laporan bisnis); mulai kosong |
 | GET | `/connections/templates` | pilihan koneksi yang bisa ditambah (GitHub, server MCP lain, ARVEPoS, ARVEMART) |
@@ -61,6 +66,8 @@ Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval
 
 Galat selalu berbentuk `{"error": "..."}` dengan kode HTTP 400/401/403/404/409/429/500.
 
+Izin yang diminta di chat juga masuk antrean persetujuan dengan `tool` = `chat.confirm` dan `task_id` terisi, jadi bisa dijawab dari `/approvals/{id}/decision` maupun `/chat/{task}/confirm`. Bila chat-nya sudah tidak menunggu (misalnya server dimulai ulang), statusnya menjadi `expired`.
+
 Setiap permintaan yang mengubah sesuatu dicatat di log audit (nama field saja, bukan isinya).
 
 ## Chat dan streaming
@@ -73,8 +80,10 @@ GET  /chat/events/{task_id}?after=N    event yang sama dalam JSON (polling)
 POST /chat/{task_id}/confirm   {"id": "<id dari approval.required>", "ok": "y"|"n"|"a"}
 GET  /conversations            daftar percakapan
 POST /conversations            {"title", "mode"}
+GET  /conversations/{id}           detail + active_task_id (tugas yang masih berjalan, untuk menyambung ulang stream)
 GET  /conversations/{id}/messages?after=
-DELETE /conversations/{id}
+DELETE /conversations/{id}       hapus satu percakapan
+DELETE /conversations           hapus semua percakapan
 ```
 
 Setiap pesan jadi satu tugas (pemakaian token tercatat pada tugas itu). Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
