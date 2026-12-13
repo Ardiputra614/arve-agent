@@ -1,5 +1,13 @@
 # Changelog
 
+## Belum dirilis
+
+**Koneksi gaya MCP**
+- Halaman Integrations diganti Koneksi: daftarnya mulai kosong, lalu pemilik menambah sendiri server MCP (misalnya GitHub) atau laporan ARVEPoS/ARVEMART. Tidak ada lagi sistem yang tampil sebelum disambungkan.
+- `/api/v1/connections`: tambah, matikan, hapus koneksi; matikan tool satu per satu. Token disimpan di `.env` server dan tidak dikembalikan API.
+- Tool yang dimatikan tidak dikirim ke model. Tool yang mengubah sesuatu tetap minta izin.
+- Perintah `/mcp` dan `arve mcp` tetap sama.
+
 ## 2.0.0
 
 Rilis besar mengikuti `ARVE_AGENT_SPEC.md` (cakupan pribadi). Fitur lama tetap jalan. Setelah update di server, database dinaikkan otomatis ke skema v5 dan salinan lama disimpan sebagai `arve.db.sebelum-vN`. Bila ada masalah, `arve rollback`.

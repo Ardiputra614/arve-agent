@@ -1719,6 +1719,7 @@ class MCPClient:
         self.sid = self.proto = None
         self.n, self.tools, self.instructions, self.error = 0, [], "", None
         self.readonly_tools = set()
+        self.disabled_tools = set()
 
     def _post(self, payload, want_id=None):
         h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
@@ -1826,19 +1827,26 @@ def mcp_readonly(cl, name, tool):
     return not (set(words[1:]) & WRITE_VERBS)          # mis. "list_and_delete_all" tetap butuh izin
 
 def mcp_connect_all(verbose=True):
-    servers = {n: cfg for n, (env, cfg) in MCP_PRESETS.items() if os.environ.get(env)}
+    servers = {n: dict(cfg) for n, (env, cfg) in MCP_PRESETS.items() if os.environ.get(env)}
+    off_tools = {}
     try:
-        servers.update(json.loads(MCP_FILE.read_text()).get("servers", {}))
+        data = json.loads(MCP_FILE.read_text())
+        for n, cfg in (data.get("servers") or {}).items():
+            if n in MCP_PRESETS and n not in servers:
+                continue                        # preset tanpa key: hanya sisa pengaturan, bukan server
+            servers[n] = {**servers.get(n, {}), **cfg}
+        off_tools = data.get("disabled_tools") or {}
     except FileNotFoundError:
         pass
-    except ValueError as e:
+    except (ValueError, AttributeError) as e:
         print(red(f"  mcp.json tidak valid: {e}"))
     MCP_CLIENTS.clear(); MCP_TOOLS.clear()
     for name, cfg in servers.items():
-        if cfg.get("enabled") is False:
+        if cfg.get("enabled") is False or not cfg.get("url"):
             continue
         cl = MCPClient(name, cfg["url"], cfg.get("headers"))
         cl.readonly_tools = set(cfg.get("readonly_tools") or [])
+        cl.disabled_tools = set(off_tools.get(name) or [])
         MCP_CLIENTS[name] = cl
         try:
             cl.connect()
@@ -1847,6 +1855,8 @@ def mcp_connect_all(verbose=True):
         except Exception as e:
             cl.error = f"{type(e).__name__}: {e}"
         for t in cl.tools:
+            if t["name"] in cl.disabled_tools:
+                continue                         # dimatikan pemilik: tidak pernah dikirim ke model
             tname = re.sub(r"[^A-Za-z0-9_-]", "_", f"{name}__{t['name']}")[:64]
             MCP_TOOLS[tname] = (cl, t["name"], t)
         if verbose:
@@ -1962,6 +1972,90 @@ def github_connect(arg=""):
     except Exception as e:
         return f"GAGAL: {e}"
 
+MCP_NAME_RE = r"[a-z][a-z0-9_-]{1,30}"
+
+def mcp_add(name, url, token="", header="Authorization", title=""):
+    """Tambah server MCP ke mcp.json. Token disimpan di .env (bukan di mcp.json). Mengembalikan (ok, pesan)."""
+    name = (name or "").strip().lower()
+    if not re.fullmatch(MCP_NAME_RE, name) or name in MCP_PRESETS or name in BIZ.SOURCES:
+        return False, "Nama tidak valid (huruf kecil/angka, mulai huruf) atau sudah dipakai integrasi bawaan."
+    if name in _mcp_file_load()["servers"]:
+        return False, f"Nama '{name}' sudah dipakai. Hapus dulu atau pilih nama lain."
+    url = (url or "").strip()
+    if not re.match(r"^https://\S+$", url) and not re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?/\S*$", url):
+        return False, "URL harus https://… (atau http://localhost/127.0.0.1 untuk server MCP di VPS ini)."
+    header = (header or "Authorization").strip()
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,60}", header):
+        return False, "Nama header tidak valid."
+    cfg = {"url": url}
+    if title:
+        cfg["title"] = re.sub(r"[\x00-\x1f]", "", str(title))[:40]
+    token = (token or "").strip()
+    if token:
+        if re.search(r"\s", token) or len(token) < 6:
+            return False, "Token tidak valid."
+        var = f"MCP_{re.sub(r'[^A-Z0-9]', '_', name.upper())}_TOKEN"
+        env_write(var, token)
+        os.environ[var] = token
+        cfg["headers"] = {header: ("Bearer ${%s}" % var) if header.lower() == "authorization" else "${%s}" % var}
+    data = _mcp_file_load()
+    data["servers"][name] = cfg
+    _mcp_file_save(data)
+    mcp_connect_all(verbose=False)
+    c = MCP_CLIENTS.get(name)
+    if c and not c.error:
+        return True, (f"✅ {name} tersambung: {len(c.tools)} tools.\n"
+                      f"Agent memakainya saat perlu; setiap aksi yang mengubah sesuatu tetap minta izin.")
+    return True, (f"⚠️ {name} tersimpan tapi gagal tersambung: {c.error if c else '?'}\n"
+                  "Cek URL/token, lalu /mcp reload. Hapus: /mcp remove " + name)
+
+def mcp_remove(name):
+    """Hapus server dari mcp.json (atau matikan preset dengan mengosongkan key-nya). (ok, pesan)."""
+    data = _mcp_file_load()
+    if name in MCP_PRESETS:
+        var = MCP_PRESETS[name][0]
+        if not os.environ.get(var) and name not in data["servers"]:
+            return False, f"'{name}' belum tersambung."
+        env_write(var, "")
+        os.environ.pop(var, None)
+        cfg = data["servers"].pop(name, {})
+    elif name in data["servers"]:
+        cfg = data["servers"].pop(name)
+    else:
+        return False, f"'{name}' tidak ada di mcp.json."
+    (data.get("disabled_tools") or {}).pop(name, None)
+    _mcp_file_save(data)
+    for v in re.findall(r"\$\{(MCP_[A-Z0-9_]+_TOKEN)\}", json.dumps(cfg)):
+        env_write(v, "")
+        os.environ.pop(v, None)
+    ENABLED_MCP.discard(name)
+    mcp_connect_all(verbose=False)
+    return True, f"🗑 {name} dihapus."
+
+def mcp_enable(name, on):
+    data = _mcp_file_load()
+    if name not in data["servers"] and not (name in MCP_PRESETS and os.environ.get(MCP_PRESETS[name][0])):
+        return False, f"'{name}' tidak ada di mcp.json."
+    data["servers"].setdefault(name, {})["enabled"] = bool(on)
+    _mcp_file_save(data)
+    if not on:
+        ENABLED_MCP.discard(name)
+    mcp_connect_all(verbose=False)
+    return True, f"{name}: {'aktif' if on else 'dimatikan'}."
+
+def mcp_tool_enable(name, tool, on):
+    """Matikan/nyalakan satu tool. Tool yang mati tidak pernah dikirim ke model."""
+    cl = MCP_CLIENTS.get(name)
+    if not cl or tool not in {t["name"] for t in cl.tools}:
+        return False, "Tool tidak ada (koneksi harus aktif dan tersambung)."
+    data = _mcp_file_load()
+    off = set((data.setdefault("disabled_tools", {})).get(name) or [])
+    (off.discard if on else off.add)(tool)
+    data["disabled_tools"][name] = sorted(off)
+    _mcp_file_save(data)
+    mcp_connect_all(verbose=False)
+    return True, f"{tool}: {'aktif' if on else 'dimatikan'}."
+
 def mcp_command(arg):
     """/mcp · /mcp add <nama> <url> [token | header=Nama-Header token] · /mcp remove <nama> · /mcp off|on <nama> · /mcp reload"""
     parts = arg.split()
@@ -1972,56 +2066,17 @@ def mcp_command(arg):
                     "Header selain Authorization: /mcp add <nama> <url> header=x-api-key <token>\n"
                     "Contoh: /mcp add notion https://mcp.notion.com/mcp ntn_xxx")
         name, url, rest = parts[1].lower(), parts[2], parts[3:]
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name) or name in MCP_PRESETS:
-            return "Nama tidak valid (huruf kecil/angka, mulai huruf) atau sudah dipakai integrasi bawaan."
-        if not re.match(r"^https://\S+$", url) and not re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?/\S*$", url):
-            return "URL harus https://… (atau http://localhost/127.0.0.1 untuk server MCP di VPS ini)."
         header = "Authorization"
         if rest and rest[0].lower().startswith("header="):
             header, rest = rest[0].split("=", 1)[1], rest[1:]
-            if not re.fullmatch(r"[A-Za-z0-9-]{1,60}", header):
-                return "Nama header tidak valid."
-        cfg = {"url": url}
-        if rest:
-            token = rest[0]
-            if re.search(r"\s", token) or len(token) < 6:
-                return "Token tidak valid."
-            var = f"MCP_{re.sub(r'[^A-Z0-9]', '_', name.upper())}_TOKEN"
-            env_write(var, token)
-            os.environ[var] = token
-            cfg["headers"] = {header: ("Bearer ${%s}" % var) if header.lower() == "authorization" else "${%s}" % var}
-        data = _mcp_file_load()
-        data["servers"][name] = cfg
-        _mcp_file_save(data)
-        mcp_connect_all(verbose=False)
-        c = MCP_CLIENTS.get(name)
-        if c and not c.error:
-            return (f"✅ {name} tersambung: {len(c.tools)} tools.\n"
-                    f"Agent memakainya saat perlu; setiap aksi yang mengubah sesuatu tetap minta izin.")
-        return (f"⚠️ {name} tersimpan tapi gagal tersambung: {c.error if c else '?'}\n"
-                "Cek URL/token, lalu /mcp reload. Hapus: /mcp remove " + name)
+        return mcp_add(name, url, rest[0] if rest else "", header)[1]
     if sub in ("remove", "hapus", "rm") and len(parts) > 1:
         name = parts[1].lower()
-        data = _mcp_file_load()
-        if name not in data["servers"]:
-            return f"'{name}' tidak ada di mcp.json." + (" (integrasi bawaan: matikan dengan /" + name + " off)" if name in MCP_PRESETS else "")
-        cfg = data["servers"].pop(name)
-        _mcp_file_save(data)
-        for v in re.findall(r"\$\{(MCP_[A-Z0-9_]+_TOKEN)\}", json.dumps(cfg)):
-            env_write(v, "")
-            os.environ.pop(v, None)
-        ENABLED_MCP.discard(name)
-        mcp_connect_all(verbose=False)
-        return f"🗑 {name} dihapus."
+        if name in MCP_PRESETS:
+            return f"'{name}' tidak ada di mcp.json. (integrasi bawaan: matikan dengan /{name} off)"
+        return mcp_remove(name)[1]
     if sub in ("off", "on") and len(parts) > 1:
-        name = parts[1].lower()
-        data = _mcp_file_load()
-        if name not in data["servers"]:
-            return f"'{name}' tidak ada di mcp.json."
-        data["servers"][name]["enabled"] = sub == "on"
-        _mcp_file_save(data)
-        mcp_connect_all(verbose=False)
-        return f"{name}: {'aktif' if sub == 'on' else 'dimatikan'}."
+        return mcp_enable(parts[1].lower(), sub == "on")[1]
     if sub == "reload":
         mcp_connect_all(verbose=False)
     return mcp_status() + ("\n\nTambah: /mcp add <nama> <url> [token] · Hapus: /mcp remove <nama> · "
@@ -2031,6 +2086,90 @@ def mcp_status():
     if not MCP_CLIENTS:
         return "Belum ada integrasi. Aktifkan dengan /buffer <key> atau /composio <key> (server lain: ~/.arve/mcp.json)."
     return "\n".join(f"• {n}: " + (f"GAGAL — {c.error}" if c.error else f"{len(c.tools)} tools") for n, c in MCP_CLIENTS.items())
+
+# ---------------------------------------------------------------- koneksi (gaya MCP)
+# Daftar koneksi mulai kosong. Pemilik menambah sendiri: server MCP (GitHub, server lain) atau
+# laporan bisnis baca-saja (ARVEPoS, ARVEMART). Semua koneksi berjalan di server; aplikasi hanya mengatur.
+CONNECTION_TEMPLATES = [
+    {"id": "github", "type": "mcp", "title": "GitHub", "url": "https://api.githubcopilot.com/mcp/",
+     "header": "Authorization", "needs_token": True,
+     "token_hint": "Personal access token GitHub (github_pat_… atau ghp_…)",
+     "help": "Repo, issue dan pull request. Aksi yang mengubah sesuatu tetap minta izin."},
+    {"id": "mcp", "type": "mcp", "title": "Server MCP lain", "url": "", "header": "Authorization",
+     "needs_token": False, "token_hint": "Token atau API key (kosongkan bila tidak perlu)",
+     "help": "Alamat Streamable HTTP, misalnya https://contoh.com/mcp."},
+] + [{"id": n, "type": "report", "title": sp["title"], "url": "", "needs_token": True,
+      "token_hint": f"Token baca-saja dari {sp['title']}",
+      "help": f"Laporan baca-saja. URL dasar endpoint agent di {sp['title']}, misalnya https://…/api/agent/v1."}
+     for n, sp in BIZ.SOURCES.items()]
+
+def connections_list():
+    data = _mcp_file_load()
+    off = data.get("disabled_tools") or {}
+    names = [n for n, (env, _) in MCP_PRESETS.items() if os.environ.get(env)] + \
+            [n for n in data["servers"] if n not in MCP_PRESETS]
+    items = []
+    for n in names:
+        cfg = {**(MCP_PRESETS[n][1] if n in MCP_PRESETS else {}), **data["servers"].get(n, {})}
+        cl = MCP_CLIENTS.get(n)
+        on = cfg.get("enabled") is not False
+        items.append({"id": n, "type": "mcp", "title": cfg.get("title") or n, "url": cfg.get("url", ""),
+                      "enabled": on, "preset": n in MCP_PRESETS,
+                      "status": "off" if not on else ("error" if not cl or cl.error else "ok"),
+                      "error": (cl.error if cl else None) if on else None,
+                      "tools": len(cl.tools) if cl else 0, "tools_off": len(off.get(n) or [])})
+    for n, url in BIZ.configured(os.environ).items():
+        sp = BIZ.SOURCES[n]
+        items.append({"id": n, "type": "report", "title": sp["title"], "url": url, "enabled": True, "preset": False,
+                      "status": "ok", "error": None, "reports": sp["reports"]})
+    return items
+
+def connection_get(name):
+    return next((c for c in connections_list() if c["id"] == name), None)
+
+def connection_add(body):
+    """(kode, objek). type 'mcp': name, url, token, header. type 'report': source, url, token."""
+    body = body if isinstance(body, dict) else {}
+    if body.get("type") == "report":
+        src = str(body.get("source") or body.get("name") or "").lower()
+        if src not in BIZ.SOURCES:
+            return 400, {"error": "sumber laporan tidak dikenal"}
+        url, token = str(body.get("url") or "").strip().rstrip("/"), str(body.get("token") or "").strip()
+        try:
+            BIZ._check_url(url)
+        except BIZ.ReportError as e:
+            return 400, {"error": str(e)}
+        if not token or re.search(r"\s", token):
+            return 400, {"error": "token baca-saja wajib diisi"}
+        env = BIZ.SOURCES[src]["env"]
+        for k, v in ((env + "_REPORT_URL", url), (env + "_REPORT_TOKEN", token)):
+            env_write(k, v)
+            os.environ[k] = v
+        return 201, {"info": f"{BIZ.SOURCES[src]['title']} tersambung.", "connection": connection_get(src)}
+    name = str(body.get("name") or "").strip().lower()
+    ok, msg = mcp_add(name, str(body.get("url") or ""), str(body.get("token") or ""),
+                      str(body.get("header") or "Authorization"), str(body.get("title") or ""))
+    if not ok:
+        return 400, {"error": msg}
+    return 201, {"info": msg, "connection": connection_get(name)}
+
+def connection_remove(name):
+    c = connection_get(name)
+    if not c:
+        return False
+    if c["type"] == "report":
+        env = BIZ.SOURCES[name]["env"]
+        for k in (env + "_REPORT_URL", env + "_REPORT_TOKEN"):
+            env_write(k, "")
+            os.environ.pop(k, None)
+        return True
+    return mcp_remove(name)[0]
+
+def connection_tools(name):
+    cl = MCP_CLIENTS.get(name)
+    off = set((_mcp_file_load().get("disabled_tools") or {}).get(name) or [])
+    return [{"name": t["name"], "description": (t.get("description") or "")[:300], "enabled": t["name"] not in off,
+             "readonly": mcp_readonly(cl, t["name"], t)} for t in (cl.tools if cl else [])]
 
 # ---------------------------------------------------------------- skill bawaan
 from arve.skills_text import DEFAULT_SKILLS  # noqa: E402
@@ -4487,8 +4626,46 @@ def api_v1(llm, method, path, q, body, actor="api"):
     # ---- laporan bisnis
     if head == "integrations" and method == "GET":
         on = BIZ.configured(os.environ)
-        return 200, {"items": [{"id": n, "title": sp["title"], "connected": n in on, "reports": sp["reports"]}
-                               for n, sp in BIZ.SOURCES.items()]}
+        return 200, {"items": [{"id": n, "title": sp["title"], "connected": True, "reports": sp["reports"]}
+                               for n, sp in BIZ.SOURCES.items() if n in on]}
+    # ---- koneksi (MCP dan laporan bisnis), daftar mulai kosong
+    if head == "connections":
+        if rid is None and method == "GET":
+            return 200, {"items": connections_list()}
+        if rid == "templates" and sub is None and method == "GET":
+            return 200, {"items": CONNECTION_TEMPLATES}
+        if rid is None and method == "POST":
+            with AGENT_LOCK:
+                return connection_add(body)
+        c = connection_get(rid) if rid and re.fullmatch(MCP_NAME_RE, rid) else None
+        if not c:
+            return 404, {"error": "koneksi tidak ada"}
+        if sub is None and method == "GET":
+            return 200, {**c, "tools_list": connection_tools(rid) if c["type"] == "mcp" else []}
+        if sub is None and method == "DELETE":
+            with AGENT_LOCK:
+                connection_remove(rid)
+            return 200, {"ok": True}
+        if c["type"] != "mcp":
+            return 400, {"error": "laporan bisnis hanya bisa disambungkan atau dihapus"}
+        if sub is None and method == "PATCH":
+            if not isinstance(g("enabled"), bool):
+                return 400, {"error": "enabled harus true atau false"}
+            with AGENT_LOCK:
+                mcp_enable(rid, g("enabled"))
+            return 200, connection_get(rid)
+        if sub == "tools" and method == "GET":
+            return 200, {"items": connection_tools(rid)}
+        if sub == "tools" and method == "PATCH":
+            if not isinstance(g("enabled"), bool) or not isinstance(g("tool"), str):
+                return 400, {"error": "butuh tool (teks) dan enabled (true/false)"}
+            with AGENT_LOCK:
+                ok, msg = mcp_tool_enable(rid, g("tool"), g("enabled"))
+            return (200, {"info": msg, "items": connection_tools(rid)}) if ok else (400, {"error": msg})
+        if sub == "test" and method == "POST":
+            with AGENT_LOCK:
+                mcp_connect_all(verbose=False)
+            return 200, connection_get(rid)
     if head == "reports" and method == "GET" and rid and sub:
         try:
             data = BIZ.fetch(os.environ, rid, sub, (q.get("start") or [None])[0], (q.get("end") or [None])[0],
@@ -4508,7 +4685,7 @@ def api_v1(llm, method, path, q, body, actor="api"):
             return (200, {"ok": True}) if DB.token_revoke(db_path(), token_id=int(sub)) else (404, {"error": "token tidak ada"})
     return 404, {"error": "rute tidak ada"}
 
-_AUDIT_TARGET = ("id", "name", "key", "path", "model", "provider", "status", "ok", "schedule")
+_AUDIT_TARGET = ("id", "name", "source", "key", "path", "model", "provider", "status", "ok", "schedule", "tool", "enabled")
 
 def panel_audit(path, body, actor):
     """Aksi panel yang mengubah sesuatu. Hanya nama field dan target yang dicatat, bukan isinya
@@ -4516,8 +4693,8 @@ def panel_audit(path, body, actor):
     if not isinstance(body, dict):
         body = {}
     tgt = {k: str(body[k])[:120] for k in _AUDIT_TARGET if k in body and not (k == "key" and path != "/api/env")}
-    audit_log(path[len("/api/"):].replace("/", "."), tgt.get("id") or tgt.get("name") or tgt.get("key") or tgt.get("path") or "",
-          actor, fields=sorted(body)[:20], **{k: v for k, v in tgt.items() if k in ("status", "ok", "model", "provider", "schedule")})
+    audit_log(path[len("/api/"):].replace("/", "."), tgt.get("id") or tgt.get("name") or tgt.get("source") or tgt.get("key") or tgt.get("path") or "",
+          actor, fields=sorted(body)[:20], **{k: v for k, v in tgt.items() if k in ("status", "ok", "model", "provider", "schedule", "tool", "enabled")})
 
 def panel_api(llm, method, path, q, body):
     """Kembalikan (status, objek JSON)."""

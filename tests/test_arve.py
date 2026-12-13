@@ -262,6 +262,53 @@ class TestMCP(unittest.TestCase):
             A.mcp_command("remove notion")
             srv.close()
 
+    def test_connections_api(self):
+        """Koneksi gaya MCP: daftar mulai kosong, tambah, matikan tool, matikan koneksi, hapus."""
+        api = lambda m, path, body=None: A.api_v1(None, m, "/api/v1" + path, {}, body or {})
+        saved = {k: os.environ.pop(k, None) for k in ("ARVEPOS_REPORT_URL", "ARVEMART_REPORT_URL",
+                                                      "BUFFER_API_KEY", "COMPOSIO_API_KEY")}
+        A.mcp_connect_all(verbose=False)
+        srv = self.make_server(False)
+        try:
+            self.assertEqual(api("GET", "/connections"), (200, {"items": []}))
+            self.assertEqual(api("GET", "/integrations"), (200, {"items": []}))
+            code, tpl = api("GET", "/connections/templates")
+            self.assertEqual(code, 200)
+            self.assertIn("github", [t["id"] for t in tpl["items"]])
+            self.assertIn("arvepos", [t["id"] for t in tpl["items"]])
+            code, r = api("POST", "/connections", {"type": "mcp", "name": "gh", "url": srv.url + "/mcp", "token": "KUNCIRAHASIA"})
+            self.assertEqual(code, 201, r)
+            self.assertEqual((r["connection"]["status"], r["connection"]["tools"]), ("ok", 2))
+            self.assertNotIn("KUNCIRAHASIA", json.dumps(api("GET", "/connections")[1]))
+            code, r = api("PATCH", "/connections/gh/tools", {"tool": "create_post", "enabled": False})
+            self.assertEqual(code, 200, r)
+            self.assertNotIn("gh__create_post", A.MCP_TOOLS)
+            self.assertIn("gh__get_account", A.MCP_TOOLS)
+            self.assertEqual(api("GET", "/connections/gh")[1]["tools_off"], 1)
+            self.assertEqual(api("PATCH", "/connections/gh", {"enabled": False})[1]["status"], "off")
+            self.assertNotIn("gh", A.MCP_CLIENTS)
+            api("PATCH", "/connections/gh", {"enabled": True})
+            self.assertNotIn("gh__create_post", A.MCP_TOOLS)          # tool yang dimatikan tetap mati
+            self.assertEqual(api("POST", "/connections", {"type": "report", "source": "arvepos",
+                                                          "url": "http://contoh.com/api", "token": "abcdef"})[0], 400)
+            code, r = api("POST", "/connections", {"type": "report", "source": "arvepos",
+                                                   "url": "https://pos.contoh.com/api/agent/v1", "token": "abcdef"})
+            self.assertEqual(code, 201, r)
+            self.assertEqual(sorted(c["id"] for c in api("GET", "/connections")[1]["items"]), ["arvepos", "gh"])
+            self.assertEqual(api("DELETE", "/connections/arvepos")[0], 200)
+            self.assertEqual(api("DELETE", "/connections/gh")[0], 200)
+            self.assertEqual(api("GET", "/connections"), (200, {"items": []}))
+            self.assertEqual(api("GET", "/connections/../x")[0], 404)
+            self.assertNotIn("KUNCIRAHASIA", (A.HOME / ".env").read_text())
+        finally:
+            A.mcp_command("remove gh")
+            for k, v in saved.items():
+                if v is not None:
+                    os.environ[k] = v
+            for k in ("ARVEPOS_REPORT_URL", "ARVEPOS_REPORT_TOKEN"):
+                os.environ.pop(k, None)
+            srv.close()
+
     def test_mcp_add_validation(self):
         self.assertIn("Pakai:", A.mcp_command("add x"))
         self.assertIn("URL harus", A.mcp_command("add tes http://contoh.com/mcp"))
