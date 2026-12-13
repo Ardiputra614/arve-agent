@@ -96,6 +96,27 @@ MIGRATIONS = [
         last_used_ts REAL
     );
     """,
+    # v4: percakapan aplikasi/dashboard. Tugas bisa terkait satu percakapan.
+    """
+    CREATE TABLE conversations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL DEFAULT '',
+        mode TEXT NOT NULL DEFAULT 'agent',
+        created_ts REAL NOT NULL,
+        updated_ts REAL NOT NULL
+    );
+    CREATE TABLE messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        meta TEXT NOT NULL DEFAULT '{}',
+        task_id INTEGER,
+        ts REAL NOT NULL
+    );
+    CREATE INDEX messages_conv ON messages(conversation_id, id);
+    ALTER TABLE tasks ADD COLUMN conversation_id INTEGER;
+    """,
 ]
 
 # ---------------------------------------------------------------- siklus status tugas
@@ -213,7 +234,8 @@ def _task(r):
     return {"id": d["id"], "title": d["title"], "owner": d["owner"], "status": d["status"], "detail": d["detail"],
             "notes": json.loads(d["notes"] or "[]"), "by": d["created_by"], "updated": d["updated"],
             "created_ts": d["created_ts"], "updated_ts": d["updated_ts"], "result": d.get("result") or "",
-            "started_ts": d.get("started_ts"), "finished_ts": d.get("finished_ts")}
+            "started_ts": d.get("started_ts"), "finished_ts": d.get("finished_ts"),
+            "conversation_id": d.get("conversation_id")}
 
 
 def _event(con, tid, kind, actor="", **data):
@@ -468,3 +490,56 @@ def token_revoke(path, raw=None, token_id=None):
 def tokens(path):
     return rows(path, "SELECT id, label, created_ts, expires_ts, last_used_ts FROM api_tokens WHERE expires_ts > ? "
                       "ORDER BY id", (time.time(),))
+
+
+# ---------------------------------------------------------------- percakapan
+def conv_create(path, title, mode="agent"):
+    now = time.time()
+    with tx(path) as con:
+        return con.execute("INSERT INTO conversations(title, mode, created_ts, updated_ts) VALUES(?,?,?,?)",
+                           (title[:120], mode, now, now)).lastrowid
+
+
+def conv_get(path, cid):
+    r = rows(path, "SELECT * FROM conversations WHERE id = ?", (int(cid),))
+    return r[0] if r else None
+
+
+def convs(path, limit=50):
+    return rows(path, "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS messages "
+                      "FROM conversations c ORDER BY updated_ts DESC LIMIT ?", (int(limit),))
+
+
+def conv_delete(path, cid):
+    with tx(path) as con:
+        con.execute("UPDATE tasks SET conversation_id = NULL WHERE conversation_id = ?", (int(cid),))
+        return con.execute("DELETE FROM conversations WHERE id = ?", (int(cid),)).rowcount
+
+
+def msg_add(path, cid, role, content, task_id=None, **meta):
+    now = time.time()
+    with tx(path) as con:
+        mid = con.execute("INSERT INTO messages(conversation_id, role, content, meta, task_id, ts) VALUES(?,?,?,?,?,?)",
+                          (int(cid), role, content, json.dumps(meta, ensure_ascii=False), task_id, now)).lastrowid
+        con.execute("UPDATE conversations SET updated_ts = ? WHERE id = ?", (now, int(cid)))
+        return mid
+
+
+def msgs(path, cid, after_id=0, limit=200):
+    out = rows(path, "SELECT * FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?",
+               (int(cid), int(after_id), int(limit)))
+    for m in out:
+        m["meta"] = json.loads(m["meta"] or "{}")
+    return out
+
+
+def msgs_recent(path, cid, n=20):
+    """n pesan terakhir (lama → baru), untuk menyusun ulang konteks setelah restart."""
+    out = rows(path, "SELECT role, content FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?",
+               (int(cid), int(n)))
+    return out[::-1]
+
+
+def task_link(path, tid, cid):
+    with tx(path) as con:
+        con.execute("UPDATE tasks SET conversation_id = ? WHERE id = ?", (int(cid), int(tid)))
