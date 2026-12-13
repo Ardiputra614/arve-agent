@@ -2,6 +2,8 @@
 
 ## Belum dirilis
 
+## 2.2.0
+
 - Lampiran seperti WhatsApp: kirim foto, PDF, dokumen Word/Excel/PowerPoint, CSV, kode, dan APK di chat. Agent membaca isinya (gambar lewat model vision; APK: paket, versi, SDK, izin) dan bisa mengirim file balik. Lampiran tersimpan di `~/.arve/files`, dihapus otomatis setelah 30 hari kecuali disimpan ke Dokumen. Tool baru `documents` untuk membaca dokumen tersimpan lagi.
 
 - `GET /conversations/{id}` menyertakan `active_task_id`, jadi aplikasi bisa menyambung lagi ke jawaban yang sedang dikerjakan setelah chat ditutup.
