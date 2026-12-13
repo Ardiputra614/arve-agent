@@ -10,6 +10,12 @@
 - `arve --backup` menyertakan salinan database yang konsisten walau agent sedang berjalan.
 - Program kini terdiri dari `arve_agent.py` dan folder `arve/`. `install.sh` dan `arve update` menyalin keduanya.
 
+**Siklus status tugas dan log audit (Fase 1)**
+- Status tugas mengikuti spesifikasi: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`. Nama lama (`todo`, `doing`, `done`, `blocked`) tetap diterima dan data lama diubah otomatis.
+- Perpindahan status diperiksa. Agent tidak bisa melompat, misalnya dari `pending` langsung ke `completed`. Pemilik di panel tetap bisa memaksa.
+- Setiap tugas punya riwayat (`task_events`): dibuat, ganti status, catatan, beserta pelakunya. Waktu mulai dan selesai dicatat.
+- Log audit (`audit_logs`): login panel (berhasil dan gagal), setiap perubahan dari panel, dan keputusan persetujuan. Hanya nama field dan targetnya yang dicatat, bukan isi `.env` atau isi file.
+
 **Persetujuan & keamanan**
 - Satu pengaturan persetujuan `ARVE_APPROVAL` dengan lima mode: `manual` (default), `auto`, `coding`, `smart`, `all`. Ganti lewat `arve access mode <nama>`. Variabel lama (`ARVE_AUTO`, `ARVE_CODING`, `ARVE_SMART`, `ARVE_AUTO_ALL`) tetap dibaca sebagai cadangan.
 - Batas keras di semua mode: `git push` (kecuali `ARVE_ALLOW_PUSH=1` di mode `all`), `sudo`, `systemctl`, pola blokir, aksi di luar home, dan folder `ARVE_ASK_PATHS`. Tugas terjadwal, mode perusahaan, dan sub-agent tidak pernah mendapat izin otomatis.
