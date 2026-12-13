@@ -2644,6 +2644,13 @@ def db_path():
         _DB_IMPORTED.add(str(f))
     return f
 
+def audit_log(action, target="", actor="", **detail):
+    """Catat aksi penting ke audit_logs. Tidak pernah menggagalkan aksinya sendiri."""
+    try:
+        DB.audit(db_path(), action, target, actor or CURRENT_ROLE or "", **detail)
+    except Exception as e:                       # disk penuh dll.
+        print(red(f"  ⚠ log audit gagal: {e}"), file=sys.stderr)
+
 def add_usage(i, o, cached=0, provider="", model="", task_id=None):
     USAGE["in"] += i; USAGE["out"] += o; USAGE["cached"] += cached
     DB.usage_add(db_path(), dt.date.today().isoformat(), i, o, cached, provider, model, task_id,
@@ -3348,21 +3355,29 @@ def _board():
     return DB.tasks(db_path())
 
 def t_task_add(title, owner, detail=""):
-    tid = DB.task_add(db_path(), title, owner, "todo", detail, CURRENT_ROLE or "pemilik", _fmt(time.time()))
+    tid = DB.task_add(db_path(), title, owner, DB.PENDING, detail, CURRENT_ROLE or "pemilik", _fmt(time.time()))
     return f"OK: tugas T{tid} dibuat untuk {owner}."
 
-def t_task_update(id, status=None, note=None):
-    if status and status not in ("todo", "doing", "review", "done", "blocked"):
-        return "GAGAL: status harus todo/doing/review/done/blocked."
-    note = f"{_fmt(time.time())} {CURRENT_ROLE or 'pemilik'}: {note}" if note else None
-    t = DB.task_update(db_path(), int(id), _fmt(time.time()), status=status, note=note)
+def t_task_update(id, status=None, note=None, force=False):
+    actor = CURRENT_ROLE or "pemilik"
+    note = f"{_fmt(time.time())} {actor}: {note}" if note else None
+    try:
+        t = DB.task_update(db_path(), int(id), _fmt(time.time()), status=status, note=note, actor=actor, force=force)
+    except DB.TransitionError as e:
+        return f"GAGAL: {e}"
     return f"OK: T{id} → {t['status']}." if t else f"T{id} tidak ada."
 
+def task_open(t):
+    return t["status"] not in DB.FINAL
+
+TASK_ICON = {"pending": "⬜", "planning": "📝", "running": "🔄", "review": "👀", "completed": "✅",
+             "approval_required": "⏸", "failed": "⛔", "cancelled": "🚫"}
+
 def t_task_list(owner=None, include_done=False):
-    rows = [t for t in _board() if (include_done or t["status"] != "done") and (not owner or t["owner"] == owner)]
+    rows = [t for t in _board() if (include_done or task_open(t)) and (not owner or t["owner"] == owner)]
     if not rows:
         return "Papan tugas kosong."
-    icon = {"todo": "⬜", "doing": "🔄", "review": "👀", "done": "✅", "blocked": "⛔"}
+    icon = TASK_ICON
     return "\n".join(f"{icon.get(t['status'], '•')} T{t['id']} [{t['owner']}] {t['title']}"
                      + (f"\n     ↳ {t['notes'][-1]}" if t["notes"] else "") for t in rows)
 
@@ -3416,6 +3431,7 @@ def approval_decide(aid, ok):
     else:
         msg = f"❌ #{aid} ditolak ({a['tool']})."
     co_log(msg.splitlines()[0])
+    audit_log("approval." + ("approved" if ok else "rejected"), f"#{aid}", tool=a["tool"], role=a["role"])
     return msg
 
 def co_log(text):
@@ -3555,7 +3571,7 @@ def company_status():
     co_init()
     roles = co_roles()
     jobs = [j for j in load_jobs() if j.get("kind") == "company" and j.get("enabled")]
-    todo = [t for t in _board() if t["status"] != "done"]
+    todo = [t for t in _board() if task_open(t)]
     pend = [a for a in _approvals() if a["status"] == "pending"]
     lines = [f"🏢 Perusahaan · folder: {CO}",
              "Divisi: " + ", ".join(f"{n}" + (f" ({r['model']})" if r["model"] else "") for n, r in roles.items()),
@@ -3655,7 +3671,8 @@ TOOLS.update({
     "delegate": (t_delegate, "(Khusus CEO) Tugaskan pekerjaan ke divisi. instruction harus lengkap & mandiri. Mengembalikan laporan divisi.",
         {"role": "string", "instruction": "string"}),
     "task_add": (t_task_add, "Tambah tugas ke papan tugas perusahaan.", {"title": "string", "owner": "string", "detail": "string?"}),
-    "task_update": (t_task_update, "Ubah status (todo/doing/review/done/blocked) atau tambah catatan tugas.",
+    "task_update": (t_task_update, "Ubah status (pending/planning/running/review/completed/approval_required/failed/cancelled; "
+        "nama lama todo/doing/done/blocked tetap diterima) atau tambah catatan tugas.",
         {"id": "integer", "status": "string?", "note": "string?"}),
     "task_list": (t_task_list, "Lihat papan tugas.", {"owner": "string?", "include_done": "boolean?"}),
 })
@@ -4251,6 +4268,17 @@ def _tail(f, n=6000):
     except OSError:
         return ""
 
+_AUDIT_TARGET = ("id", "name", "key", "path", "model", "provider", "status", "ok", "schedule")
+
+def panel_audit(path, body, actor):
+    """Aksi panel yang mengubah sesuatu. Hanya nama field dan target yang dicatat, bukan isinya
+    (nilai .env, isi file, dan teks bisa berisi rahasia)."""
+    if not isinstance(body, dict):
+        body = {}
+    tgt = {k: str(body[k])[:120] for k in _AUDIT_TARGET if k in body and not (k == "key" and path != "/api/env")}
+    audit_log(path[len("/api/"):].replace("/", "."), tgt.get("id") or tgt.get("name") or tgt.get("key") or tgt.get("path") or "",
+          actor, fields=sorted(body)[:20], **{k: v for k, v in tgt.items() if k in ("status", "ok", "model", "provider", "schedule")})
+
 def panel_api(llm, method, path, q, body):
     """Kembalikan (status, objek JSON)."""
     g = lambda k, d=None: body.get(k, d)
@@ -4263,7 +4291,7 @@ def panel_api(llm, method, path, q, body):
                      "mcp": {n: (c.error or f"{len(c.tools)} tools") for n, c in MCP_CLIENTS.items()},
                      "jobs": len([j for j in load_jobs() if j.get("enabled")]),
                      "approvals": len([a for a in _approvals() if a["status"] == "pending"]) if company_on() else 0,
-                     "tasks": len([t for t in _board() if t["status"] != "done"]) if company_on() else 0,
+                     "tasks": len([t for t in _board() if task_open(t)]) if company_on() else 0,
                      "telegram": bool(TG_DELIVER), "busy": PANEL["busy"], "grant": grant_active(),
                      "sandbox": sandbox_ok(), "latest": check_update(timeout=3),
                      "notices": list(NOTICES)[-15:][::-1], "company": company_on(),
@@ -4383,7 +4411,7 @@ def panel_api(llm, method, path, q, body):
         co_init()
         return 200, {"info": t_task_add(g("title") or "(tanpa judul)", g("owner") or "ceo", g("detail") or "")}
     if path == "/api/tasks/update":
-        return 200, {"info": t_task_update(int(g("id")), g("status") or None, g("note") or None)}
+        return 200, {"info": t_task_update(int(g("id")), g("status") or None, g("note") or None, force=True)}
     if path == "/api/tasks/delete":
         DB.task_delete(db_path(), int(g("id")))
         return 200, {"ok": True}
@@ -4581,11 +4609,13 @@ def start_panel(llm):
                     tok = secrets.token_urlsafe(32)
                     sessions[tok] = time.time() + 12 * 3600
                     activity(f"🔑 login panel dari {ip}")
+                    audit_log("panel.login", ip, f"panel:{ip}")
                     return self._send(200, {"ok": True}, extra={
                         "Set-Cookie": f"arve={tok}{self._cookie_attr()}; Max-Age=43200"})
                 fails[ip] = [f[0] + 1, time.time()]
                 time.sleep(1)
                 activity(f"⛔ login gagal dari {ip}")
+                audit_log("panel.login_failed", ip, f"panel:{ip}")
                 return self._send(401, {"error": "password salah"})
             if u.path == "/api/logout":
                 c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
@@ -4594,9 +4624,12 @@ def start_panel(llm):
             if not self._authed():
                 return self._send(401, {"error": "login"})
             try:
-                code, obj = panel_api(llm, "POST", u.path, {}, self._body())
+                body = self._body()
+                code, obj = panel_api(llm, "POST", u.path, {}, body)
             except Exception as e:
-                code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+                body, code, obj = {}, 500, {"error": f"{type(e).__name__}: {e}"}
+            if code < 400 and not u.path.startswith("/api/chat"):
+                panel_audit(u.path, body, f"panel:{ip}")
             self._send(code, obj)
 
     try:
@@ -4638,7 +4671,7 @@ textarea{min-height:180px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
 .msg.user{background:#1d3a6e;margin-left:15%}.msg.agent{background:#16233c}.msg.tool{background:transparent;border:1px dashed var(--line);color:var(--mut);font:12px ui-monospace,monospace}
 .msg.info{color:var(--acc);font-size:13px}#chatbox{max-height:58vh;overflow-y:auto}
 .badge{display:inline-block;border-radius:99px;padding:0 8px;font-size:12px;border:1px solid var(--line)}
-.b-todo{color:#bbb}.b-doing{color:var(--blue);border-color:var(--blue)}.b-review{color:var(--acc);border-color:var(--acc)}.b-done{color:var(--ok);border-color:var(--ok)}.b-blocked{color:var(--bad);border-color:var(--bad)}
+.b-pending,.b-cancelled{color:#bbb}.b-planning,.b-running{color:var(--blue);border-color:var(--blue)}.b-review,.b-approval_required{color:var(--acc);border-color:var(--acc)}.b-completed{color:var(--ok);border-color:var(--ok)}.b-failed{color:var(--bad);border-color:var(--bad)}
 .b-pending{color:var(--acc);border-color:var(--acc)}.b-approved{color:var(--ok)}.b-rejected{color:var(--bad)}
 @media(max-width:560px){#hdr{display:none}}#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#24324f;padding:10px 16px;border-radius:10px;display:none;max-width:90vw;z-index:20}
 .confirm{border:2px solid var(--acc)}#login{max-width:360px;margin:15vh auto}
@@ -4703,7 +4736,7 @@ async company(){const c=await api('/api/company');const prof=area(c.profile,'220
  $('#main').append(card('Tambah divisi',nn,el('p'),nt,el('p'),btn('Tambah',async()=>{await api('/api/company/role',{name:nn.value.trim(),text:nt.value});go('company')},'pri')),
   card('Izin otomatis (settings.json)',el('p',{cls:'mut small'},'auto_allow = tool yang boleh tanpa izin saat siklus otomatis (shell, Claude CLI, jadwal & skill tidak bisa). Izin tool per divisi ada di baris tools: tiap divisi.'),st,el('p'),btn('Simpan',()=>api('/api/company/settings',{text:st.value}).then(()=>toast('Tersimpan ✓')),'pri')))},
 async tasks(){const d=await api('/api/tasks');const t=el('input',{placeholder:'Judul tugas'}),o=el('select',{},d.roles.map(r=>el('option',{value:r},r))),de=el('input',{placeholder:'Detail (opsional)'});
- const list=el('div',{cls:'list'},d.tasks.length?d.tasks.map(x=>{const s=el('select',{},['todo','doing','review','done','blocked'].map(v=>{const op=el('option',{value:v},v);if(v===x.status)op.selected=true;return op}));
+ const list=el('div',{cls:'list'},d.tasks.length?d.tasks.map(x=>{const s=el('select',{},['pending','planning','running','review','completed','approval_required','failed','cancelled'].map(v=>{const op=el('option',{value:v},v);if(v===x.status)op.selected=true;return op}));
   const n=el('input',{placeholder:'catatan'});return el('div',{},el('div',{},el('b',{},'T'+x.id+' '),x.title,' ',el('span',{cls:'badge b-'+x.status},x.status),' ',el('span',{cls:'mut small'},'· '+x.owner+' · '+x.updated)),
   x.detail?el('div',{cls:'mut small'},x.detail):'',x.notes.length?el('pre',{cls:'mut'},x.notes.slice(-3).join('\n')):'',
   el('div',{cls:'row'},s,n,btn('Update',async()=>{await api('/api/tasks/update',{id:x.id,status:s.value,note:n.value});go('tasks')}),btn('Hapus',async()=>{await api('/api/tasks/delete',{id:x.id});go('tasks')},'bad')))}):el('div',{cls:'mut'},'Papan tugas kosong.'));

@@ -377,6 +377,19 @@ class TestMCPPolicy(unittest.TestCase):
         self.assertFalse(A.mcp_readonly(buf, "create_post", {"annotations": {"readOnlyHint": True}}))
 
 
+# ====================================================================== log audit
+class TestAuditLog(unittest.TestCase):
+    def test_panel_audit_never_stores_values(self):
+        A.panel_audit("/api/env", {"key": "OPENROUTER_API_KEY", "value": "sk-rahasia-123"}, "panel:127.0.0.1")
+        A.panel_audit("/api/file", {"path": "skills/x.md", "content": "isi rahasia"}, "panel:127.0.0.1")
+        rows = A.DB.audit_list(A.db_path(), limit=2)
+        self.assertEqual([r["action"] for r in rows], ["file", "env"])
+        self.assertEqual(rows[1]["target"], "OPENROUTER_API_KEY")
+        dump = json.dumps(rows)
+        self.assertNotIn("sk-rahasia", dump)
+        self.assertNotIn("isi rahasia", dump)
+
+
 # ====================================================================== backup / restore
 class TestBackup(unittest.TestCase):
     def test_roundtrip_and_permissions(self):
