@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Kompilasi (tanpa dependency)
-        run: python -m py_compile arve_agent.py
+        run: python -m py_compile arve_agent.py arve/*.py
       - name: Test suite (fungsional + keamanan)
         run: python -m unittest discover -s tests -v
         timeout-minutes: 5

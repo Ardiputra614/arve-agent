@@ -27,6 +27,8 @@ _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
 VERSION = "1.16.0"
 HOME = pathlib.Path.home() / ".arve"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
+from arve import db as DB  # noqa: E402
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
 MAX_STEPS = int(os.environ.get("ARVE_MAX_STEPS", "60") or 60)   # batas langkah tool per giliran (riset mendalam butuh banyak)
@@ -2615,32 +2617,43 @@ def run_tool(name, raw_args):
 # ---------------------------------------------------------------- LLM
 STATE_FILE = HOME / "state.json"
 USAGE = {"in": 0, "out": 0, "cached": 0}
-USAGE_FILE = HOME / "usage.json"
+USAGE_FILE = HOME / "usage.json"            # versi ≤1.16; isinya dipindah ke arve.db
+_DB_IMPORTED = set()
 
-def add_usage(i, o, cached=0):
+def db_path():
+    """~/.arve/arve.db. Data JSON versi lama (papan tugas, persetujuan, pemakaian token) dipindah sekali;
+    file aslinya tidak dihapus, hanya diberi akhiran .dipindah."""
+    f = HOME / "arve.db"
+    if str(f) not in _DB_IMPORTED:
+        HOME.mkdir(parents=True, exist_ok=True)
+        src = {"board": CO / "board.json", "approvals": CO / "approvals.json", "usage": USAGE_FILE}
+        old = {k: v for k, v in src.items() if v.is_file()}
+        if old:
+            done = DB.import_json(f, board=_jload(old["board"], []) if "board" in old else None,
+                                  approvals_list=_jload(old["approvals"], []) if "approvals" in old else None,
+                                  usage=_jload(old["usage"], {}) if "usage" in old else None)
+            for k, v in old.items():
+                try:
+                    v.replace(v.with_name(v.name + ".dipindah"))
+                except OSError:
+                    pass
+            if done:
+                print(dim(f"  data lama dipindah ke {f.name}: {', '.join(done)}"), file=sys.stderr)
+        else:
+            DB.connect(f).close()
+        _DB_IMPORTED.add(str(f))
+    return f
+
+def add_usage(i, o, cached=0, provider="", model="", task_id=None):
     USAGE["in"] += i; USAGE["out"] += o; USAGE["cached"] += cached
-    try:
-        data = json.loads(USAGE_FILE.read_text())
-    except (OSError, ValueError):
-        data = {}
-    d = data.setdefault(dt.date.today().isoformat(), {"in": 0, "out": 0, "cached": 0, "calls": 0})
-    d["in"] += i; d["out"] += o; d["cached"] = d.get("cached", 0) + cached; d["calls"] += 1
-    for k in sorted(data)[:-31]:            # simpan 31 hari terakhir
-        data.pop(k)
-    HOME.mkdir(parents=True, exist_ok=True)
-    USAGE_FILE.write_text(json.dumps(data))
+    DB.usage_add(db_path(), dt.date.today().isoformat(), i, o, cached, provider, model, task_id,
+                 keep_days=int(os.environ.get("ARVE_USAGE_KEEP_DAYS") or 400))
 
 def usage_today():
-    try:
-        return json.loads(USAGE_FILE.read_text()).get(dt.date.today().isoformat(), {})
-    except (OSError, ValueError):
-        return {}
+    return DB.usage_by_day(db_path(), dt.date.today().isoformat()).get(dt.date.today().isoformat(), {})
 
 def usage_text():
-    try:
-        data = json.loads(USAGE_FILE.read_text())
-    except (OSError, ValueError):
-        data = {}
+    data = DB.usage_by_day(db_path(), (dt.date.today() - dt.timedelta(days=6)).isoformat())
     lim = int(os.environ.get("ARVE_DAILY_TOKENS") or 0)
     rows = [f"{k}: {v['in']//1000}k in ({v.get('cached',0)//1000}k cache) / {v['out']//1000}k out · {v['calls']} panggilan"
             for k, v in sorted(data.items())[-7:]]
@@ -2747,7 +2760,8 @@ class LLM:
                     raise RuntimeError(f"API mengembalikan error: {str(msg)[:300]}")
                 u = data.get("usage") or {}
                 add_usage(u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0,
-                          ((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0))
+                          ((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
+                          self.provider, self.model)
                 return data["choices"][0]["message"], u
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]
@@ -3331,30 +3345,18 @@ def co_unfilled():
 
 # ---- papan tugas
 def _board():
-    return _jload(CO / "board.json", [])
+    return DB.tasks(db_path())
 
 def t_task_add(title, owner, detail=""):
-    b = _board()
-    tid = max([t["id"] for t in b] + [0]) + 1
-    b.append({"id": tid, "title": title, "owner": owner, "status": "todo", "detail": detail,
-              "notes": [], "by": CURRENT_ROLE or "pemilik", "updated": _fmt(time.time())})
-    _jsave(CO / "board.json", b)
+    tid = DB.task_add(db_path(), title, owner, "todo", detail, CURRENT_ROLE or "pemilik", _fmt(time.time()))
     return f"OK: tugas T{tid} dibuat untuk {owner}."
 
 def t_task_update(id, status=None, note=None):
-    b = _board()
-    for t in b:
-        if t["id"] == int(id):
-            if status:
-                if status not in ("todo", "doing", "review", "done", "blocked"):
-                    return "GAGAL: status harus todo/doing/review/done/blocked."
-                t["status"] = status
-            if note:
-                t["notes"] = (t["notes"] + [f"{_fmt(time.time())} {CURRENT_ROLE or 'pemilik'}: {note}"])[-10:]
-            t["updated"] = _fmt(time.time())
-            _jsave(CO / "board.json", b)
-            return f"OK: T{id} → {t['status']}."
-    return f"T{id} tidak ada."
+    if status and status not in ("todo", "doing", "review", "done", "blocked"):
+        return "GAGAL: status harus todo/doing/review/done/blocked."
+    note = f"{_fmt(time.time())} {CURRENT_ROLE or 'pemilik'}: {note}" if note else None
+    t = DB.task_update(db_path(), int(id), _fmt(time.time()), status=status, note=note)
+    return f"OK: T{id} → {t['status']}." if t else f"T{id} tidak ada."
 
 def t_task_list(owner=None, include_done=False):
     rows = [t for t in _board() if (include_done or t["status"] != "done") and (not owner or t["owner"] == owner)]
@@ -3366,7 +3368,7 @@ def t_task_list(owner=None, include_done=False):
 
 # ---- antrean persetujuan
 def _approvals():
-    return _jload(CO / "approvals.json", [])
+    return DB.approvals(db_path())
 
 def approvals_text(pending_only=True):
     rows = [a for a in _approvals() if a["status"] == "pending" or not pending_only]
@@ -3375,46 +3377,44 @@ def approvals_text(pending_only=True):
     return "\n\n".join(f"#{a['id']} [{a['role']}] {a['tool']}\n{a['preview']}" for a in rows)
 
 def approval_create(role, tool, raw_args, why):
-    aps = _approvals()
-    aid = max([a["id"] for a in aps] + [0]) + 1
     try:
         args = json.loads(raw_args or "{}")
     except ValueError:
         args = {}
     preview = json.dumps(args, ensure_ascii=False, indent=1)
-    aps.append({"id": aid, "role": role, "tool": tool, "args": args, "cwd": str(ROOT), "why": why,
-                "preview": preview[:1500], "status": "pending", "created": _fmt(time.time()), "ts": time.time()})
-    _jsave(CO / "approvals.json", aps)
+    aid = DB.approval_add(db_path(), role=role, tool=tool, args=args, cwd=str(ROOT), why=why, preview=preview[:1500],
+                          status="pending", created=_fmt(time.time()), ts=time.time())
     NOTICES.append({"t": _fmt(time.time()), "text": f"⏸ Persetujuan #{aid} menunggu: {role} → {tool}"})
     return aid
 
 def approval_decide(aid, ok):
     global UI, AUTO_YES, ROOT
-    aps = _approvals()
-    a = next((x for x in aps if x["id"] == int(aid)), None)
+    a = DB.approval_get(db_path(), aid)
     if not a:
         return f"Persetujuan #{aid} tidak ada."
     if a["status"] != "pending":
         return f"#{aid} sudah {a['status']}."
     ttl = float(os.environ.get("ARVE_APPROVAL_TTL_HOURS", "24")) * 3600
     if ok and time.time() - a.get("ts", 0) > ttl:
-        a.update(status="expired", decided=_fmt(time.time()))
-        _jsave(CO / "approvals.json", aps)
+        DB.approval_set(db_path(), aid, only_if_status="pending", status="expired", decided=_fmt(time.time()))
         return f"⌛ #{aid} sudah kedaluwarsa (lebih dari {ttl/3600:g} jam) dan tidak dijalankan. Minta agent mengulang bila masih perlu."
+    # klaim dulu (atomik): dua keputusan bersamaan, dari proses mana pun, tidak bisa menjalankan aksi dua kali
+    if not DB.approval_set(db_path(), aid, only_if_status="pending", status="running" if ok else "rejected",
+                           decided=_fmt(time.time())):
+        return f"#{aid} sudah diproses."
     if ok:
         saved = (UI, AUTO_YES, ROOT)
         UI, AUTO_YES = ConsoleUI(), True
         ROOT = safe_workdir(a["cwd"], WORKSPACE)
+        res = "(gagal dijalankan)"
         try:
             res = run_tool(a["tool"], json.dumps(a["args"]))
         finally:
             UI, AUTO_YES, ROOT = saved
-        a.update(status="approved", result=res[:2000], decided=_fmt(time.time()))
+            DB.approval_set(db_path(), aid, status="approved", result=res[:2000])
         msg = f"✅ #{aid} disetujui & dijalankan ({a['tool']}):\n{res[:1500]}"
     else:
-        a.update(status="rejected", decided=_fmt(time.time()))
         msg = f"❌ #{aid} ditolak ({a['tool']})."
-    _jsave(CO / "approvals.json", aps)
     co_log(msg.splitlines()[0])
     return msg
 
@@ -4385,7 +4385,7 @@ def panel_api(llm, method, path, q, body):
     if path == "/api/tasks/update":
         return 200, {"info": t_task_update(int(g("id")), g("status") or None, g("note") or None)}
     if path == "/api/tasks/delete":
-        _jsave(CO / "board.json", [t for t in _board() if t["id"] != int(g("id"))])
+        DB.task_delete(db_path(), int(g("id")))
         return 200, {"ok": True}
     # ---- persetujuan
     if path == "/api/approvals" and method == "GET":
@@ -4909,11 +4909,21 @@ def backup(dest=None):
         sys.exit(red(f"Tidak ada data di {HOME}"))
     dest = pathlib.Path(dest or f"arve-backup-{dt.datetime.now().strftime('%Y%m%d-%H%M%S')}.tgz").expanduser().resolve()
     old = os.umask(0o077)
+    snap = None
     try:
+        db = HOME / "arve.db"
+        skip = {db.name, db.name + "-wal", db.name + "-shm", db.name + "-journal"}
         with tarfile.open(dest, "w:gz") as t:
-            t.add(HOME, arcname=".arve", filter=lambda ti: None if ti.issym() or ti.islnk() else ti)
+            t.add(HOME, arcname=".arve", filter=lambda ti: None if ti.issym() or ti.islnk() or (
+                ti.name.count("/") == 1 and ti.name.split("/")[1] in skip) else ti)
+            if db.is_file():                         # salinan konsisten walau agent sedang menulis
+                snap = dest.with_name(dest.name + ".db.tmp")
+                DB.snapshot(db, snap)
+                t.add(snap, arcname=".arve/arve.db")
     finally:
         os.umask(old)
+        if snap:
+            snap.unlink(missing_ok=True)
     os.chmod(dest, 0o600)
     print(green(f"✓ backup: {dest}") + dim(f"  ({dest.stat().st_size // 1024} KB, berisi API key — simpan aman)"))
     return dest
