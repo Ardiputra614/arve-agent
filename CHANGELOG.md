@@ -1,6 +1,6 @@
 # Changelog
 
-## Belum dirilis
+## 2.1.0
 
 **Koneksi gaya MCP**
 - Halaman Integrations diganti Koneksi: daftarnya mulai kosong, lalu pemilik menambah sendiri server MCP (misalnya GitHub) atau laporan ARVEPoS/ARVEMART. Tidak ada lagi sistem yang tampil sebelum disambungkan.
