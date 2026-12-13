@@ -609,3 +609,90 @@ def msgs_recent(path, cid, n=20):
 def task_link(path, tid, cid):
     with tx(path) as con:
         con.execute("UPDATE tasks SET conversation_id = ? WHERE id = ?", (int(cid), int(tid)))
+
+
+# ---------------------------------------------------------------- lampiran
+# Tabel lampiran dibuat bila belum ada, tanpa menaikkan versi skema: versi ARVE sebelumnya
+# (mis. setelah 'arve rollback') tetap bisa membuka database ini dan cukup mengabaikan tabelnya.
+_FILES_SQL = """
+    CREATE TABLE IF NOT EXISTS files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        mime TEXT NOT NULL DEFAULT '',
+        kind TEXT NOT NULL DEFAULT '',
+        size INTEGER NOT NULL DEFAULT 0,
+        sha256 TEXT NOT NULL DEFAULT '',
+        origin TEXT NOT NULL DEFAULT 'user',
+        conversation_id INTEGER,
+        task_id INTEGER,
+        saved INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL DEFAULT '',
+        created_ts REAL NOT NULL,
+        saved_ts REAL
+    );
+    CREATE INDEX IF NOT EXISTS files_conv ON files(conversation_id);
+"""
+
+
+def _files_ready(path):
+    # Dibuat di luar MIGRATIONS agar versi skema tetap sama dan rollback ke versi lama tetap aman.
+    with contextlib.closing(connect(path)) as con:
+        con.executescript(_FILES_SQL)
+
+
+_FILE_PUBLIC = ("id", "name", "mime", "kind", "size", "origin", "conversation_id", "task_id", "saved", "created_ts", "saved_ts")
+
+
+def file_add(path, **f):
+    _files_ready(path)
+    f.setdefault("created_ts", time.time())
+    cols = list(f)
+    with tx(path) as con:
+        return con.execute(f"INSERT INTO files({', '.join(cols)}) VALUES({', '.join('?' * len(cols))})",
+                           [f[c] for c in cols]).lastrowid
+
+
+def file_get(path, fid):
+    _files_ready(path)
+    r = rows(path, "SELECT * FROM files WHERE id = ?", (int(fid),))
+    return r[0] if r else None
+
+
+def files_list(path, saved=None, conversation_id=None, limit=500):
+    _files_ready(path)
+    sql, args = "SELECT * FROM files WHERE 1=1", []
+    if saved is not None:
+        sql += " AND saved = ?"
+        args.append(1 if saved else 0)
+    if conversation_id is not None:
+        sql += " AND conversation_id = ?"
+        args.append(int(conversation_id))
+    return rows(path, sql + " ORDER BY id DESC LIMIT ?", tuple(args) + (int(limit),))
+
+
+def file_set(path, fid, **f):
+    _files_ready(path)
+    with tx(path) as con:
+        return con.execute(f"UPDATE files SET {', '.join(k + ' = ?' for k in f)} WHERE id = ?",
+                           list(f.values()) + [int(fid)]).rowcount > 0
+
+
+def file_delete(path, fid):
+    _files_ready(path)
+    with tx(path) as con:
+        return con.execute("DELETE FROM files WHERE id = ?", (int(fid),)).rowcount > 0
+
+
+def files_unsaved(path, before_ts=None, conversation_id=None, any_conversation=False):
+    """Lampiran yang tidak disimpan ke Dokumen: yang lebih tua dari before_ts, atau milik percakapan tertentu."""
+    _files_ready(path)
+    sql, args = "SELECT id FROM files WHERE saved = 0", []
+    if before_ts is not None:
+        sql += " AND created_ts < ?"
+        args.append(before_ts)
+    if conversation_id is not None:
+        sql += " AND conversation_id = ?"
+        args.append(int(conversation_id))
+    if any_conversation:
+        sql += " AND conversation_id IS NOT NULL"
+    return [r["id"] for r in rows(path, sql, tuple(args))]
