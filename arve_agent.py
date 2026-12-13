@@ -10,6 +10,7 @@ Pakai:
   python arve_agent.py -p ollama -m qwen2.5-coder:7b
   python arve_agent.py --yes                # izinkan tulis file tanpa tanya (shell tetap ditanya)
 """
+import contextlib
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 import socket as _socket
@@ -2243,10 +2244,12 @@ def scheduler_tick(llm, deliver):
     for job in load_jobs():
         if not job.get("enabled") or job["next"] > now:
             continue
-        if over_budget():      # hemat: tugas otomatis dilewati bila batas token harian habis
-            if BUDGET_WARNED["day"] != dt.date.today():
-                BUDGET_WARNED["day"] = dt.date.today()
-                deliver(None, "💸 Batas token harian (ARVE_DAILY_TOKENS) tercapai; tugas otomatis hari ini dilewati.")
+        stop = "darurat" if emergency_state() else over_budget()
+        if stop:               # emergency stop / batas token: tugas otomatis dilewati
+            if stop != "darurat" and BUDGET_WARNED["day"] != (dt.date.today(), stop):
+                BUDGET_WARNED["day"] = (dt.date.today(), stop)
+                env = "ARVE_DAILY_TOKENS" if stop == "harian" else "ARVE_MONTHLY_TOKENS"
+                deliver(None, f"💸 Batas token {stop} ({env}) tercapai; tugas otomatis dilewati sampai batas berikutnya.")
             jobs = load_jobs()
             for j in jobs:
                 if j["id"] == job["id"]:
@@ -2431,18 +2434,70 @@ def usage_today():
 def usage_text():
     data = DB.usage_by_day(db_path(), (dt.date.today() - dt.timedelta(days=6)).isoformat())
     lim = int(os.environ.get("ARVE_DAILY_TOKENS") or 0)
+    lim_m = int(os.environ.get("ARVE_MONTHLY_TOKENS") or 0)
     rows = [f"{k}: {v['in']//1000}k in ({v.get('cached',0)//1000}k cache) / {v['out']//1000}k out · {v['calls']} panggilan"
             for k, v in sorted(data.items())[-7:]]
     head = f"Sesi ini: {USAGE['in']//1000}k in / {USAGE['out']//1000}k out"
     t = usage_today()
     budget = (f"\nBatas harian tugas otomatis: {(t.get('in',0)+t.get('out',0))//1000}k / {lim//1000}k" if lim
               else "\nBatas harian belum diset (ARVE_DAILY_TOKENS di .env)")
+    if lim_m:
+        budget += f"\nBatas bulanan tugas otomatis: {month_total()//1000}k / {lim_m//1000}k"
     return head + budget + "\n\n7 hari terakhir:\n" + ("\n".join(rows) or "-")
 
+def month_total():
+    d = DB.usage_by_day(db_path(), dt.date.today().replace(day=1).isoformat())
+    return sum(v["in"] + v["out"] for v in d.values())
+
 def over_budget():
+    """'' bila masih aman; selain itu nama batas yang terlampaui ('harian'/'bulanan').
+    Berlaku untuk kerja otomatis (jadwal, siklus perusahaan); chat langsung dengan pemilik tetap jalan."""
     lim = int(os.environ.get("ARVE_DAILY_TOKENS") or 0)
-    t = usage_today()
-    return lim and (t.get("in", 0) + t.get("out", 0)) >= lim
+    if lim:
+        t = usage_today()
+        if (t.get("in", 0) + t.get("out", 0)) >= lim:
+            return "harian"
+    lim_m = int(os.environ.get("ARVE_MONTHLY_TOKENS") or 0)
+    if lim_m and month_total() >= lim_m:
+        return "bulanan"
+    return ""
+
+# ---- emergency stop: satu saklar untuk semua proses (disimpan di database)
+def emergency_state():
+    try:
+        with contextlib.closing(DB.connect(db_path())) as con:
+            v = DB.meta_get(con, "emergency_stop")
+        return json.loads(v) if v else None
+    except Exception:
+        return None
+
+def emergency_set(on, by="", reason=""):
+    st = {"ts": time.time(), "by": by or "pemilik", "reason": (reason or "")[:300]} if on else None
+    with DB.tx(db_path()) as con:
+        DB.meta_set(con, "emergency_stop", json.dumps(st) if st else "")
+    if on:
+        STOP.set()                  # hentikan tugas yang sedang berjalan di langkah berikutnya
+    audit_log("emergency." + ("on" if on else "off"), by, by, reason=(reason or "")[:300])
+    activity("⛔ EMERGENCY STOP aktif" if on else "▶️ emergency stop dimatikan")
+    return st
+
+def emergency_text():
+    st = emergency_state()
+    if not st:
+        return "Emergency stop: mati. Semua berjalan normal."
+    return (f"⛔ Emergency stop AKTIF sejak {_fmt(st['ts'])} oleh {st['by']}"
+            + (f" ({st['reason']})" if st.get("reason") else "")
+            + ". Agent, jadwal, dan siklus perusahaan tidak berjalan. Matikan dengan /darurat off.")
+
+def emergency_command(arg, by):
+    a = (arg or "").strip()
+    if a.lower() in ("off", "mati", "selesai", "lanjut"):
+        emergency_set(False, by)
+        return "▶️ Emergency stop dimatikan. Agent dan jadwal berjalan lagi."
+    if a.lower() in ("status", "?"):
+        return emergency_text()
+    emergency_set(True, by, a)
+    return "⛔ Emergency stop AKTIF. Tugas yang berjalan dihentikan, jadwal dan siklus perusahaan ditahan.\nMatikan: /darurat off"
 
 def load_state():
     try:
@@ -2504,6 +2559,8 @@ class LLM:
         return sorted({i.removeprefix("models/") for i in ids if i})
 
     def chat(self, messages):
+        if emergency_state():               # tidak ada panggilan model selama emergency stop
+            raise EmergencyStopped()
         tools = [t for t in tool_schemas() if t["function"]["name"] not in self.exclude]
         msgs = [{k: v for k, v in m.items() if k != "_c"} for m in messages]
         if "claude" in self.model.lower() and self.provider in ("openrouter", "anthropic"):
@@ -2737,6 +2794,9 @@ def is_stop(text):
 class Stopped(Exception):
     pass
 
+class EmergencyStopped(Stopped):
+    pass
+
 def _check_stop():
     poll = getattr(UI, "poll_stop", None)
     if poll:
@@ -2747,6 +2807,8 @@ def _check_stop():
     if STOP.is_set():
         STOP.clear()
         raise Stopped()
+    if emergency_state():
+        raise EmergencyStopped()
 
 def _poll_telegram_stop():
     poll = getattr(UI, "poll_stop", None)
@@ -2818,7 +2880,7 @@ def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude
         for tc in (last or {}).get("tool_calls") or []:
             if tc["id"] not in done:
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": "Dihentikan oleh pengguna."})
-        UI.say("⏹ Tugas dihentikan. Kirim pesan baru untuk melanjutkan atau tugas lain.")
+        UI.say(emergency_text() if emergency_state() else "⏹ Tugas dihentikan. Kirim pesan baru untuk melanjutkan atau tugas lain.")
     finally:
         llm.exclude -= hidden
         _drop_images(messages)
@@ -3052,6 +3114,8 @@ def approval_decide(aid, ok):
         return f"Persetujuan #{aid} tidak ada."
     if a["status"] != "pending":
         return f"#{aid} sudah {a['status']}."
+    if ok and emergency_state():
+        return f"⛔ #{aid} tidak dijalankan: emergency stop aktif. Matikan dulu (/darurat off), lalu setujui lagi."
     ttl = float(os.environ.get("ARVE_APPROVAL_TTL_HOURS", "24")) * 3600
     if ok and time.time() - a.get("ts", 0) > ttl:
         DB.approval_set(db_path(), aid, only_if_status="pending", status="expired", decided=_fmt(time.time()))
@@ -3194,6 +3258,12 @@ def run_ceo(llm, text, ui, messages=None):
         UI, CURRENT_ROLE, ACTIVE_LLM = saved
 
 def company_cycle(llm, deliver, notify_approval, instruction=None):
+    if emergency_state():
+        deliver(None, "🏢 Siklus perusahaan tidak dijalankan: " + emergency_text())
+        return
+    if over_budget():
+        deliver(None, f"🏢 Siklus perusahaan tidak dijalankan: batas token {over_budget()} tercapai.")
+        return
     tok0 = dict(USAGE)
     ui = CompanyUI(notify_approval)
     prompt = (f"[SIKLUS KERJA OTOMATIS — {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}. Pemilik tidak sedang "
@@ -3662,7 +3732,7 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/stop · /status · /mode · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/stop · /darurat · /status · /mode · /models · /usage · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
                 elif cmd == "/undo":
                     bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
@@ -3708,6 +3778,8 @@ def run_telegram(llm):
                     bot.send_md(chat, status_text(llm))
                 elif cmd == "/usage":
                     bot.send(chat, usage_text())
+                elif cmd == "/darurat":
+                    bot.send(chat, emergency_command(arg, f"telegram:{chat}"))
                 elif cmd == "/company":
                     CURRENT_CHAT = chat
                     out = company_command(llm, arg, deliver, notify)
@@ -3887,7 +3959,7 @@ ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
 ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
             "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
-            "ARVE_DAILY_TOKENS", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
+            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
             "ARVEPOS_REPORT_URL", "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_URL", "ARVEMART_REPORT_TOKEN"]
 
 def env_read():
@@ -3986,6 +4058,7 @@ def api_v1(llm, method, path, q, body, actor="api"):
         counts = DB.task_counts(db_path())
         return 200, {"version": VERSION, "model": llm.label, "provider": llm.provider, "uptime": int(time.time() - STARTED),
                      "busy": bool(PANEL.get("busy")), "company": company_on(), "approval_mode": approval_mode(),
+                     "emergency": emergency_state(), "over_budget": over_budget(),
                      "tasks": {"by_status": counts, "open": sum(n for st, n in counts.items() if st not in DB.FINAL)},
                      "approvals_pending": sum(1 for a in _approvals() if a["status"] == "pending"),
                      "workflows_active": sum(1 for j in load_jobs() if j.get("enabled")),
@@ -4121,6 +4194,13 @@ def api_v1(llm, method, path, q, body, actor="api"):
                 os.environ[k] = str(v)
                 changed.append(k)
             return 200, {"changed": changed, "info": "Tersimpan dan langsung berlaku."}
+    # ---- emergency stop
+    if head == "emergency":
+        if method == "POST":
+            if not isinstance(g("active"), bool):
+                return 400, {"error": "active harus true atau false"}
+            emergency_set(g("active"), actor, g("reason") or "")
+        return 200, {"active": bool(emergency_state()), "state": emergency_state()}
     # ---- laporan bisnis
     if head == "integrations" and method == "GET":
         on = BIZ.configured(os.environ)
@@ -4950,6 +5030,7 @@ HELP = """Perintah:
   /role      daftar divisi · /role <nama> <deskripsi> · /role <nama> model <id>
   /tasks     papan tugas · /approvals · /approve N · /reject N
   /usage     pemakaian token (hari ini & 7 hari)
+  /darurat   EMERGENCY STOP: hentikan semua tugas & jadwal (/darurat off untuk melanjutkan)
   /claude X  kerjakan tugas coding X dengan Claude CLI (dengan izin)
   /buffer K  aktifkan Buffer · /composio K · /tavily K · /jina K  (off = matikan)
   /mcp       status integrasi (Buffer, Composio, …); /mcp reload untuk sambung ulang
@@ -5112,6 +5193,8 @@ def main():
                 CURRENT_CALL = None
             elif cmd == "/usage":
                 print(usage_text())
+            elif cmd == "/darurat":
+                print(emergency_command(arg, "terminal"))
             elif cmd == "/company":
                 out = company_command(llm, arg, lambda c, t: print("\n" + t + "\n"), NOTIFY_APPROVAL)
                 if out:
