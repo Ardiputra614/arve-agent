@@ -60,11 +60,18 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | POST | `/connections/{id}/test` | sambung ulang dan kembalikan statusnya |
 | POST | `/github/login` | mulai login GitHub (kode perangkat): `{login_id, user_code, verification_uri, interval}` |
 | POST | `/github/login/poll` | `{"login_id"}`; panggil tiap `interval` detik sampai `status` = `authorized` (410 = kedaluwarsa/dibatalkan) |
+| POST | `/files` | unggah lampiran: `{"name", "mime", "data": base64, "conversation_id"?}` → info file + `summary` (isi yang dibaca agent). Maks `ARVE_UPLOAD_MAX_MB` (bawaan 25) |
+| GET | `/files?saved=1&conversation_id=` | daftar file; `saved=1` = halaman Dokumen |
+| GET | `/files/{id}` · `/files/{id}/content` | info + ringkasan isi · unduh isi aslinya |
+| PATCH | `/files/{id}` | `{"saved": true}` simpan ke Dokumen (permanen) · `false` kembali jadi lampiran biasa |
+| DELETE | `/files/{id}` | hapus file |
 | GET | `/reports/{source}/{report}?start=&end=&outlet=` | laporan ARVEPoS/ARVEMART (baca-saja), lihat `BUSINESS_REPORTS.md` |
 
 Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`.
 
 Galat selalu berbentuk `{"error": "..."}` dengan kode HTTP 400/401/403/404/409/429/500.
+
+Lampiran: unggah dulu lewat `POST /files`, lalu kirim `POST /chat` dengan `"files": [id, ...]` (maks 10; teks boleh kosong). Agent membaca isinya: gambar lewat model vision, teks/CSV/kode, PDF, Word/Excel/PowerPoint, dan APK (paket, versi, SDK, izin). File dari agent (mis. hasil gambar) datang sebagai event `file` dan ada di `meta.files` pesan. Lampiran yang tidak disimpan ke Dokumen dihapus otomatis setelah `ARVE_FILES_KEEP_DAYS` hari (bawaan 30); menghapus percakapan juga menghapus lampirannya, kecuali yang sudah disimpan. Isi file ada di `~/.arve/files`, jadi ikut `arve --backup`.
 
 Izin yang diminta di chat juga masuk antrean persetujuan dengan `tool` = `chat.confirm` dan `task_id` terisi, jadi bisa dijawab dari `/approvals/{id}/decision` maupun `/chat/{task}/confirm`. Bila chat-nya sudah tidak menunggu (misalnya server dimulai ulang), statusnya menjadi `expired`.
 

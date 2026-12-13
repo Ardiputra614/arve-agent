@@ -2,6 +2,8 @@
 
 ## Belum dirilis
 
+- Lampiran seperti WhatsApp: kirim foto, PDF, dokumen Word/Excel/PowerPoint, CSV, kode, dan APK di chat. Agent membaca isinya (gambar lewat model vision; APK: paket, versi, SDK, izin) dan bisa mengirim file balik. Lampiran tersimpan di `~/.arve/files`, dihapus otomatis setelah 30 hari kecuali disimpan ke Dokumen. Tool baru `documents` untuk membaca dokumen tersimpan lagi.
+
 - `GET /conversations/{id}` menyertakan `active_task_id`, jadi aplikasi bisa menyambung lagi ke jawaban yang sedang dikerjakan setelah chat ditutup.
 - Tugas "butuh persetujuan" dari chat kini muncul di menu Persetujuan dan bisa disetujui/ditolak di sana. Sebelumnya izin chat hanya disimpan di memori, jadi tidak tampil dan hilang saat server dimulai ulang.
 - Saat server mulai, tugas chat yang terputus ditandai gagal dan izinnya kedaluwarsa, tidak lagi menggantung.
