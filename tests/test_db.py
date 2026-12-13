@@ -37,7 +37,7 @@ class TestDB(unittest.TestCase):
     def test_tasks(self):
         tid = DB.task_add(self.f, "Judul", "ceo", "todo", "rinci", "pemilik", "kemarin")
         t = DB.task_update(self.f, tid, "sekarang", status="doing", note="mulai")
-        self.assertEqual((t["status"], t["notes"], t["updated"]), ("doing", ["mulai"], "sekarang"))
+        self.assertEqual((t["status"], t["notes"], t["updated"]), ("running", ["mulai"], "sekarang"))
         for i in range(12):
             DB.task_update(self.f, tid, "x", note=str(i))
         self.assertEqual(len(DB.task_get(self.f, tid)["notes"]), 10)
@@ -81,6 +81,59 @@ class TestDB(unittest.TestCase):
         dst = self.dir / "copy.db"
         DB.snapshot(self.f, dst)
         self.assertEqual(DB.tasks(dst)[0]["title"], "a")
+
+
+class TestLifecycle(unittest.TestCase):
+    def setUp(self):
+        self.f = pathlib.Path(tempfile.mkdtemp(prefix="arve-db-")) / "arve.db"
+
+    def test_transitions_and_events(self):
+        tid = DB.task_add(self.f, "x", "ceo", "todo", "", "pemilik", "")
+        self.assertEqual(DB.task_get(self.f, tid)["status"], "pending")          # nama lama diterima
+        with self.assertRaises(DB.TransitionError):
+            DB.task_update(self.f, tid, "", status="completed")                  # tidak boleh lompat
+        with self.assertRaises(DB.TransitionError):
+            DB.task_update(self.f, tid, "", status="ngawur")
+        t = DB.task_update(self.f, tid, "", status="doing", actor="ceo")
+        self.assertEqual(t["status"], "running")
+        self.assertTrue(t["started_ts"])
+        t = DB.task_update(self.f, tid, "", status="done", note="beres", result="hasil")
+        self.assertEqual((t["status"], t["result"]), ("completed", "hasil"))
+        self.assertTrue(t["finished_ts"])
+        t = DB.task_update(self.f, tid, "", status="pending")                     # dibuka lagi
+        self.assertIsNone(t["finished_ts"])
+        ev = DB.task_events(self.f, tid)
+        self.assertEqual([e["kind"] for e in ev],
+                         ["task.created", "task.status", "task.status", "task.note", "task.status"])
+        self.assertEqual(ev[1]["data"], {"from": "pending", "to": "running"})
+        self.assertEqual(ev[1]["actor"], "ceo")
+        self.assertEqual(len(DB.task_events(self.f, tid, after_id=ev[2]["id"])), 2)
+        DB.task_update(self.f, tid, "", status="failed", force=True)              # pemilik boleh paksa
+        DB.task_delete(self.f, tid)
+        self.assertEqual(DB.task_events(self.f, tid), [])                         # ikut terhapus
+
+    def test_upgrade_from_v1(self):
+        con = sqlite3.connect(self.f)
+        for stmt in DB.MIGRATIONS[0].split(";"):
+            if stmt.strip():
+                con.execute(stmt)
+        con.execute("PRAGMA user_version = 1")
+        for i, st in enumerate(("todo", "doing", "review", "done", "blocked"), 1):
+            con.execute("INSERT INTO tasks(id, title, owner, status, created_ts, updated_ts) VALUES(?,?,?,?,0,0)",
+                        (i, "t", "ceo", st))
+        con.commit()
+        con.close()
+        self.assertEqual([t["status"] for t in DB.tasks(self.f)],
+                         ["pending", "running", "review", "completed", "approval_required"])
+        self.assertEqual(DB.version(self.f), len(DB.MIGRATIONS))
+
+    def test_audit(self):
+        DB.audit(self.f, "env", "OPENROUTER_API_KEY", "panel:127.0.0.1", fields=["key", "value"])
+        DB.audit(self.f, "restart", actor="panel")
+        a = DB.audit_list(self.f)
+        self.assertEqual([x["action"] for x in a], ["restart", "env"])
+        self.assertEqual(a[1]["detail"], {"fields": ["key", "value"]})
+        self.assertEqual(len(DB.audit_list(self.f, before_id=a[0]["id"])), 1)
 
 
 class TestAgentStorage(unittest.TestCase):

@@ -56,7 +56,59 @@ MIGRATIONS = [
     );
     CREATE INDEX usage_day ON usage_records(day);
     """,
+    # v2: siklus status tugas sesuai spesifikasi, riwayat per tugas, log audit
+    """
+    UPDATE tasks SET status = CASE status
+        WHEN 'todo' THEN 'pending' WHEN 'doing' THEN 'running' WHEN 'done' THEN 'completed'
+        WHEN 'blocked' THEN 'approval_required' ELSE status END;
+    ALTER TABLE tasks ADD COLUMN result TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN started_ts REAL;
+    ALTER TABLE tasks ADD COLUMN finished_ts REAL;
+    CREATE TABLE task_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        ts REAL NOT NULL,
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL DEFAULT '',
+        data TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX task_events_task ON task_events(task_id, id);
+    CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        actor TEXT NOT NULL DEFAULT '',
+        action TEXT NOT NULL,
+        target TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX audit_ts ON audit_logs(ts);
+    """,
 ]
+
+# ---------------------------------------------------------------- siklus status tugas
+PENDING, PLANNING, RUNNING, REVIEW = "pending", "planning", "running", "review"
+COMPLETED, APPROVAL_REQUIRED, FAILED, CANCELLED = "completed", "approval_required", "failed", "cancelled"
+STATUSES = (PENDING, PLANNING, RUNNING, REVIEW, COMPLETED, APPROVAL_REQUIRED, FAILED, CANCELLED)
+FINAL = (COMPLETED, FAILED, CANCELLED)
+ALIASES = {"todo": PENDING, "doing": RUNNING, "done": COMPLETED, "blocked": APPROVAL_REQUIRED,
+           "canceled": CANCELLED, "approval": APPROVAL_REQUIRED}
+TRANSITIONS = {
+    PENDING: (PLANNING, RUNNING, APPROVAL_REQUIRED, CANCELLED),
+    PLANNING: (RUNNING, APPROVAL_REQUIRED, FAILED, CANCELLED, PENDING),
+    RUNNING: (REVIEW, COMPLETED, APPROVAL_REQUIRED, FAILED, CANCELLED),
+    APPROVAL_REQUIRED: (PLANNING, RUNNING, FAILED, CANCELLED, PENDING),
+    REVIEW: (COMPLETED, RUNNING, FAILED, CANCELLED),
+    COMPLETED: (PENDING,), FAILED: (PENDING,), CANCELLED: (PENDING,),       # dibuka lagi
+}
+
+
+def norm_status(s):
+    s = (s or "").strip().lower()
+    return ALIASES.get(s, s)
+
+
+class TransitionError(ValueError):
+    pass
 
 _migrate_lock = threading.Lock()
 
@@ -146,7 +198,13 @@ def _task(r):
     d = dict(r)
     return {"id": d["id"], "title": d["title"], "owner": d["owner"], "status": d["status"], "detail": d["detail"],
             "notes": json.loads(d["notes"] or "[]"), "by": d["created_by"], "updated": d["updated"],
-            "created_ts": d["created_ts"], "updated_ts": d["updated_ts"]}
+            "created_ts": d["created_ts"], "updated_ts": d["updated_ts"], "result": d.get("result") or "",
+            "started_ts": d.get("started_ts"), "finished_ts": d.get("finished_ts")}
+
+
+def _event(con, tid, kind, actor="", **data):
+    con.execute("INSERT INTO task_events(task_id, ts, kind, actor, data) VALUES(?,?,?,?,?)",
+                (int(tid), time.time(), kind, actor or "", json.dumps(data, ensure_ascii=False)))
 
 
 def tasks(path):
@@ -162,29 +220,73 @@ def task_get(path, tid):
 
 def task_add(path, title, owner, status, detail, by, updated, tid=None, notes=None, ts=None):
     ts = ts or time.time()
+    status = norm_status(status) or PENDING
+    if status not in STATUSES:
+        raise TransitionError(f"status '{status}' tidak dikenal")
     with tx(path) as con:
         cur = con.execute("INSERT INTO tasks(id, title, owner, status, detail, notes, created_by, created_ts, "
                           "updated_ts, updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
                           (tid, title, owner, status, detail, json.dumps(notes or [], ensure_ascii=False),
                            by, ts, ts, updated))
+        _event(con, cur.lastrowid, "task.created", by, title=title, owner=owner, status=status)
         return cur.lastrowid
 
 
-def task_update(path, tid, updated, status=None, note=None, keep_notes=10):
-    """Ubah status dan/atau tambah catatan. Hasil: tugas terbaru, atau None bila tidak ada."""
+def task_update(path, tid, updated, status=None, note=None, keep_notes=10, actor="", result=None, force=False):
+    """Ubah status dan/atau tambah catatan. Hasil: tugas terbaru, atau None bila tidak ada.
+    Perpindahan status yang tidak sah memunculkan TransitionError (kecuali force, untuk pemilik di panel)."""
     with tx(path) as con:
         r = con.execute("SELECT * FROM tasks WHERE id = ?", (int(tid),)).fetchone()
         if not r:
             return None
         t = _task(r)
-        if status:
+        now = time.time()
+        status = norm_status(status)
+        if status and status != t["status"]:
+            if status not in STATUSES:
+                raise TransitionError(f"status '{status}' tidak dikenal. Pilihan: {', '.join(STATUSES)}")
+            if not force and status not in TRANSITIONS[t["status"]]:
+                raise TransitionError(f"{t['status']} tidak bisa langsung ke {status}. "
+                                      f"Pilihan: {', '.join(TRANSITIONS[t['status']])}")
+            _event(con, tid, "task.status", actor, **{"from": t["status"], "to": status})
+            if status in (PLANNING, RUNNING) and not t["started_ts"]:
+                t["started_ts"] = now
+            t["finished_ts"] = now if status in FINAL else None
             t["status"] = status
         if note:
             t["notes"] = (t["notes"] + [note])[-keep_notes:]
-        con.execute("UPDATE tasks SET status = ?, notes = ?, updated_ts = ?, updated = ? WHERE id = ?",
-                    (t["status"], json.dumps(t["notes"], ensure_ascii=False), time.time(), updated, int(tid)))
-        t["updated"] = updated
+            _event(con, tid, "task.note", actor, note=note)
+        if result is not None:
+            t["result"] = result
+        con.execute("UPDATE tasks SET status = ?, notes = ?, updated_ts = ?, updated = ?, result = ?, started_ts = ?, "
+                    "finished_ts = ? WHERE id = ?",
+                    (t["status"], json.dumps(t["notes"], ensure_ascii=False), now, updated, t["result"],
+                     t["started_ts"], t["finished_ts"], int(tid)))
+        t["updated"], t["updated_ts"] = updated, now
         return t
+
+
+def task_events(path, tid, after_id=0, limit=200):
+    out = rows(path, "SELECT * FROM task_events WHERE task_id = ? AND id > ? ORDER BY id LIMIT ?",
+               (int(tid), int(after_id), int(limit)))
+    for e in out:
+        e["data"] = json.loads(e["data"] or "{}")
+    return out
+
+
+# ---------------------------------------------------------------- log audit
+def audit(path, action, target="", actor="", **detail):
+    with tx(path) as con:
+        con.execute("INSERT INTO audit_logs(ts, actor, action, target, detail) VALUES(?,?,?,?,?)",
+                    (time.time(), actor or "", action, str(target or ""), json.dumps(detail, ensure_ascii=False)))
+
+
+def audit_list(path, limit=100, before_id=None):
+    sql = "SELECT * FROM audit_logs" + (" WHERE id < ?" if before_id else "") + " ORDER BY id DESC LIMIT ?"
+    out = rows(path, sql, ((int(before_id),) if before_id else ()) + (int(limit),))
+    for e in out:
+        e["detail"] = json.loads(e["detail"] or "{}")
+    return out
 
 
 def task_delete(path, tid):
@@ -270,7 +372,8 @@ def import_json(path, board=None, approvals_list=None, usage=None):
             for t in board:
                 con.execute("INSERT OR IGNORE INTO tasks(id, title, owner, status, detail, notes, created_by, "
                             "created_ts, updated_ts, updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (int(t["id"]), t.get("title") or "", t.get("owner") or "", t.get("status") or "todo",
+                            (int(t["id"]), t.get("title") or "", t.get("owner") or "",
+                             norm_status(t.get("status")) if norm_status(t.get("status")) in STATUSES else PENDING,
                              t.get("detail") or "", json.dumps(t.get("notes") or [], ensure_ascii=False),
                              t.get("by") or "", time.time(), time.time(), t.get("updated") or ""))
             meta_set(con, "import.board", time.time())
