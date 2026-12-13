@@ -2171,6 +2171,82 @@ def connection_tools(name):
     return [{"name": t["name"], "description": (t.get("description") or "")[:300], "enabled": t["name"] not in off,
              "readonly": mcp_readonly(cl, t["name"], t)} for t in (cl.tools if cl else [])]
 
+# ---- sambung GitHub dari aplikasi tanpa tempel token: login kode perangkat (seperti ARVEDEPLOY dan `arve connect github`)
+GITHUB_FLOWS = {}   # login_id -> {"device_code", "interval", "expires"}; kode perangkat tidak pernah dikirim ke klien
+
+def github_mcp_url():
+    return (os.environ.get("ARVE_GITHUB_MCP_URL") or "https://api.githubcopilot.com/mcp/").strip()
+
+def github_login_start():
+    now = time.time()
+    for k, v in list(GITHUB_FLOWS.items()):
+        if v["expires"] < now:
+            GITHUB_FLOWS.pop(k, None)
+    if len(GITHUB_FLOWS) >= 5:
+        return 429, {"error": "Terlalu banyak login GitHub yang sedang berjalan. Tunggu beberapa menit."}
+    try:
+        d = _gh_post("https://github.com/login/device/code", {"client_id": github_client_id(), "scope": GITHUB_SCOPE})
+    except (OSError, ValueError) as e:
+        return 502, {"error": f"GitHub tidak bisa dihubungi: {e}"}
+    if not d.get("device_code") or not d.get("user_code"):
+        why = d.get("error_description") or d.get("error") or "tanpa keterangan"
+        return 502, {"error": f"GitHub menolak memulai login ({why}). Pastikan Device Flow aktif di aplikasi GitHub-mu."}
+    interval = max(int(d.get("interval") or 5), 5)
+    expires = min(int(d.get("expires_in") or 900), 900)
+    uri = str(d.get("verification_uri") or "")
+    if not uri.startswith("https://github.com/"):
+        uri = "https://github.com/login/device"
+    lid = _secrets.token_hex(32)
+    GITHUB_FLOWS[lid] = {"device_code": d["device_code"], "interval": interval, "expires": now + expires}
+    return 200, {"login_id": lid, "user_code": str(d["user_code"]), "verification_uri": uri,
+                 "expires_in": expires, "interval": interval}
+
+def github_save_token(token):
+    """Simpan token GitHub ke .env (GITHUB_TOKEN untuk alat GitHub bawaan, MCP_GITHUB_TOKEN untuk koneksi) lalu
+    sambungkan koneksi 'github'. (ok, pesan)."""
+    _github_save(token)
+    data = _mcp_file_load()
+    if "github" not in data["servers"]:
+        return mcp_add("github", github_mcp_url(), token, "Authorization", "GitHub")
+    env_write("MCP_GITHUB_TOKEN", token)
+    os.environ["MCP_GITHUB_TOKEN"] = token
+    cfg = data["servers"]["github"]
+    cfg["headers"] = {"Authorization": "Bearer ${MCP_GITHUB_TOKEN}"}
+    cfg.pop("enabled", None)
+    _mcp_file_save(data)
+    mcp_connect_all(verbose=False)
+    c = MCP_CLIENTS.get("github")
+    return True, ("✅ GitHub tersambung ulang." if c and not c.error else
+                  f"⚠️ Token GitHub tersimpan tapi gagal tersambung: {c.error if c else '?'}")
+
+def github_login_poll(lid):
+    lid = str(lid or "")
+    f = GITHUB_FLOWS.get(lid)
+    if not f or f["expires"] < time.time():
+        GITHUB_FLOWS.pop(lid, None)
+        return 410, {"error": "Login GitHub kedaluwarsa. Mulai lagi."}
+    try:
+        d = _gh_post("https://github.com/login/oauth/access_token", {
+            "client_id": github_client_id(), "device_code": f["device_code"],
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+    except (OSError, ValueError) as e:
+        return 502, {"error": f"GitHub tidak bisa dihubungi: {e}"}
+    err = d.get("error")
+    if err == "authorization_pending":
+        return 200, {"status": "pending", "interval": f["interval"]}
+    if err == "slow_down":
+        f["interval"] = max(int(d.get("interval") or 0), f["interval"] + 5)
+        return 200, {"status": "pending", "interval": f["interval"]}
+    GITHUB_FLOWS.pop(lid, None)
+    token = str(d.get("access_token") or "")
+    if err or not token or re.search(r"\s", token):
+        msg = {"expired_token": "Kode login kedaluwarsa. Mulai lagi.",
+               "access_denied": "Login GitHub dibatalkan."}.get(err, f"GitHub menolak login ({err or 'tanpa token'}).")
+        return 410, {"error": msg}
+    with AGENT_LOCK:
+        _ok, msg = github_save_token(token)
+    return 200, {"status": "authorized", "info": msg, "connection": connection_get("github")}
+
 # ---------------------------------------------------------------- skill bawaan
 from arve.skills_text import DEFAULT_SKILLS  # noqa: E402
 
@@ -4629,11 +4705,17 @@ def api_v1(llm, method, path, q, body, actor="api"):
         return 200, {"items": [{"id": n, "title": sp["title"], "connected": True, "reports": sp["reports"]}
                                for n, sp in BIZ.SOURCES.items() if n in on]}
     # ---- koneksi (MCP dan laporan bisnis), daftar mulai kosong
+    if head == "github" and rid == "login" and method == "POST":
+        if sub is None:
+            return github_login_start()
+        if sub == "poll":
+            return github_login_poll(g("login_id"))
     if head == "connections":
         if rid is None and method == "GET":
             return 200, {"items": connections_list()}
         if rid == "templates" and sub is None and method == "GET":
-            return 200, {"items": CONNECTION_TEMPLATES}
+            return 200, {"items": [{**t, "login": True} if t["id"] == "github" else t
+                                   for t in CONNECTION_TEMPLATES]}
         if rid is None and method == "POST":
             with AGENT_LOCK:
                 return connection_add(body)

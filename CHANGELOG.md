@@ -1,5 +1,9 @@
 # Changelog
 
+## Belum dirilis
+
+- Login GitHub seperti ARVEDEPLOY: aplikasi menampilkan kode, buka github.com/login/device, dan token tersimpan di server tanpa ditempel. Tidak perlu pengaturan tambahan. Personal access token tetap bisa dipakai.
+
 ## 2.1.0
 
 **Koneksi gaya MCP**
