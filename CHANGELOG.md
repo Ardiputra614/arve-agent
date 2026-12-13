@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+**Chat lewat API dan streaming (Fase 4)**
+- `POST /api/v1/chat`: setiap pesan disimpan, dibuatkan tugas, lalu dikerjakan agent (atau CEO). Pemakaian token tercatat per tugas.
+- `GET /api/v1/chat/stream/{task_id}` (Server-Sent Events): status tugas, jawaban, hasil tool, divisi mulai/selesai, permintaan izin, selesai/gagal. Bisa menyambung lagi setelah koneksi putus.
+- Percakapan dan pesan disimpan di database (`/api/v1/conversations`). Riwayat lengkap dipakai selama agent hidup; setelah restart, 20 pesan terakhir dimuat ulang.
+- Tugas chat bisa dibatalkan lewat `POST /api/v1/tasks/{id}/cancel`.
+
 **Routing model (Fase 4)**
 - `ARVE_MODEL_ECONOMICAL` (model hemat) dan `ARVE_MODEL_STRONG` (model kuat), keduanya opsional. Kosong = model utama, jadi tanpa setelan perilaku tidak berubah.
 - Penilai mode `smart` (klasifikasi) memakai model hemat; CEO mode perusahaan (perencanaan) memakai model kuat bila divisinya tidak punya model sendiri.

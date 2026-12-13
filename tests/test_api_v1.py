@@ -147,6 +147,25 @@ class TestApiV1(unittest.TestCase):
             op.open(r, timeout=10)
         self.assertEqual(e.exception.code, 403)
 
+    def test_chat_sse(self):
+        """Chat lewat API: tugas dibuat, SSE mengirim event sampai tugas selesai (di sini gagal: model tidak ada)."""
+        code, r = self.r("POST", "/api/v1/chat", {"text": "halo"})
+        self.assertEqual(code, 202, r)
+        req = urllib.request.Request(self.base + r["stream"], headers={"Authorization": "Bearer " + self.tok})
+        with urllib.request.urlopen(req, timeout=60) as x:
+            self.assertIn("text/event-stream", x.headers["Content-Type"])
+            raw = x.read().decode()
+        kinds = [ln[7:] for ln in raw.splitlines() if ln.startswith("event: ")]
+        self.assertEqual(kinds[0], "task.status")
+        self.assertEqual(kinds[-1], "task.failed")
+        code, t = self.r("GET", f"/api/v1/tasks/{r['task_id']}")
+        self.assertEqual((t["status"], t["conversation_id"]), ("failed", r["conversation_id"]))
+        code, m = self.r("GET", f"/api/v1/conversations/{r['conversation_id']}/messages")
+        self.assertEqual([x["role"] for x in m["items"]], ["user", "assistant"])
+        # tanpa token: ditolak
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(self.base + r["stream"], timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

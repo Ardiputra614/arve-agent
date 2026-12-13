@@ -37,7 +37,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET | `/agents` | divisi perusahaan (mode perusahaan) |
 | GET/PATCH | `/agents/{id}` | `{"text"}` isi file peran |
 | GET/POST | `/workflows` | tugas terjadwal; POST `{"schedule", "prompt", "allow_actions", "allow_shell"}` |
-| GET/PATCH | `/workflows/{id}` | PATCH `{"enabled"}` |
+| GET/PATCH | `/workflows/{id}` | PATCH `{"enabled", "model"}` (model: nama atau `hemat`/`kuat`/`utama`) |
 | POST | `/workflows/{id}/run` | jalankan sekarang |
 | GET | `/usage/summary` | hari ini, bulan ini, batas, per model |
 | GET | `/usage/history?days=30` | per hari |
@@ -53,3 +53,33 @@ Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval
 Galat selalu berbentuk `{"error": "..."}` dengan kode HTTP 400/401/403/404/409/429/500.
 
 Setiap permintaan yang mengubah sesuatu dicatat di log audit (nama field saja, bukan isinya).
+
+## Chat dan streaming
+
+```
+POST /chat                     {"text": "...", "conversation_id": 12, "mode": "agent"|"ceo"}
+                               → 202 {"task_id", "conversation_id", "stream": "/api/v1/chat/stream/{task_id}"}
+GET  /chat/stream/{task_id}    Server-Sent Events sampai tugas selesai (header Last-Event-ID atau ?after= untuk menyambung)
+GET  /chat/events/{task_id}?after=N    event yang sama dalam JSON (polling)
+POST /chat/{task_id}/confirm   {"id": "<id dari approval.required>", "ok": "y"|"n"|"a"}
+GET  /conversations            daftar percakapan
+POST /conversations            {"title", "mode"}
+GET  /conversations/{id}/messages?after=
+DELETE /conversations/{id}
+```
+
+Setiap pesan jadi satu tugas (pemakaian token tercatat pada tugas itu). Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
+
+Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
+
+| Event | Data |
+|---|---|
+| `task.status` | `status` |
+| `assistant.delta` | `text` (teks jawaban terbaru) |
+| `tool.result` | `tool`, `role`, `args`, `result` (baris pertama) |
+| `agent.started` / `agent.completed` | `agent`, `report` (mode CEO) |
+| `approval.required` | `id`, `what`; jawab lewat `/chat/{task_id}/confirm` |
+| `task.completed` | `text`, `conversation_id` |
+| `task.failed` | `error`, `cancelled` |
+
+Bila koneksi putus atau agent dimulai ulang, ambil status lewat `GET /tasks/{id}` dan pesan lewat `/conversations/{id}/messages`.
