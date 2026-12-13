@@ -2,6 +2,11 @@
 
 ## Belum dirilis
 
+**Emergency stop dan batas token bulanan (Fase 4)**
+- `/darurat [alasan]` di Telegram dan terminal (atau tombol di dashboard / `POST /api/v1/emergency`): semua panggilan model, tool, tugas terjadwal, siklus perusahaan, dan persetujuan langsung berhenti. Status tersimpan di database, jadi tetap aktif setelah restart. `/darurat off` untuk melanjutkan.
+- `ARVE_MONTHLY_TOKENS`: batas token per bulan, di samping batas harian. Bila terlampaui, tugas terjadwal dan siklus perusahaan ditunda (chat biasa tetap bisa).
+- Setiap nyala/mati emergency stop masuk log audit.
+
 **Laporan bisnis ARVEPoS dan ARVEMART (Fase 5, sisi agent)**
 - Tool baca-saja `business_report`: penjualan, produk, outlet, pendapatan, dan stok ARVEPoS; penjualan, transaksi, produk, dan pendapatan ARVEMART.
 - Disambungkan lewat `.env` (`ARVEPOS_REPORT_URL`/`_TOKEN`, `ARVEMART_REPORT_URL`/`_TOKEN`). URL kosong = mati, dan tool tidak dikirim ke model.
