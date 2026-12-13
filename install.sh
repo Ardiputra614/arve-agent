@@ -501,6 +501,7 @@ HELP
     rm -rf "\$APP_DIR/previous" && mv "\$APP_DIR/rollback.tmp" "\$APP_DIR/previous"
     echo "Kembali ke versi: \$(python3 "\$APP_DIR/arve_agent.py" --version 2>/dev/null)"
     echo "Bila agent menolak membuka database (skema lebih baru), pulihkan arve.db.sebelum-vN di folder data agent."
+    $SVC_CTL reset-failed arve-agent 2>/dev/null || true
     $SVC_CTL restart arve-agent 2>/dev/null || true
     exit 0;;
   status) need_root "\$@"; shift; exec $SVC_CTL status arve-agent "\$@";;
@@ -706,6 +707,7 @@ ExecStartPre=$(command -v runuser) -u $RUN_USER -- rm -f $CONF_DIR/update-reques
 ExecStart=$BIN update
 Environment=ARVE_NONINTERACTIVE=1 HOME=/root
 UNIT
+      systemctl reset-failed arve-agent >/dev/null 2>&1 || true   # restart beruntun (update, rollback) tidak kena batas start systemd
       systemctl daemon-reload && systemctl enable --now arve-agent >/dev/null 2>&1 && systemctl restart arve-agent
       systemctl enable --now arve-update.path >/dev/null 2>&1 || warn "update dari panel tidak aktif (arve-update.path)"
       CTL="systemctl"; LOGS="journalctl -u arve-agent -f"
