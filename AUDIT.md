@@ -137,3 +137,60 @@ Dengan `ProtectSystem=full`, agent masih bisa menulis ke semua lokasi yang bisa 
 
 ## Hasil pengujian & penilaian kesiapan
 Lihat `CHANGELOG.md` (1.4.0 dan 1.4.1) untuk hasil tes, tes yang tidak dijalankan, dan pengukuran sumber daya. Status 1.4.1: **siap untuk uji staging**, belum dinyatakan siap produksi sebelum diuji di VPS sungguhan dengan persetujuan pemilik.
+
+---
+
+# Audit terhadap spesifikasi (Fase 0, v1.16.0)
+
+Pemeriksaan kode `main` (v1.16.0) terhadap `ARVE_AGENT_SPEC.md`. Cakupan saat ini pribadi: multi-user, RBAC, PostgreSQL, Firebase, Customer Service dan Fase 7 tidak dikerjakan dulu. Tidak ada perubahan kode di langkah ini.
+
+## Baseline
+
+| Hal | Nilai |
+|---|---|
+| Versi | 1.16.0 |
+| Entry point | `arve_agent.py` (satu file, 5.283 baris, 223 fungsi/kelas tingkat atas), perintah `arve` |
+| Dependensi | hanya stdlib Python, didukung 3.9 sampai 3.13 |
+| Penyimpanan | file JSON di `~/.arve`: `settings.json`, `mcp.json`, `board.json`, `approvals.json`, `usage.json`, `jobs.json`, `state.json`, `update.json` |
+| Tes | 224 tes, lulus (6 dilewati), 89 detik di Python 3.13 |
+| `arve --version` | 0,12 detik, RSS maks 38 MB |
+| Panel + daemon diam | RSS 39 MB, 2 thread, CPU < 1% setelah 16 detik |
+| Instalasi | `install.sh` menyalin satu file `arve_agent.py` ke `$APP_DIR` |
+
+## Yang sudah ada dan yang belum
+
+| Bagian spesifikasi | Kondisi sekarang | Celah |
+|---|---|---|
+| Chat + tools (file, shell, web, MCP, skills) | ada, dengan sandbox bubblewrap dan persetujuan per aksi | - |
+| Telegram, CLI, daemon, jadwal (cron) | ada | - |
+| Admin panel | ada, HTML tertanam, API `/api/*` tanpa versi, login password | belum `/api/v1`, belum SSE/streaming |
+| Papan tugas | ada: `todo`, `doing`, `review`, `done`, `blocked` | belum siklus `PENDING → PLANNING → RUNNING → REVIEW → COMPLETED` + `APPROVAL_REQUIRED/FAILED/CANCELLED`, belum event per tugas |
+| Persetujuan | antrean `pending` dengan argumen persis | belum terikat hash payload, belum kedaluwarsa |
+| Perusahaan (CEO + divisi) | ada: profil, peran, jalankan, jadwal | belum dipetakan ke tabel `agents`, belum workflow tersimpan |
+| Pemakaian token | batas harian `ARVE_DAILY_TOKENS` | belum per tugas/model, belum batas bulanan, belum tabel `usage_records` |
+| Log audit | log teks di `~/.arve/logs` | belum `audit_logs` terstruktur |
+| Model routing | satu provider/model aktif | belum routing per jenis tugas, belum adapter `generate/stream/health_check` |
+| Emergency stop | belum ada | perlu satu saklar yang menghentikan semua tugas dan jadwal |
+| Laporan ARVEPoS | belum ada | koneksi baca-saja (Fase berikutnya) |
+| Webhook | belum ada | - |
+| Konfigurasi per instance (26.6) | env + `~/.arve`, tidak ada domain tertanam | tetap dijaga saat refaktor |
+
+## Utang teknis
+
+- Satu file 5.283 baris: sulit ditinjau dan diuji per bagian.
+- JSON ditulis ulang utuh setiap perubahan. Aman untuk data kecil, tetapi tidak ada query, riwayat, atau transaksi.
+- API tanpa versi, sehingga aplikasi Flutter nanti akan bergantung pada bentuk yang bisa berubah.
+- Pemakaian token tidak tercatat per tugas, jadi biaya per pekerjaan tidak terlihat.
+- Status tugas tidak punya riwayat (siapa mengubah, kapan, kenapa).
+
+## Rencana Fase 1 (fondasi backend)
+
+Prinsip: tanpa rewrite total, tanpa FastAPI, tetap stdlib, fitur lama tetap jalan. Satu PR per langkah yang bisa diuji.
+
+1. **Pecah modul.** Paket `arve/` (mis. `tools.py`, `shell.py`, `web.py`, `mcp.py`, `llm.py`, `agent.py`, `company.py`, `telegram.py`, `panel.py`, `store.py`). `arve_agent.py` tetap jadi entry point tipis yang mengekspor nama lama, supaya tes dan perintah `arve` tidak berubah. `install.sh` ikut menyalin folder paket.
+2. **SQLite (`sqlite3` stdlib).** File `~/.arve/arve.db`, mode WAL, tabel: `schema_version`, `conversations`, `messages`, `tasks`, `task_events`, `approvals`, `usage_records`, `audit_logs`, `settings`. Saat pertama jalan, data JSON lama dipindah sekali; file JSON lama disimpan sebagai cadangan, tidak dihapus.
+3. **Siklus status tugas.** Status baru sesuai spesifikasi; status lama dipetakan (`todo → PENDING`, `doing → RUNNING`, `review → REVIEW`, `done → COMPLETED`, `blocked → APPROVAL_REQUIRED`/`FAILED`). Setiap perubahan menulis `task_events`.
+4. **Pemakaian dan audit.** Setiap panggilan LLM menulis `usage_records` (tugas, model, token masuk/keluar). Aksi penting (persetujuan, perubahan setelan, restart) menulis `audit_logs`. Batas harian lama tetap berlaku, dihitung dari tabel.
+5. **`/api/v1`.** Rute baru berdampingan dengan `/api/*` lama (yang tetap jalan sampai panel pindah): `health`, `dashboard`, `tasks` (+ events), `approvals`, `usage`, `settings`, `conversations`. Login dan pembatasan host tetap sama.
+
+Setelah Fase 1: laporan ARVEPoS baca-saja, mesin agent (routing model, batas bulanan, emergency stop, persetujuan terikat hash), dashboard, pengerasan, lalu Flutter.
