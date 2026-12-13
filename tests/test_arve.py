@@ -1980,3 +1980,100 @@ class TestApprovalMatrix(unittest.TestCase):
         for mode in self.MODES:
             with self.subTest(mode=mode):
                 self.assertTrue(self._asks(mode, "write_file", {"path": "rahasia/a.txt"}, "✏️ tulis rahasia/a.txt"))
+
+
+class TestChatTaskFixes(unittest.TestCase):
+    def test_conversation_shows_running_task(self):
+        """Chat yang dibuka ulang tahu tugas mana yang masih berjalan, jadi aplikasi bisa menyambung lagi."""
+        path = A.db_path()
+        cid = A.DB.conv_create(path, "halo", "agent")
+        tid = A.DB.task_add(path, "halo", "agent", A.DB.PENDING, "halo", "api", "x")
+        A.DB.task_link(path, tid, cid)
+        code, c = A.api_v1(None, "GET", f"/api/v1/conversations/{cid}", {}, {})
+        self.assertEqual((code, c["active_task_id"], c["active_status"]), (200, tid, "pending"))
+        A.DB.task_update(path, tid, "x", status=A.DB.COMPLETED, actor="agent", force=True)
+        self.assertIsNone(A.api_v1(None, "GET", f"/api/v1/conversations/{cid}", {}, {})[1]["active_task_id"])
+        self.assertEqual(A.api_v1(None, "DELETE", f"/api/v1/conversations/{cid}", {}, {})[0], 200)
+        self.assertEqual(A.api_v1(None, "GET", f"/api/v1/conversations/{cid}", {}, {})[0], 404)
+
+    def test_task_add_not_duplicated(self):
+        """Model yang mencatat ulang permintaan chat yang sedang dikerjakan tidak membuat tugas dobel."""
+        path = A.db_path()
+        tid = A.DB.task_add(path, "Buat laporan penjualan", "agent", A.DB.PENDING, "", "api", "x")
+        before = len(A.DB.tasks(path))
+        old = A.CURRENT_TASK
+        A.CURRENT_TASK = tid
+        try:
+            self.assertIn(f"T{tid}", A.t_task_add("buat laporan penjualan!", "riset"))
+        finally:
+            A.CURRENT_TASK = old
+        self.assertIn(f"T{tid}", A.t_task_add("Buat laporan penjualan", "agent"))
+        self.assertEqual(len(A.DB.tasks(path)), before)
+        self.assertIn("dibuat", A.t_task_add("Buat laporan penjualan", "riset"))
+        self.assertEqual(len(A.DB.tasks(path)), before + 1)
+
+    def test_chat_confirm_appears_in_approvals(self):
+        """Izin yang diminta di chat masuk ke menu Persetujuan dan bisa dijawab dari sana."""
+        path = A.db_path()
+        tid = A.DB.task_add(path, "deploy", "agent", A.DB.RUNNING, "", "api", "x")
+        ui = A.ApiUI(A.TaskStream.open(tid))
+        out = {}
+        th = threading.Thread(target=lambda: out.setdefault("ok", ui.confirm("⚙️ jalankan: npm run build")))
+        th.start()
+        for _ in range(200):
+            pend = [a for a in A.DB.approvals(path) if a["tool"] == A.CHAT_APPROVAL_TOOL and a["status"] == "pending"]
+            if pend:
+                break
+            time.sleep(0.01)
+        self.assertEqual(A.DB.task_get(path, tid)["status"], A.DB.APPROVAL_REQUIRED)
+        code, items = A.api_v1(None, "GET", "/api/v1/approvals", {"status": ["pending"]}, {})
+        mine = [a for a in items["items"] if a["task_id"] == tid]
+        self.assertEqual(len(mine), 1)
+        code, r = A.api_v1(None, "POST", f"/api/v1/approvals/{mine[0]['id']}/decision", {}, {"decision": "approve"})
+        self.assertEqual(code, 200)
+        th.join(5)
+        self.assertTrue(out["ok"])
+        self.assertEqual(A.DB.approval_get(path, mine[0]["id"])["status"], "approved")
+        self.assertEqual(A.DB.task_get(path, tid)["status"], A.DB.RUNNING)
+        # sudah dijawab: tidak bisa dihapus selagi menunggu, tapi riwayatnya bisa
+        self.assertEqual(A.api_v1(None, "DELETE", f"/api/v1/approvals/{mine[0]['id']}", {}, {})[0], 200)
+        self.assertIsNone(A.DB.approval_get(path, mine[0]["id"]))
+
+    def test_restart_recovers_orphaned_chat(self):
+        """Setelah server dimulai ulang, tugas chat yang terputus tidak menggantung selamanya."""
+        path = A.db_path()
+        cid = A.DB.conv_create(path, "halo", "agent")
+        tid = A.DB.task_add(path, "halo", "agent", A.DB.APPROVAL_REQUIRED, "", "api", "x")
+        A.DB.task_link(path, tid, cid)
+        aid = A.DB.approval_add(path, role="agent", tool=A.CHAT_APPROVAL_TOOL, args={"task_id": tid, "confirm": "zz"},
+                                status="pending", created="x")
+        A.TaskStream.LIVE.pop(tid, None)
+        A.chat_recover()
+        self.assertEqual(A.DB.task_get(path, tid)["status"], A.DB.FAILED)
+        self.assertEqual(A.DB.approval_get(path, aid)["status"], "expired")
+
+    def test_stale_chat_approval_expires(self):
+        path = A.db_path()
+        aid = A.DB.approval_add(path, role="agent", tool=A.CHAT_APPROVAL_TOOL, args={"task_id": 1, "confirm": "nope"},
+                                status="pending", created="x")
+        code, r = A.api_v1(None, "POST", f"/api/v1/approvals/{aid}/decision", {}, {"decision": "approve"})
+        self.assertEqual((code, A.DB.approval_get(path, aid)["status"]), (200, "expired"))
+
+    def test_clear_history(self):
+        path = A.db_path()
+        done = A.DB.task_add(path, "lama", "agent", A.DB.COMPLETED, "", "api", "x")
+        run = A.DB.task_add(path, "jalan", "agent", A.DB.RUNNING, "", "api", "x")
+        self.assertEqual(A.api_v1(None, "DELETE", f"/api/v1/tasks/{run}", {}, {})[0], 409)
+        self.assertEqual(A.api_v1(None, "DELETE", "/api/v1/tasks", {}, {})[0], 200)
+        self.assertIsNone(A.DB.task_get(path, done))
+        self.assertIsNotNone(A.DB.task_get(path, run))
+        A.DB.conv_create(path, "a", "agent")
+        A.api_v1(None, "DELETE", "/api/v1/conversations", {}, {})
+        self.assertEqual(A.DB.convs(path), [])
+        A.DB.usage_add(path, "2026-01-01", 5, 5)
+        A.api_v1(None, "DELETE", "/api/v1/usage", {}, {})
+        self.assertEqual(A.DB.usage_by_day(path), {})
+        A.DB.audit(path, "x.y")
+        A.api_v1(None, "DELETE", "/api/v1/audit", {}, {})
+        log = A.DB.audit_list(path)
+        self.assertEqual([e["action"] for e in log], ["audit.cleared"])
