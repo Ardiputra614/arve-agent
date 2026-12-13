@@ -100,3 +100,59 @@ class TestModelRouting(unittest.TestCase):
             self.assertEqual(A.api_v1(None, "PATCH", "/api/v1/workflows/5", {}, {"model": "a b;"})[0], 400)
         finally:
             A.save_jobs(jobs)
+
+
+class TestChatApi(unittest.TestCase):
+    def test_chat_creates_task_messages_and_events(self):
+        srv = Mock(lambda *a: chat_reply({"role": "assistant", "content": "jawaban satu"},
+                                         usage={"prompt_tokens": 7, "completion_tokens": 3}))
+        try:
+            llm = A.LLM(srv.url + "/v1", "k", "m", "ollama")
+            code, r = A.api_v1(llm, "POST", "/api/v1/chat", {}, {"text": "halo agent"})
+            self.assertEqual(code, 202)
+            tid, cid = r["task_id"], r["conversation_id"]
+            seen, after = [], 0
+            for _ in range(40):
+                out = A.chat_events(tid, after, wait=2)
+                seen += out["events"]
+                after = seen[-1]["seq"] if seen else 0
+                if out["done"]:
+                    break
+            kinds = [e["event"] for e in seen]
+            self.assertEqual(kinds[0], "task.status")
+            self.assertIn("assistant.delta", kinds)
+            self.assertEqual(kinds[-1], "task.completed")
+            self.assertEqual(seen[-1]["data"]["text"], "jawaban satu")
+            t = A.DB.task_get(A.db_path(), tid)
+            self.assertEqual((t["status"], t["conversation_id"]), ("completed", cid))
+            self.assertEqual(A.DB.usage_by_task(A.db_path(), tid)["tokens_in"], 7)
+            msgs = A.api_v1(llm, "GET", f"/api/v1/conversations/{cid}/messages", {}, {})[1]["items"]
+            self.assertEqual([m["role"] for m in msgs], ["user", "assistant"])
+            # pesan kedua di percakapan yang sama membawa riwayat
+            code, r2 = A.api_v1(llm, "POST", "/api/v1/chat", {}, {"text": "lagi", "conversation_id": cid})
+            self.assertEqual((code, r2["conversation_id"]), (202, cid))
+            a2 = 0
+            for _ in range(40):
+                ev2 = A.chat_events(r2["task_id"], a2, wait=2)
+                a2 = ev2["events"][-1]["seq"] if ev2["events"] else a2
+                if ev2["done"]:
+                    break
+            self.assertEqual(ev2["events"][-1]["event"], "task.completed", ev2)
+            self.assertIn("halo agent", json.dumps(srv.calls[-1][3]))
+        finally:
+            srv.close()
+        self.assertEqual(A.api_v1(None, "POST", "/api/v1/chat", {}, {"text": " "})[0], 400)
+        self.assertEqual(A.api_v1(None, "POST", "/api/v1/chat", {}, {"text": "x", "conversation_id": 99999})[0], 404)
+        self.assertEqual(A.api_v1(None, "POST", f"/api/v1/chat/{tid}/confirm", {}, {"id": "zz", "ok": "y"})[0], 404)
+        conv = A.api_v1(None, "GET", "/api/v1/conversations", {}, {})[1]["items"]
+        self.assertEqual([c["messages"] for c in conv if c["id"] == cid], [4], conv)
+        self.assertEqual(A.api_v1(None, "DELETE", f"/api/v1/conversations/{cid}", {}, {})[0], 200)
+        self.assertIsNone(A.DB.task_get(A.db_path(), tid)["conversation_id"])
+
+    def test_chat_blocked_during_emergency(self):
+        A.emergency_set(True, "tes", "uji")
+        try:
+            self.assertEqual(A.api_v1(None, "POST", "/api/v1/chat", {}, {"text": "halo"})[0], 423)
+        finally:
+            A.emergency_set(False, "tes")
+            A.STOP.clear()

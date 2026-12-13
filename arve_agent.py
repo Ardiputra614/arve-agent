@@ -2449,7 +2449,10 @@ def audit_log(action, target="", actor="", **detail):
     except Exception as e:                       # disk penuh dll.
         print(red(f"  ⚠ log audit gagal: {e}"), file=sys.stderr)
 
+CURRENT_TASK = None                  # tugas API yang sedang dikerjakan (pemakaian token ditautkan ke sini)
+
 def add_usage(i, o, cached=0, provider="", model="", task_id=None):
+    task_id = task_id or CURRENT_TASK
     USAGE["in"] += i; USAGE["out"] += o; USAGE["cached"] += cached
     DB.usage_add(db_path(), dt.date.today().isoformat(), i, o, cached, provider, model, task_id,
                  keep_days=int(os.environ.get("ARVE_USAGE_KEEP_DAYS") or 400))
@@ -3249,6 +3252,8 @@ def t_delegate(role, instruction):
     sub = ACTIVE_LLM.clone(r["model"])
     sub.exclude = role_exclude(r["tools"]) | {"delegate", "schedule_task", "delete_task", "save_skill"}
     ui = SubUI(UI, role)
+    if hasattr(UI, "agent"):
+        UI.agent(role, True)
     saved = (UI, CURRENT_ROLE, ROOT)
     saved_mcp = set(ENABLED_MCP)
     ENABLED_MCP.clear()
@@ -3266,6 +3271,8 @@ def t_delegate(role, instruction):
         UI, CURRENT_ROLE, ROOT = saved
         ENABLED_MCP.clear(); ENABLED_MCP.update(saved_mcp)
     co_log(f"[{role}] {instruction[:200]}\n→ {report[:800]}")
+    if hasattr(UI, "agent"):
+        UI.agent(role, False, report)
     return f"Laporan {r['title']} ({int(time.time()-t0)}s):\n{report}"
 
 def run_ceo(llm, text, ui, messages=None):
@@ -3972,6 +3979,176 @@ def _panel_chat(llm, text, mode):
             UI = saved
             PANEL["busy"] = False
 
+# ---- chat lewat API v1 (spesifikasi 10): pesan → tugas → event SSE ----
+class TaskStream:
+    """Event satu tugas, disimpan di memori (maks 2000) agar SSE bisa menyambung lagi dengan ?after=."""
+    LIVE = {}
+    LOCK = threading.Lock()
+
+    def __init__(self, tid):
+        self.tid, self.events, self.done, self.cond = tid, [], False, threading.Condition()
+
+    @classmethod
+    def open(cls, tid):
+        with cls.LOCK:
+            s = cls.LIVE[tid] = cls(tid)
+            for old in sorted(cls.LIVE)[:-50]:           # simpan 50 tugas terakhir saja
+                cls.LIVE.pop(old, None)
+            return s
+
+    def emit(self, kind, **data):
+        with self.cond:
+            self.events.append({"seq": len(self.events) + 1, "event": kind, "data": data, "ts": time.time()})
+            del self.events[:-2000]
+            if kind in ("task.completed", "task.failed"):
+                self.done = True
+            self.cond.notify_all()
+
+    def wait(self, after, timeout=15):
+        with self.cond:
+            if not self.done and not any(e["seq"] > after for e in self.events):
+                self.cond.wait(timeout)
+            return [e for e in self.events if e["seq"] > after], self.done
+
+CHAT_CONFIRM = {}                      # id → permintaan izin dari chat API yang sedang menunggu
+
+class ApiUI:
+    """UI untuk chat API: semua progres jadi event; izin menunggu POST /chat/{task}/confirm."""
+    def __init__(self, stream):
+        self.s, self.text, self.created = stream, "", []
+    def busy(self): pass
+    def say(self, text):
+        self.text = text.strip()
+        self.s.emit("assistant.delta", text=self.text)
+    def tool(self, name, args, result):
+        role, _, tool = name.rpartition("›")
+        self.s.emit("tool.result", tool=tool, role=role or None, args=args[:300],
+                    result=(result.splitlines() or [""])[0][:300])
+    def info(self, text): self.s.emit("info", text=text[:500])
+    def agent(self, role, started, report=""):
+        self.s.emit("agent.started" if started else "agent.completed", agent=role, report=report[:2000])
+    def confirm(self, what):
+        c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None, "task": self.s.tid}
+        CHAT_CONFIRM[c["id"]] = c
+        DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.APPROVAL_REQUIRED, actor="agent", force=True)
+        self.s.emit("approval.required", id=c["id"], what=what[:1000])
+        try:
+            answered = c["ev"].wait(approval_timeout())
+        finally:
+            CHAT_CONFIRM.pop(c["id"], None)
+        DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.RUNNING, actor="agent", force=True)
+        ok = answered and c["ok"] in ("y", "a")
+        self.s.emit("task.status", status=DB.RUNNING, approval=c["id"], approved=ok)
+        return ok
+
+CONV_MSGS = {}                         # percakapan → riwayat lengkap (dengan pemanggilan tool) selama proses hidup
+
+def _now_label():
+    return dt.datetime.now().strftime("%d/%m %H:%M")
+
+def _conv_history(cid):
+    h = CONV_MSGS.get(cid)
+    if h is None:                      # setelah restart: susun ulang dari pesan tersimpan (teks saja)
+        h = [{"role": "system", "content": ""}] + [
+            {"role": m["role"], "content": m["content"]} for m in DB.msgs_recent(db_path(), cid, 20)
+            if m["role"] in ("user", "assistant")][:-1]     # pesan pengguna terakhir dikirim lewat turn()
+        CONV_MSGS[cid] = h
+        while len(CONV_MSGS) > 20:
+            CONV_MSGS.pop(next(iter(CONV_MSGS)))
+    return h
+
+def chat_run(llm, cid, tid, text, mode, stream):
+    """Jalankan satu pesan chat sebagai tugas. Dipanggil di thread terpisah."""
+    global UI, CURRENT_TASK
+    path = db_path()
+    with AGENT_LOCK:
+        saved = (UI, CURRENT_TASK)
+        ui = UI = ApiUI(stream)
+        CURRENT_TASK = tid
+        try:
+            DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
+            stream.emit("task.status", status=DB.RUNNING)
+            if mode == "ceo":
+                run_ceo(llm, text, ui, _conv_history(cid))
+            else:
+                h = _conv_history(cid)
+                mark = len(h)
+                try:
+                    turn(llm, h, text)
+                except Exception:
+                    del h[mark:]
+                    raise
+            answer = ui.text or "(tanpa jawaban)"
+            if DB.task_get(path, tid)["status"] == DB.CANCELLED:
+                raise Stopped()
+            DB.msg_add(path, cid, "assistant", answer, task_id=tid)
+            DB.task_update(path, tid, _now_label(), status=DB.COMPLETED, actor="agent", result=answer[:20000], force=True)
+            stream.emit("task.completed", text=answer, conversation_id=cid)
+        except Exception as e:
+            cancelled = DB.task_get(path, tid)["status"] == DB.CANCELLED
+            err = (emergency_text() if isinstance(e, EmergencyStopped) else "Dibatalkan." if cancelled
+                   else f"{type(e).__name__}: {e}")
+            DB.msg_add(path, cid, "assistant", "⚠️ " + err, task_id=tid, error=True)
+            if not cancelled:
+                DB.task_update(path, tid, _now_label(), status=DB.FAILED, actor="agent", result=err[:2000], force=True)
+            stream.emit("task.failed", error=err[:2000], conversation_id=cid, cancelled=cancelled)
+        finally:
+            UI, CURRENT_TASK = saved
+            STOP.clear()
+
+def chat_start(llm, text, cid=None, mode="agent", actor="api"):
+    """POST /api/v1/chat. Hasil: (kode, objek)."""
+    text = (text or "").strip()
+    if not text:
+        return 400, {"error": "pesan kosong"}
+    if len(text) > 20000:
+        return 413, {"error": "pesan terlalu panjang (maks 20.000 karakter)"}
+    if emergency_state():
+        return 423, {"error": emergency_text()}
+    path = db_path()
+    if cid is None:
+        cid = DB.conv_create(path, text.splitlines()[0][:80], mode)
+    else:
+        c = DB.conv_get(path, cid)
+        if not c:
+            return 404, {"error": "percakapan tidak ada"}
+        mode = c["mode"]
+    tid = DB.task_add(path, text.splitlines()[0][:120], "ceo" if mode == "ceo" else "agent", DB.PENDING,
+                      text[:4000], actor, _now_label())
+    DB.task_link(path, tid, cid)
+    DB.msg_add(path, cid, "user", text, task_id=tid)
+    stream = TaskStream.open(tid)
+    stream.emit("task.status", status=DB.PENDING)
+    activity(f"💬 API: {text[:80]}")
+    threading.Thread(target=chat_run, args=(llm, cid, tid, text, mode, stream), daemon=True).start()
+    return 202, {"task_id": tid, "conversation_id": cid, "stream": f"/api/v1/chat/stream/{tid}"}
+
+def chat_events(tid, after=0, wait=0):
+    """Event tugas sejak ?after=. Bila tidak ada di memori (mis. setelah restart): status dari database."""
+    s = TaskStream.LIVE.get(tid)
+    if s is None:
+        t = DB.task_get(db_path(), tid)
+        if not t:
+            return {"error": "tugas tidak ada", "events": [], "done": True}
+        ev = [{"seq": 1, "event": "task.status", "data": {"status": t["status"]}, "ts": t["updated_ts"]}]
+        if t["status"] in DB.FINAL:
+            ev.append({"seq": 2, "event": "task.completed" if t["status"] == DB.COMPLETED else "task.failed",
+                       "data": {"text": t["result"]} if t["status"] == DB.COMPLETED else {"error": t["result"]},
+                       "ts": t["updated_ts"]})
+        return {"events": [e for e in ev if e["seq"] > after], "done": True}     # cuplikan; ambil ulang via /tasks
+    events, done = s.wait(after, wait) if wait else (
+        [e for e in s.events if e["seq"] > after], s.done)
+    return {"events": events, "done": done}
+
+def chat_confirm(tid, cid_, ok):
+    c = CHAT_CONFIRM.get(cid_)
+    if not c or c["task"] != tid:
+        return 404, {"error": "permintaan izin sudah tidak berlaku"}
+    c["ok"] = ok if ok in ("y", "n", "a") else "n"
+    c["ev"].set()
+    return 200, {"ok": True}
+
+
 def _bg(fn, *args):
     def run():
         with AGENT_LOCK:
@@ -4035,7 +4212,7 @@ V1_SETTINGS = {"ARVE_DAILY_TOKENS": r"\d{0,12}", "ARVE_MONTHLY_TOKENS": r"\d{0,1
 
 def _v1_task(t, events=False):
     out = {k: t[k] for k in ("id", "title", "owner", "status", "detail", "notes", "result", "created_ts", "updated_ts",
-                             "started_ts", "finished_ts")}
+                             "started_ts", "finished_ts", "conversation_id")}
     out["created_by"] = t["by"]
     if events:
         out["events"] = DB.task_events(db_path(), t["id"])
@@ -4078,8 +4255,38 @@ def api_v1(llm, method, path, q, body, actor="api"):
     parts = [x for x in path[len("/api/v1"):].split("/") if x]
     head, rid = (parts[0] if parts else ""), (parts[1] if len(parts) > 1 else None)
     sub = parts[2] if len(parts) > 2 else None
-    if rid is not None and head in ("tasks", "approvals", "workflows") and not rid.isdigit():
+    if rid is not None and head in ("tasks", "approvals", "workflows", "conversations") and not rid.isdigit():
         return 404, {"error": "id tidak valid"}
+    # ---- percakapan dan chat
+    if head == "conversations":
+        if rid is None and method == "GET":
+            return 200, {"items": DB.convs(db_path(), _qi(q, "limit", 50))}
+        if rid is None and method == "POST":
+            mode = "ceo" if g("mode") == "ceo" else "agent"
+            cid = DB.conv_create(db_path(), str(g("title") or "Percakapan baru")[:120], mode)
+            return 201, DB.conv_get(db_path(), cid)
+        c = DB.conv_get(db_path(), rid) if rid else None
+        if not c:
+            return 404, {"error": "percakapan tidak ada"}
+        if sub is None and method == "GET":
+            return 200, c
+        if sub is None and method == "DELETE":
+            DB.conv_delete(db_path(), rid)
+            CONV_MSGS.pop(int(rid), None)
+            return 200, {"ok": True}
+        if sub == "messages" and method == "GET":
+            return 200, {"items": DB.msgs(db_path(), rid, _qi(q, "after", 0, 0, 10**12), _qi(q, "limit", 200))}
+    if head == "chat":
+        if rid is None and method == "POST":
+            cid = g("conversation_id")
+            if cid is not None and not str(cid).isdigit():
+                return 400, {"error": "conversation_id tidak valid"}
+            return chat_start(llm, g("text"), int(cid) if cid is not None else None,
+                              "ceo" if g("mode") == "ceo" else "agent", actor)
+        if rid and rid.isdigit() and sub == "confirm" and method == "POST":
+            return chat_confirm(int(rid), str(g("id") or ""), g("ok"))
+        if rid == "events" and sub and sub.isdigit() and method == "GET":
+            return 200, chat_events(int(sub), _qi(q, "after", 0, 0, 10**9))
     if head == "me" and method == "GET":
         return 200, {"name": "pemilik", "role": "owner", "auth": actor.split(":")[0]}
     if head == "dashboard" and rid == "summary" and method == "GET":
@@ -4117,6 +4324,8 @@ def api_v1(llm, method, path, q, body, actor="api"):
                 return 409, {"error": f"tugas sudah {t['status']}"}
             t = DB.task_update(db_path(), rid, _fmt(time.time()), status=DB.CANCELLED, actor=actor,
                                note=f"{_fmt(time.time())} pemilik: dibatalkan" + (f" ({g('reason')})" if g("reason") else ""))
+            if CURRENT_TASK == rid:            # chat API yang sedang jalan: hentikan di langkah berikutnya
+                STOP.set()
             return 200, _v1_task(t, events=True)
         if sub is None and method == "PATCH":
             try:
@@ -4543,6 +4752,29 @@ def start_panel(llm):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
+        def _sse(self, tid, after):
+            """GET /api/v1/chat/stream/{task_id}: Server-Sent Events sampai tugas selesai (maks 30 menit)."""
+            self.send_response(200)
+            for k, v in (("Content-Type", "text/event-stream; charset=utf-8"), ("Cache-Control", "no-store"),
+                         ("X-Accel-Buffering", "no"), ("X-Content-Type-Options", "nosniff")):
+                self.send_header(k, v)
+            self.end_headers()
+            end = time.time() + 1800
+            try:
+                while time.time() < end:
+                    r = chat_events(tid, after, wait=15)
+                    out = "".join(f"id: {e['seq']}\nevent: {e['event']}\ndata: "
+                                  f"{json.dumps({**e['data'], 'task_id': tid, 'ts': e['ts']}, ensure_ascii=False)}\n\n"
+                                  for e in r["events"]) or ": ping\n\n"
+                    if r["events"]:
+                        after = r["events"][-1]["seq"]
+                    self.wfile.write(out.encode())
+                    self.wfile.flush()
+                    if r["done"]:
+                        break
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
         def _host_ok(self):
             """Cegah DNS rebinding: header Host harus nama yang dikenal."""
             if not names:
@@ -4628,6 +4860,10 @@ def start_panel(llm):
                 new, exp = DB.token_create(db_path(), row["label"])
                 DB.token_revoke(db_path(), tok)
                 return self._send(200, {"token": new, "token_type": "Bearer", "expires_ts": exp})
+            m = re.fullmatch(r"/api/v1/chat/stream/(\d+)", u.path)
+            if m and method == "GET":
+                after = self.headers.get("Last-Event-ID") or (parse_qs(u.query).get("after") or ["0"])[0]
+                return self._sse(int(m.group(1)), int(after) if str(after).isdigit() else 0)
             try:
                 code, obj = api_v1(llm, method, u.path, parse_qs(u.query), body, actor)
             except Exception as e:
