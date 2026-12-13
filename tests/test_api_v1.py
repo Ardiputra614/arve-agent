@@ -1,0 +1,152 @@
+"""API /api/v1: token, tugas, persetujuan, pemakaian, setelan, audit. Server panel sungguhan (subprocess)."""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from test_arve import A, TMP, free_port, workdir  # noqa: E402
+
+
+class TestApiV1(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.home = TMP / "home-v1"
+        (cls.home / ".arve").mkdir(parents=True)
+        cls.port = free_port()
+        (cls.home / ".arve" / ".env").write_text(
+            f"ARVE_PANEL_PASSWORD=rahasia123\nARVE_PANEL_PORT={cls.port}\nOPENROUTER_API_KEY=sk-or-XYZ\n"
+            "ARVE_COMPANY=1\nARVE_UPDATE_CHECK=0\n")
+        env = {**os.environ, "HOME": str(cls.home)}
+        cls.proc = subprocess.Popen([sys.executable, str(pathlib.Path(A.__file__)), "--panel", "-p", "ollama",
+                                     "--base-url", "http://127.0.0.1:9/v1"], cwd=workdir("v1"), env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(cls.base + "/api/v1/health", timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        code, body = cls.req("POST", "/api/v1/auth/login", {"password": "rahasia123", "device": "tes"})
+        assert code == 200, body
+        cls.tok = body["token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.kill()
+        cls.proc.wait()
+
+    @classmethod
+    def req(cls, method, path, body=None, tok=None, headers=None):
+        h = {"Content-Type": "application/json", **(headers or {})}
+        if tok:
+            h["Authorization"] = "Bearer " + tok
+        r = urllib.request.Request(cls.base + path, None if body is None else json.dumps(body).encode(), h,
+                                   method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=15) as x:
+                return x.status, json.loads(x.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def r(self, method, path, body=None):
+        return self.req(method, path, body, self.tok)
+
+    def test_health_public_rest_needs_auth(self):
+        self.assertEqual(self.req("GET", "/api/v1/health"), (200, {"status": "ok"}))
+        for m, p in (("GET", "/api/v1/me"), ("GET", "/api/v1/tasks"), ("POST", "/api/v1/tasks"),
+                     ("GET", "/api/v1/settings"), ("PATCH", "/api/v1/settings"), ("GET", "/api/v1/audit")):
+            self.assertEqual(self.req(m, p, {} if m != "GET" else None)[0], 401, p)
+            self.assertEqual(self.req(m, p, {} if m != "GET" else None, tok="arve_palsu")[0], 401, p)
+
+    def test_wrong_password(self):
+        code, _ = self.req("POST", "/api/v1/auth/login", {"password": "salah"})
+        self.assertEqual(code, 401)
+
+    def test_token_refresh_and_logout(self):
+        _, b = self.req("POST", "/api/v1/auth/login", {"password": "rahasia123"})
+        t1 = b["token"]
+        code, b = self.req("POST", "/api/v1/auth/refresh", {}, t1)
+        self.assertEqual(code, 200)
+        t2 = b["token"]
+        self.assertEqual(self.req("GET", "/api/v1/me", tok=t1)[0], 401)          # token lama dicabut
+        self.assertEqual(self.req("GET", "/api/v1/me", tok=t2)[1]["role"], "owner")
+        self.assertEqual(self.req("POST", "/api/v1/auth/logout", {}, t2)[0], 200)
+        self.assertEqual(self.req("GET", "/api/v1/me", tok=t2)[0], 401)
+        ids = [x["id"] for x in self.r("GET", "/api/v1/auth/tokens")[1]["items"]]
+        self.assertTrue(ids)
+
+    def test_tasks_lifecycle(self):
+        code, t = self.r("POST", "/api/v1/tasks", {"title": "Riset harga", "owner": "ceo", "detail": "pesaing"})
+        self.assertEqual((code, t["status"]), (201, "pending"))
+        self.assertEqual(t["events"][0]["kind"], "task.created")
+        tid = t["id"]
+        self.assertEqual(self.r("POST", "/api/v1/tasks", {"title": " "})[0], 400)
+        items = self.r("GET", "/api/v1/tasks?status=pending")[1]["items"]
+        self.assertIn(tid, [x["id"] for x in items])
+        code, t = self.r("POST", f"/api/v1/tasks/{tid}/cancel", {"reason": "batal"})
+        self.assertEqual((code, t["status"]), (200, "cancelled"))
+        self.assertEqual(self.r("POST", f"/api/v1/tasks/{tid}/cancel", {})[0], 409)
+        ev = self.r("GET", f"/api/v1/tasks/{tid}/events")[1]["items"]
+        self.assertEqual(ev[1]["data"], {"from": "pending", "to": "cancelled"})
+        self.assertTrue(ev[1]["actor"].startswith("token:"))
+        self.assertEqual(self.r("PATCH", f"/api/v1/tasks/{tid}", {"status": "pending"})[1]["status"], "pending")
+        self.assertEqual(self.r("GET", "/api/v1/tasks/99999")[0], 404)
+        self.assertEqual(self.r("GET", "/api/v1/tasks/abc")[0], 404)
+        s = self.r("GET", "/api/v1/dashboard/summary")[1]
+        self.assertGreaterEqual(s["tasks"]["open"], 1)
+        self.assertIn("month", s["usage"])
+
+    def test_approvals(self):
+        self.assertEqual(self.r("GET", "/api/v1/approvals")[1]["items"], [])
+        self.assertEqual(self.r("POST", "/api/v1/approvals/1/decision", {"decision": "approve"})[0], 404)
+
+    def test_settings(self):
+        code, b = self.r("PATCH", "/api/v1/settings", {"ARVE_DAILY_TOKENS": "500000"})
+        self.assertEqual((code, b["changed"]), (200, ["ARVE_DAILY_TOKENS"]))
+        self.assertEqual(self.r("GET", "/api/v1/settings")[1]["editable"]["ARVE_DAILY_TOKENS"], "500000")
+        self.assertIn("ARVE_DAILY_TOKENS=500000", (self.home / ".arve" / ".env").read_text())
+        for bad in ({"OPENROUTER_API_KEY": "x"}, {"ARVE_APPROVAL": "bebas"}, {"ARVE_DAILY_TOKENS": "1\nX=1"}):
+            self.assertEqual(self.r("PATCH", "/api/v1/settings", bad)[0], 400, bad)
+        self.assertNotIn("X=1", (self.home / ".arve" / ".env").read_text())
+        self.assertEqual(self.r("GET", "/api/v1/usage/summary")[1]["limits"]["daily_tokens"], 500000)
+
+    def test_audit_and_workflows_and_agents(self):
+        self.r("PATCH", "/api/v1/settings", {"ARVE_APPROVAL_TTL_HOURS": "12"})
+        acts = [a["action"] for a in self.r("GET", "/api/v1/audit")[1]["items"]]
+        self.assertIn("v1.settings", acts)
+        self.assertIn("v1.login", acts)
+        self.assertEqual(self.r("GET", "/api/v1/workflows")[1]["items"], [])
+        self.assertEqual(self.r("POST", "/api/v1/workflows", {"schedule": "ngawur", "prompt": "x"})[0], 400)
+        code, b = self.r("POST", "/api/v1/workflows", {"schedule": "daily 07:00", "prompt": "cek web"})
+        self.assertEqual(code, 201)
+        jid = b["items"][-1]["id"]
+        self.assertFalse(self.r("PATCH", f"/api/v1/workflows/{jid}", {"enabled": False})[1]["enabled"])
+        self.assertIn("ceo", [a["id"] for a in self.r("GET", "/api/v1/agents")[1]["items"]])
+        self.assertEqual(self.r("GET", "/api/v1/agents/tidakada")[0], 404)
+        self.assertEqual(self.r("GET", "/api/v1/rute-ngawur")[0], 404)
+
+    def test_cookie_session_needs_csrf_header(self):
+        import http.cookiejar
+        jar = http.cookiejar.CookieJar()
+        op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        lg = urllib.request.Request(self.base + "/api/login", json.dumps({"password": "rahasia123"}).encode(),
+                                    {"Content-Type": "application/json", "X-Arve": "1"})
+        op.open(lg, timeout=10).close()
+        with op.open(self.base + "/api/v1/me", timeout=10) as x:
+            self.assertEqual(json.loads(x.read())["auth"], "panel")
+        r = urllib.request.Request(self.base + "/api/v1/tasks", json.dumps({"title": "csrf"}).encode(),
+                                   {"Content-Type": "application/json"}, method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            op.open(r, timeout=10)
+        self.assertEqual(e.exception.code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

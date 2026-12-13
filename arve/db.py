@@ -4,6 +4,8 @@ Koneksi dibuka per operasi: murah, aman dipakai banyak thread (panel, daemon, Te
 dan banyak proses (perintah `arve` di terminal) sekaligus.
 """
 import contextlib
+import hashlib
+import secrets
 import json
 import os
 import sqlite3
@@ -82,6 +84,17 @@ MIGRATIONS = [
         detail TEXT NOT NULL DEFAULT '{}'
     );
     CREATE INDEX audit_ts ON audit_logs(ts);
+    """,
+    # v3: token API (aplikasi Flutter, skrip). Hanya hash yang disimpan.
+    """
+    CREATE TABLE api_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        token_hash TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL DEFAULT '',
+        created_ts REAL NOT NULL,
+        expires_ts REAL NOT NULL,
+        last_used_ts REAL
+    );
     """,
 ]
 
@@ -397,3 +410,60 @@ def import_json(path, board=None, approvals_list=None, usage=None):
             meta_set(con, "import.usage", time.time())
             done.append("usage")
     return done
+
+
+# ---------------------------------------------------------------- ringkasan pemakaian
+def usage_by_model(path, since_day):
+    return rows(path, "SELECT provider, model, SUM(tokens_in) tokens_in, SUM(tokens_out) tokens_out, "
+                      "SUM(tokens_cached) tokens_cached, SUM(calls) calls FROM usage_records WHERE day >= ? "
+                      "GROUP BY provider, model ORDER BY SUM(tokens_in) + SUM(tokens_out) DESC", (since_day,))
+
+
+def usage_by_task(path, tid):
+    return rows(path, "SELECT COALESCE(SUM(tokens_in),0) tokens_in, COALESCE(SUM(tokens_out),0) tokens_out, "
+                      "COALESCE(SUM(calls),0) calls FROM usage_records WHERE task_id = ?", (int(tid),))[0]
+
+
+def task_counts(path):
+    return {r["status"]: r["n"] for r in rows(path, "SELECT status, COUNT(*) n FROM tasks GROUP BY status")}
+
+
+# ---------------------------------------------------------------- token API
+def _h(raw):
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def token_create(path, label="", ttl=30 * 86400):
+    raw = "arve_" + secrets.token_urlsafe(32)
+    now = time.time()
+    with tx(path) as con:
+        con.execute("DELETE FROM api_tokens WHERE expires_ts < ?", (now,))
+        con.execute("INSERT INTO api_tokens(token_hash, label, created_ts, expires_ts) VALUES(?,?,?,?)",
+                    (_h(raw), label[:80], now, now + ttl))
+    return raw, now + ttl
+
+
+def token_check(path, raw):
+    """Baris token bila sah dan belum kedaluwarsa, selain itu None."""
+    if not raw or not raw.startswith("arve_") or len(raw) > 200:
+        return None
+    now = time.time()
+    with tx(path) as con:
+        r = con.execute("SELECT * FROM api_tokens WHERE token_hash = ? AND expires_ts > ?", (_h(raw), now)).fetchone()
+        if not r:
+            return None
+        if not r["last_used_ts"] or now - r["last_used_ts"] > 60:
+            con.execute("UPDATE api_tokens SET last_used_ts = ? WHERE id = ?", (now, r["id"]))
+        return dict(r)
+
+
+def token_revoke(path, raw=None, token_id=None):
+    with tx(path) as con:
+        if token_id is not None:
+            return con.execute("DELETE FROM api_tokens WHERE id = ?", (int(token_id),)).rowcount > 0
+        return con.execute("DELETE FROM api_tokens WHERE token_hash = ?", (_h(raw or ""),)).rowcount > 0
+
+
+def tokens(path):
+    return rows(path, "SELECT id, label, created_ts, expires_ts, last_used_ts FROM api_tokens WHERE expires_ts > ? "
+                      "ORDER BY id", (time.time(),))
