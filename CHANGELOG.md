@@ -2,6 +2,13 @@
 
 ## Belum dirilis
 
+**Dashboard web baru (Fase 3 spesifikasi)**
+- Buka `<alamat panel>/dashboard` (login dengan password panel yang sama). Panel lama di `/` tetap ada.
+- Menu: Overview, Chat (dengan streaming dan tombol izin), Tasks, Agents, Automations, Approvals, Usage, Integrations, Audit logs, Settings.
+- Tombol Emergency stop di setiap halaman, dan banner merah selama aktif.
+- Tabel punya pencarian, filter, halaman, dan keadaan kosong. Tampilan menyesuaikan layar HP.
+- Satu halaman HTML tanpa langkah build (spesifikasi menyebut React; dipilih tanpa Node agar server tetap cukup Python saja). Semua data lewat `/api/v1`.
+
 **Chat lewat API dan streaming (Fase 4)**
 - `POST /api/v1/chat`: setiap pesan disimpan, dibuatkan tugas, lalu dikerjakan agent (atau CEO). Pemakaian token tercatat per tugas.
 - `GET /api/v1/chat/stream/{task_id}` (Server-Sent Events): status tugas, jawaban, hasil tool, divisi mulai/selesai, permintaan izin, selesai/gagal. Bisa menyambung lagi setelah koneksi putus.

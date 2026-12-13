@@ -4891,6 +4891,8 @@ def start_panel(llm):
                 return self._v1("GET")
             if u.path in ("/", "/index.html"):
                 return self._send(200, PANEL_HTML, "text/html")
+            if u.path in ("/dashboard", "/dashboard/"):
+                return self._send(200, DASHBOARD_HTML, "text/html")
             if not self._authed():
                 return self._send(401, {"error": "login"})
             try:
@@ -4956,6 +4958,7 @@ def start_panel(llm):
     return srv
 
 from arve.panel_html import PANEL_HTML  # noqa: E402
+from arve.dashboard_html import DASHBOARD_HTML  # noqa: E402
 
 def load_env():
     """Baca ~/.arve/.env (KEY=VALUE) — praktis untuk service 24/7."""

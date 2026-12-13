@@ -36,7 +36,7 @@ textarea{min-height:180px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace}
 <div id="login" class="card" style="display:none"><h2>ARVE AGENT · Admin</h2><p class="mut small">Masukkan password panel (ARVE_PANEL_PASSWORD).</p>
 <input id="pw" type="password" placeholder="Password" autocomplete="current-password"><p></p><button class="pri" onclick="login()">Masuk</button><p id="lerr" class="small" style="color:var(--bad)"></p></div>
 <div id="app" style="display:none">
-<header><b>ARVE AGENT</b><span class="pill" id="ver"></span><span class="sp"></span><span class="mut small" id="hdr"></span><button onclick="logout()">Keluar</button></header>
+<header><b>ARVE AGENT</b><span class="pill" id="ver"></span><span class="sp"></span><span class="mut small" id="hdr"></span><a href="/dashboard" class="small" style="margin-right:10px">Dashboard baru</a><button onclick="logout()">Keluar</button></header>
 <nav id="nav"></nav><main id="main"></main></div><div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);let TAB='dash',TIMER=null,CO=false;const COTABS=['company','tasks','appr'];
