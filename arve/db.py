@@ -117,6 +117,10 @@ MIGRATIONS = [
     CREATE INDEX messages_conv ON messages(conversation_id, id);
     ALTER TABLE tasks ADD COLUMN conversation_id INTEGER;
     """,
+    # v5: persetujuan terikat hash isi aksi (alat + argumen + folder), dicek ulang tepat sebelum dijalankan
+    """
+    ALTER TABLE approvals ADD COLUMN payload_hash TEXT;
+    """,
 ]
 
 # ---------------------------------------------------------------- siklus status tugas
@@ -168,13 +172,28 @@ def connect(path):
     return con
 
 
+def _snapshot_before(con, ver):
+    """Salinan database sebelum skema dinaikkan, agar 'arve rollback' ke versi lama tetap bisa membuka data."""
+    main = next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main"), "")
+    if not main or not 0 < ver < len(MIGRATIONS):
+        return
+    dest = f"{main}.sebelum-v{len(MIGRATIONS)}"
+    if os.path.exists(dest):
+        return
+    os.close(os.open(dest, os.O_WRONLY | os.O_CREAT, 0o600))
+    with contextlib.closing(sqlite3.connect(dest)) as out:
+        con.backup(out)
+
+
 def _migrate(con):
     con.execute("PRAGMA journal_mode = WAL")
+    _snapshot_before(con, con.execute("PRAGMA user_version").fetchone()[0])
     con.execute("BEGIN IMMEDIATE")
     try:
         ver = con.execute("PRAGMA user_version").fetchone()[0]     # dibaca ulang setelah kunci didapat
         if ver > len(MIGRATIONS):
-            raise RuntimeError(f"arve.db versi skema {ver} lebih baru dari program ini ({len(MIGRATIONS)}). Perbarui ARVE.")
+            raise RuntimeError(f"arve.db versi skema {ver} lebih baru dari program ini ({len(MIGRATIONS)}). Perbarui ARVE, "
+                               f"atau setelah rollback pulihkan salinan arve.db.sebelum-v{ver} di folder yang sama.")
         for i, sql in enumerate(MIGRATIONS[ver:], start=ver + 1):
             for stmt in sql.split(";"):
                 if stmt.strip():
@@ -331,13 +350,20 @@ def task_delete(path, tid):
 
 
 # ---------------------------------------------------------------- persetujuan
-_AP_COLS = ("role", "tool", "args", "cwd", "why", "preview", "status", "created", "ts", "decided", "result")
+_AP_COLS = ("role", "tool", "args", "cwd", "why", "preview", "status", "created", "ts", "decided", "result",
+            "payload_hash")
+
+
+def payload_hash(tool, args, cwd):
+    """Sidik isi aksi. Bila argumen di database diubah setelah diminta, hash tidak cocok dan aksi ditolak."""
+    raw = json.dumps({"tool": tool, "args": args or {}, "cwd": cwd or ""}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def _approval(r):
     d = dict(r)
     d["args"] = json.loads(d["args"] or "{}")
-    for k in ("decided", "result"):
+    for k in ("decided", "result", "payload_hash"):
         if d.get(k) is None:
             d.pop(k, None)
     return d
@@ -355,8 +381,10 @@ def approval_get(path, aid):
 
 
 def approval_add(path, aid=None, **f):
+    if not f.get("payload_hash"):
+        f["payload_hash"] = payload_hash(f.get("tool"), f.get("args"), f.get("cwd"))
     vals = [json.dumps(f.get("args") or {}, ensure_ascii=False) if k == "args" else f.get(k) for k in _AP_COLS]
-    vals = ["" if v is None and k not in ("decided", "result") else v for k, v in zip(_AP_COLS, vals)]
+    vals = ["" if v is None and k not in ("decided", "result", "payload_hash") else v for k, v in zip(_AP_COLS, vals)]
     if not f.get("ts"):
         vals[_AP_COLS.index("ts")] = time.time()
     with tx(path) as con:
@@ -421,7 +449,8 @@ def import_json(path, board=None, approvals_list=None, usage=None):
                             (int(a["id"]), a.get("role") or "", a.get("tool") or "",
                              json.dumps(a.get("args") or {}, ensure_ascii=False), a.get("cwd") or "",
                              a.get("why") or "", a.get("preview") or "", a.get("status") or "pending",
-                             a.get("created") or "", float(a.get("ts") or 0), a.get("decided"), a.get("result")))
+                             a.get("created") or "", float(a.get("ts") or 0), a.get("decided"), a.get("result"),
+                             payload_hash(a.get("tool"), a.get("args"), a.get("cwd"))))
             meta_set(con, "import.approvals", time.time())
             done.append("approvals")
         if usage is not None and not meta_get(con, "import.usage"):

@@ -91,7 +91,7 @@ function table(el,rows,cols,{filters=[],onRow=null,per=15}={}){
 const st=s=>`<span class="pill s-${esc(s)}">${esc(s)}</span>`;
 const STATUSES=["pending","planning","running","review","completed","approval_required","failed","cancelled"];
 const R={
-async overview(){const s=await api("/dashboard/summary");const h=await api("/usage/history?days=14");
+async overview(){const s=await api("/dashboard/summary");const h=await api("/usage/history?days=14");const y=await api("/system");
   const by=s.tasks.by_status||{},mx=Math.max(1,...h.items.map(d=>(d.in||0)+(d.out||0)));
   $("#content").innerHTML=`<div class="grid">
   <div class="card"><div class="k">Sistem</div><div class="v ${s.emergency?"s-failed":"s-ok"}">${s.emergency?"Berhenti":"Sehat"}</div><div class="k">v${esc(s.version)} · ${esc(s.model)}</div></div>
@@ -99,6 +99,7 @@ async overview(){const s=await api("/dashboard/summary");const h=await api("/usa
   <div class="card"><div class="k">Tugas selesai</div><div class="v">${num(by.completed)}</div></div>
   <div class="card"><div class="k">Persetujuan menunggu</div><div class="v ${s.approvals_pending?"s-pending":""}">${num(s.approvals_pending)}</div></div>
   <div class="card"><div class="k">Token hari ini</div><div class="v">${num(s.usage.today_total)}</div><div class="k">bulan ini ${num(s.usage.month_total)}${s.over_budget?` · <span class="s-failed">batas ${esc(s.over_budget)} lewat</span>`:""}</div></div>
+  <div class="card"><div class="k">Server</div><div class="v">${y.rss_mb??"-"} MB</div><div class="k">disk ${y.disk_used_pct}% terpakai · DB ${y.db_mb} MB${y.load?" · beban "+y.load[0]:""}</div></div>
   <div class="card"><div class="k">Otomasi aktif</div><div class="v">${num(s.workflows_active)}</div><div class="k">${s.busy?"agent sedang bekerja":"agent siaga"}</div></div></div>
   <div class="card" style="margin-top:12px"><div class="k">Pemakaian token 14 hari</div><div class="bar">${h.items.map(d=>`<div title="${esc(d.day)}: ${num((d.in||0)+(d.out||0))}" style="height:${100*((d.in||0)+(d.out||0))/mx}%"></div>`).join("")||'<span class="k">Belum ada pemakaian.</span>'}</div></div>
   <div class="card" style="margin-top:12px"><div class="k">Aktivitas terbaru</div>${(s.notices||[]).slice().reverse().map(n=>`<div style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="k">${esc(n.t)}</span> ${esc(n.text.split("\n")[0])}</div>`).join("")||'<div class="empty">Belum ada aktivitas.</div>'}</div>`;

@@ -11,6 +11,7 @@ Pakai:
   python arve_agent.py --yes                # izinkan tulis file tanpa tanya (shell tetap ditanya)
 """
 import contextlib
+import hashlib
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
 import html as htmlmod, urllib.error, urllib.parse, urllib.request
 import socket as _socket
@@ -3136,6 +3137,14 @@ def approval_create(role, tool, raw_args, why):
     NOTICES.append({"t": _fmt(time.time()), "text": f"⏸ Persetujuan #{aid} menunggu: {role} → {tool}"})
     return aid
 
+def security_event(text):
+    """Kejadian keamanan: dikirim ke pemilik (Telegram/panel) dan dicatat. Tidak memuat rahasia."""
+    activity("🛡 " + text)
+    try:
+        panel_deliver(None, "🛡 Keamanan: " + text)
+    except Exception:
+        pass
+
 def approval_decide(aid, ok):
     global UI, AUTO_YES, ROOT
     a = DB.approval_get(db_path(), aid)
@@ -3149,6 +3158,12 @@ def approval_decide(aid, ok):
     if ok and time.time() - a.get("ts", 0) > ttl:
         DB.approval_set(db_path(), aid, only_if_status="pending", status="expired", decided=_fmt(time.time()))
         return f"⌛ #{aid} sudah kedaluwarsa (lebih dari {ttl/3600:g} jam) dan tidak dijalankan. Minta agent mengulang bila masih perlu."
+    if ok and a.get("payload_hash") and a["payload_hash"] != DB.payload_hash(a["tool"], a["args"], a["cwd"]):
+        DB.approval_set(db_path(), aid, only_if_status="pending", status="rejected", decided=_fmt(time.time()),
+                        result="isi aksi berubah setelah diminta")
+        audit_log("security.approval_tampered", f"#{aid}", tool=a["tool"])
+        security_event(f"Persetujuan #{aid} ditolak otomatis: isi aksinya berubah setelah diminta.")
+        return f"⛔ #{aid} ditolak: isi aksinya berubah setelah diminta (hash tidak cocok). Tidak ada yang dijalankan."
     # klaim dulu (atomik): dua keputusan bersamaan, dari proses mana pun, tidak bisa menjalankan aksi dua kali
     if not DB.approval_set(db_path(), aid, only_if_status="pending", status="running" if ok else "rejected",
                            decided=_fmt(time.time())):
@@ -4221,7 +4236,7 @@ def _v1_task(t, events=False):
 
 def _v1_approval(a):
     return {k: a.get(k) for k in ("id", "role", "tool", "args", "why", "preview", "status", "created", "ts",
-                                  "decided", "result")}
+                                  "decided", "result", "payload_hash")}
 
 def _v1_job(j):
     return {"id": j["id"], "kind": j.get("kind") or "prompt", "schedule": j.get("schedule"), "prompt": j.get("prompt"),
@@ -4242,6 +4257,29 @@ def _v1_usage_summary():
                        "monthly_tokens": int(os.environ.get("ARVE_MONTHLY_TOKENS") or 0)},
             "today_total": tot(t), "month_total": sum(tot(d) for d in days.values()),
             "by_model": DB.usage_by_model(db_path(), month0), "session": dict(USAGE)}
+
+def system_info(llm=None):
+    """Pemantauan ringan: memori proses, thread, ukuran database, sisa disk, beban CPU."""
+    rss = None
+    try:
+        for ln in open("/proc/self/status"):
+            if ln.startswith("VmRSS:"):
+                rss = round(int(ln.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    dbf = HOME / "arve.db"
+    size = sum(f.stat().st_size for f in (dbf, HOME / "arve.db-wal") if f.exists())
+    du = shutil.disk_usage(HOME if HOME.exists() else "/")
+    try:
+        load = [round(x, 2) for x in os.getloadavg()]
+    except OSError:
+        load = None
+    return {"version": VERSION, "uptime": int(time.time() - STARTED), "rss_mb": rss,
+            "threads": threading.active_count(), "db_mb": round(size / 1048576, 2),
+            "disk_free_gb": round(du.free / 1e9, 1), "disk_used_pct": round(100 * du.used / du.total, 1),
+            "load": load, "cpus": os.cpu_count(), "sandbox": sandbox_ok(), "telegram": bool(TG_DELIVER),
+            "busy": bool(PANEL.get("busy")), "emergency": bool(emergency_state()),
+            "provider": llm.provider if llm else None}
 
 def _qi(q, k, default, lo=1, hi=500):
     try:
@@ -4287,6 +4325,8 @@ def api_v1(llm, method, path, q, body, actor="api"):
             return chat_confirm(int(rid), str(g("id") or ""), g("ok"))
         if rid == "events" and sub and sub.isdigit() and method == "GET":
             return 200, chat_events(int(sub), _qi(q, "after", 0, 0, 10**9))
+    if head == "system" and method == "GET":
+        return 200, system_info(llm)
     if head == "me" and method == "GET":
         return 200, {"name": "pemilik", "role": "owner", "auth": actor.split(":")[0]}
     if head == "dashboard" and rid == "summary" and method == "GET":
@@ -4718,6 +4758,24 @@ class _PanelServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+PW_ITER = 300_000
+
+def hash_password(pw, salt=None, it=PW_ITER):
+    """PBKDF2-SHA256 (stdlib). Hasilnya bisa ditaruh di ARVE_PANEL_PASSWORD menggantikan password asli."""
+    salt = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), it)
+    return f"pbkdf2_sha256:{it}:{salt}:{dk.hex()}"        # tanpa '$', aman untuk EnvironmentFile systemd
+
+def check_password(given, stored):
+    given = str(given or "")
+    if stored.startswith("pbkdf2_sha256:"):
+        try:
+            _, it, salt, _h = stored.split(":")
+            return secrets.compare_digest(hash_password(given, salt, int(it)), stored)
+        except ValueError:
+            return False
+    return secrets.compare_digest(given.encode(), stored.encode())
+
 def start_panel(llm):
     pw = os.environ.get("ARVE_PANEL_PASSWORD", "")
     if not pw:
@@ -4808,6 +4866,9 @@ def start_panel(llm):
         def _failed(self, ip):
             f = fails.get(ip, [0, 0])
             fails[ip] = [f[0] + 1, time.time()]
+            if f[0] + 1 == 8:
+                audit_log("security.login_locked", ip, f"ip:{ip}")
+                security_event(f"8 kali gagal login panel/API dari {ip}. Alamat itu dikunci 15 menit.")
             time.sleep(1)
         def _v1(self, method):
             u = urlparse(self.path)
@@ -4829,7 +4890,7 @@ def start_panel(llm):
             if u.path == "/api/v1/auth/login" and method == "POST":
                 if self._too_many(ip):
                     return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
-                if not secrets.compare_digest(str(body.get("password", "")).encode(), pw.encode()):
+                if not check_password(body.get("password", ""), pw):
                     self._failed(ip)
                     audit_log("v1.login_failed", ip, f"api:{ip}")
                     return self._send(401, {"error": "password salah"})
@@ -4916,7 +4977,7 @@ def start_panel(llm):
                     given = str(self._body().get("password", ""))
                 except ValueError:
                     given = ""
-                if secrets.compare_digest(given.encode(), pw.encode()):
+                if check_password(given, pw):
                     fails.pop(ip, None)
                     tok = secrets.token_urlsafe(32)
                     sessions[tok] = time.time() + 12 * 3600
@@ -5132,7 +5193,8 @@ def backup(dest=None):
         skip = {db.name, db.name + "-wal", db.name + "-shm", db.name + "-journal"}
         with tarfile.open(dest, "w:gz") as t:
             t.add(HOME, arcname=".arve", filter=lambda ti: None if ti.issym() or ti.islnk() or (
-                ti.name.count("/") == 1 and ti.name.split("/")[1] in skip) else ti)
+                ti.name.count("/") == 1 and (ti.name.split("/")[1] in skip
+                                             or ti.name.split("/")[1].startswith("arve.db.sebelum-"))) else ti)
             if db.is_file():                         # salinan konsisten walau agent sedang menulis
                 snap = dest.with_name(dest.name + ".db.tmp")
                 DB.snapshot(db, snap)
@@ -5332,6 +5394,8 @@ def main():
     ap.add_argument("--list-models", action="store_true", help="tampilkan daftar model dari penyedia aktif (satu per baris)")
     ap.add_argument("--backup", nargs="?", const="", metavar="FILE", help="backup ~/.arve ke .tgz")
     ap.add_argument("--restore", metavar="FILE", help="pulihkan ~/.arve dari backup .tgz")
+    ap.add_argument("--hash-password", action="store_true",
+                    help="buat hash untuk ARVE_PANEL_PASSWORD agar password asli tidak tersimpan di .env")
     ap.add_argument("--version", action="version", version=f"ARVE AGENT {VERSION}")
     load_env()
     a = ap.parse_args()
@@ -5349,6 +5413,13 @@ def main():
         return
     if a.restore:
         restore(a.restore)
+        return
+    if a.hash_password:
+        import getpass
+        p1 = getpass.getpass("Password panel baru (min. 8 karakter): ")
+        if len(p1) < 8 or p1 != getpass.getpass("Ulangi: "):
+            sys.exit(red("Password kurang dari 8 karakter atau tidak sama."))
+        print("Isi di .env (ganti baris lama), lalu restart agent:\nARVE_PANEL_PASSWORD=" + hash_password(p1))
         return
     if a.install_service:
         extra = [x for x in (f"-p {a.provider}" if a.provider else "", f"-m {a.model}" if a.model else "") if x]
