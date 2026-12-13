@@ -10,6 +10,10 @@
 - `arve --backup` menyertakan salinan database yang konsisten walau agent sedang berjalan.
 - Program kini terdiri dari `arve_agent.py` dan folder `arve/`. `install.sh` dan `arve update` menyalin keduanya.
 
+**Struktur file (Fase 1)**
+- Teks statis dipindah ke folder `arve/`: halaman admin panel (`panel_html.py`), skill bawaan (`skills_text.py`), dan templat perusahaan (`company_text.py`). Isinya tidak berubah. `arve_agent.py` turun dari sekitar 5.600 ke 5.100 baris.
+- Logika agent sengaja tetap di `arve_agent.py`: banyak bagian berbagi status global (folder kerja, mode izin, UI aktif), jadi memecahnya sekarang berisiko merusak fitur yang sudah jalan.
+
 **API v1 (Fase 1)**
 - Rute baru `/api/v1/...` untuk aplikasi Flutter dan dashboard baru, berdampingan dengan `/api/...` lama. Daftar lengkap di `docs/API_V1.md`.
 - Login dengan token Bearer (`POST /api/v1/auth/login`), berlaku 30 hari, bisa di-refresh dan dicabut. Database hanya menyimpan hash token.

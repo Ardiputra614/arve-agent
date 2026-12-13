@@ -194,3 +194,8 @@ Prinsip: tanpa rewrite total, tanpa FastAPI, tetap stdlib, fitur lama tetap jala
 5. **`/api/v1`.** Rute baru berdampingan dengan `/api/*` lama (yang tetap jalan sampai panel pindah): `health`, `dashboard`, `tasks` (+ events), `approvals`, `usage`, `settings`, `conversations`. Login dan pembatasan host tetap sama.
 
 Setelah Fase 1: laporan ARVEPoS baca-saja, mesin agent (routing model, batas bulanan, emergency stop, persetujuan terikat hash), dashboard, pengerasan, lalu Flutter.
+
+### Catatan pelaksanaan Fase 1
+
+- Urutan dikerjakan: SQLite dulu (#2), lalu siklus status + log audit (#3), `/api/v1` (#4), baru pemecahan file.
+- Pemecahan modul dibatasi pada teks statis (panel, skill bawaan, templat perusahaan) dan lapisan database `arve/db.py`. Fungsi agent memakai status global bersama (`ROOT`, `UI`, `AUTO_YES`, `CURRENT_ROLE`) yang diubah dengan `global` dan ditiru oleh tes, jadi memindahkannya ke modul lain akan memecah perilaku tanpa manfaat langsung. Modul baru (laporan bisnis, routing model, dsb.) ditulis di `arve/` sejak awal.
