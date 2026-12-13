@@ -41,6 +41,8 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | POST | `/workflows/{id}/run` | jalankan sekarang |
 | GET | `/usage/summary` | hari ini, bulan ini, batas, per model |
 | GET | `/usage/history?days=30` | per hari |
+| GET | `/emergency` | `{active, state}` |
+| POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
 | GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS` |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
 | GET | `/integrations` | sumber laporan bisnis dan statusnya |

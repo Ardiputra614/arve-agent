@@ -130,6 +130,7 @@ def connect(path):
     """Koneksi baru. Skema dibuat/diperbarui otomatis bila versinya tertinggal."""
     path = str(path)
     if not os.path.exists(path):
+        os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))     # data agent: hanya pemilik
     con = sqlite3.connect(path, timeout=15, isolation_level=None)
     con.row_factory = sqlite3.Row
