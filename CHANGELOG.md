@@ -7,6 +7,7 @@
 - `/api/v1/connections`: tambah, matikan, hapus koneksi; matikan tool satu per satu. Token disimpan di `.env` server dan tidak dikembalikan API.
 - Tool yang dimatikan tidak dikirim ke model. Tool yang mengubah sesuatu tetap minta izin.
 - Perintah `/mcp` dan `arve mcp` tetap sama.
+- `arve rollback` dan pemasangan ulang tidak lagi gagal menyalakan layanan bila dijalankan beberapa kali berturut-turut (batas start systemd direset dulu).
 
 ## 2.0.0
 
