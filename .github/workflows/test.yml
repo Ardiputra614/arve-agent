@@ -248,4 +248,5 @@ jobs:
           sudo test -d /opt/arve-agent/src/.git
           test "$(sudo stat -c %U /opt/arve-agent/src)" = "root"                 # sumber update milik root
           test "$(sudo cat /opt/arve-agent/.source)" = "/opt/arve-agent/src"
+          for i in $(seq 1 30); do systemctl is-active --quiet arve-agent && break; sleep 1; done   # baru dimulai ulang oleh update
           sudo systemctl is-active arve-agent
