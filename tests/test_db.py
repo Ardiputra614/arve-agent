@@ -126,6 +126,11 @@ class TestLifecycle(unittest.TestCase):
         self.assertEqual([t["status"] for t in DB.tasks(self.f)],
                          ["pending", "running", "review", "completed", "approval_required"])
         self.assertEqual(DB.version(self.f), len(DB.MIGRATIONS))
+        snap = f"{self.f}.sebelum-v{len(DB.MIGRATIONS)}"                       # salinan sebelum naik skema
+        self.assertEqual(oct(os.stat(snap).st_mode & 0o777), "0o600")
+        with sqlite3.connect(snap) as old:
+            self.assertEqual(old.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(old.execute("SELECT status FROM tasks WHERE id = 1").fetchone()[0], "todo")
 
     def test_audit(self):
         DB.audit(self.f, "env", "OPENROUTER_API_KEY", "panel:127.0.0.1", fields=["key", "value"])

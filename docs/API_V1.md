@@ -24,6 +24,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | Metode | Rute | Keterangan |
 |---|---|---|
 | GET | `/health` | tanpa login: `{"status": "ok"}` |
+| GET | `/system` | memori proses, thread, ukuran database, disk, beban CPU |
 | GET | `/dashboard/summary` | versi, model, jumlah tugas per status, persetujuan menunggu, pemakaian, notifikasi terbaru |
 | GET | `/tasks?status=&owner=&limit=` | daftar tugas, terbaru dulu |
 | POST | `/tasks` | `{"title", "owner", "detail"}` → tugas `pending` |

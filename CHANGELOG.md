@@ -2,6 +2,14 @@
 
 ## Belum dirilis
 
+**Pengerasan (Fase 6)**
+- Persetujuan kini terikat hash isi aksinya. Bila argumen berubah setelah diminta, aksi ditolak otomatis, dicatat, dan pemilik diberi tahu.
+- `arve hash-password`: password panel bisa disimpan sebagai hash PBKDF2 di `.env`.
+- Kunci login (8 kali gagal) kini dicatat di audit dan dikirim ke pemilik sebagai kejadian keamanan.
+- `arve rollback`: kembali ke versi sebelum update terakhir. Salinan database dibuat otomatis sebelum skema dinaikkan.
+- `GET /api/v1/system` dan kartu Server di dashboard: memori, disk, ukuran database, beban CPU.
+- Hasil tinjauan keamanan dan ukuran kinerja ada di `AUDIT.md`.
+
 **Dashboard web baru (Fase 3 spesifikasi)**
 - Buka `<alamat panel>/dashboard` (login dengan password panel yang sama). Panel lama di `/` tetap ada.
 - Menu: Overview, Chat (dengan streaming dan tombol izin), Tasks, Agents, Automations, Approvals, Usage, Integrations, Audit logs, Settings.

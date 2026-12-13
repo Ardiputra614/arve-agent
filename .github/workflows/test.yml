@@ -112,6 +112,18 @@ jobs:
           sudo ARVE_NONINTERACTIVE=1 bash install.sh
           sudo systemctl is-active arve-agent
           test "$(sudo stat -c '%U %a' /home/arve/.arve/.env)" = "arve 600"
+      - name: Rollback ke versi sebelumnya
+        run: |
+          rm -rf /tmp/src2 && cp -r . /tmp/src2
+          sed -i 's/^VERSION = .*/VERSION = "9.9.9"/' /tmp/src2/arve_agent.py
+          sudo ARVE_NONINTERACTIVE=1 bash /tmp/src2/install.sh
+          arve --version | grep -q 9.9.9
+          sudo test -f /opt/arve-agent/previous/arve_agent.py
+          sudo arve rollback
+          if arve --version | grep -q 9.9.9; then echo "rollback gagal"; exit 1; fi
+          sudo test -f /opt/arve-agent/arve/db.py
+          sudo systemctl is-active arve-agent
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh
       - name: Akses proyek produksi gaya Hermes (opt-in, per proyek)
         run: |
           must_fail() { if "$@"; then echo "SEHARUSNYA GAGAL: $*"; exit 1; fi; }

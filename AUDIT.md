@@ -199,3 +199,28 @@ Setelah Fase 1: laporan ARVEPoS baca-saja, mesin agent (routing model, batas bul
 
 - Urutan dikerjakan: SQLite dulu (#2), lalu siklus status + log audit (#3), `/api/v1` (#4), baru pemecahan file.
 - Pemecahan modul dibatasi pada teks statis (panel, skill bawaan, templat perusahaan) dan lapisan database `arve/db.py`. Fungsi agent memakai status global bersama (`ROOT`, `UI`, `AUTO_YES`, `CURRENT_ROLE`) yang diubah dengan `global` dan ditiru oleh tes, jadi memindahkannya ke modul lain akan memecah perilaku tanpa manfaat langsung. Modul baru (laporan bisnis, routing model, dsb.) ditulis di `arve/` sejak awal.
+
+## Pengerasan (Fase 6, versi pribadi)
+
+Tinjauan keamanan terhadap spesifikasi bagian 17:
+
+| Butir | Keadaan |
+|---|---|
+| Password | Bisa disimpan sebagai hash PBKDF2-SHA256 (`arve hash-password`); `.env` lama dengan password biasa tetap jalan. Argon2/bcrypt tidak ada di stdlib. |
+| Sesi & token | Cookie panel 12 jam; token Bearer 30 hari, hanya hash yang disimpan, bisa dicabut. |
+| Login | 8 kali gagal per IP → kunci 15 menit, dicatat di audit dan dikirim ke pemilik sebagai kejadian keamanan. |
+| Persetujuan | Terikat hash isi aksi (alat + argumen + folder). Bila isinya berubah setelah diminta, aksi ditolak otomatis dan dicatat. |
+| Rahasia | Tidak pernah ditulis ke log audit (hanya nama field); `/api/v1/settings` hanya mengembalikan setelan yang boleh diubah, tanpa key. |
+| Emergency stop | Ada (Telegram, terminal, dashboard, API), bertahan setelah restart. |
+| CSRF / host | Cookie + header `X-Arve`, pemeriksaan Host (DNS rebinding), CSP ketat di panel dan dashboard. |
+| Belum (cakupan pribadi) | RBAC, multi-user, enkripsi rahasia saat disimpan (rahasia ada di `.env` izin 600 milik user agent). |
+
+Operasional:
+- `arve rollback` mengembalikan kode ke versi sebelum update terakhir. Sebelum skema database dinaikkan, salinan `arve.db.sebelum-vN` dibuat otomatis, jadi versi lama tetap bisa dibuka.
+- Backup dan restore diuji di CI (job `installer`), begitu juga rollback.
+- Pemantauan: `GET /api/v1/system` (memori, thread, ukuran database, disk, beban CPU) dan kartu Server di dashboard. `GET /api/v1/health` untuk pemantau luar.
+
+Ukuran kinerja setelah Fase 1–6 (mesin uji, Python 3.13):
+- `arve --version`: 0,14 detik (baseline 0,12).
+- Panel + API siaga: 44 MB RSS, 2 thread (baseline 39 MB).
+- 200 permintaan `/api/v1/dashboard/summary` dengan 10 koneksi paralel: 1,3 detik total, p50 25 ms, p95 117 ms.

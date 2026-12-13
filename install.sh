@@ -278,6 +278,12 @@ if [ "$SEP_USER" = "1" ]; then
   fi
 fi
 mkdir -p "$APP_DIR"
+# versi sebelumnya disimpan untuk 'arve rollback' (hanya bila kodenya memang berbeda)
+if [ -f "$APP_DIR/arve_agent.py" ] && ! cmp -s "$SRC_DIR/arve_agent.py" "$APP_DIR/arve_agent.py"; then
+  rm -rf "$APP_DIR/previous" && mkdir -p "$APP_DIR/previous"
+  cp "$APP_DIR/arve_agent.py" "$APP_DIR/previous/arve_agent.py"
+  [ -d "$APP_DIR/arve" ] && cp -R "$APP_DIR/arve" "$APP_DIR/previous/arve"
+fi
 cp "$SRC_DIR/arve_agent.py" "$APP_DIR/arve_agent.py"
 [ -d "$SRC_DIR/arve" ] || die "folder arve/ tidak ditemukan di $SRC_DIR."
 rm -rf "$APP_DIR/arve.new" && cp -R "$SRC_DIR/arve" "$APP_DIR/arve.new" && rm -rf "$APP_DIR/arve.new/__pycache__"
@@ -438,12 +444,14 @@ ARVE AGENT — perintah
   arve logs             log service live (Ctrl+C untuk keluar)
   arve doctor           cek koneksi AI, Telegram, integrasi, folder
   arve update           tarik versi terbaru dari GitHub & pasang ulang (konfigurasi tetap)
+  arve rollback         kembali ke versi sebelum update terakhir
   arve access           atur akses (full / normal / auto / add / remove) dalam satu perintah
   arve skill add URL    pasang skill dari GitHub (owner/repo atau link folder) · update · remove · list
   arve mcp add N URL [TOKEN]   sambungkan server MCP baru · remove · off/on · list
   arve connect github          login GitHub: buka github.com/login/device dan masukkan kode
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
+  arve hash-password    buat hash password panel untuk .env
   arve version          versi terpasang
 Di dalam chat / Telegram: /help, /models, /approvals, /jobs, /skills, /mcp
 HELP
@@ -483,6 +491,18 @@ HELP
     if [ "\$RUN_USER" = "root" ]; then export ARVE_RUN_AS_ROOT=1; fi
     ARVE_USER="\${ARVE_USER:-\$RUN_USER}" ARVE_APP_DIR="\${ARVE_APP_DIR:-\$APP_DIR}" exec bash "\$SRC/install.sh";;
   restart|start|stop) need_root "\$@"; exec $SVC_CTL "\$1" arve-agent;;
+  rollback)
+    need_root "\$@"
+    [ -f "\$APP_DIR/previous/arve_agent.py" ] || { echo "Belum ada versi sebelumnya untuk dipulihkan."; exit 1; }
+    rm -rf "\$APP_DIR/rollback.tmp" && mkdir -p "\$APP_DIR/rollback.tmp"
+    cp "\$APP_DIR/arve_agent.py" "\$APP_DIR/rollback.tmp/" && { [ ! -d "\$APP_DIR/arve" ] || cp -R "\$APP_DIR/arve" "\$APP_DIR/rollback.tmp/arve"; }
+    cp "\$APP_DIR/previous/arve_agent.py" "\$APP_DIR/arve_agent.py"
+    rm -rf "\$APP_DIR/arve"; [ ! -d "\$APP_DIR/previous/arve" ] || cp -R "\$APP_DIR/previous/arve" "\$APP_DIR/arve"
+    rm -rf "\$APP_DIR/previous" && mv "\$APP_DIR/rollback.tmp" "\$APP_DIR/previous"
+    echo "Kembali ke versi: \$(python3 "\$APP_DIR/arve_agent.py" --version 2>/dev/null)"
+    echo "Bila agent menolak membuka database (skema lebih baru), pulihkan arve.db.sebelum-vN di folder data agent."
+    $SVC_CTL restart arve-agent 2>/dev/null || true
+    exit 0;;
   status) need_root "\$@"; shift; exec $SVC_CTL status arve-agent "\$@";;
   logs) need_root "\$@"; exec $SVC_LOG -f -n 100;;
   config) as_agent "\${EDITOR:-nano}" "\$ENV_FILE";;
@@ -492,6 +512,7 @@ HELP
   connect) shift; if [ "\${1:-}" = github ]; then shift; fi; set -- --connect-github;;
   backup) shift; set -- --backup "\$@";;
   restore) shift; set -- --restore "\$@";;
+  hash-password) set -- --hash-password;;
   version) set -- --version;;
 esac
 if [ "\$SEP_USER" = "1" ] && [ "\$(id -u)" = "0" ] && [ -z "\$ARVE_AS_ROOT" ]; then

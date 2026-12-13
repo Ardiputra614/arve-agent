@@ -156,3 +156,31 @@ class TestChatApi(unittest.TestCase):
         finally:
             A.emergency_set(False, "tes")
             A.STOP.clear()
+
+
+class TestHardening(unittest.TestCase):
+    def test_approval_payload_hash(self):
+        A.CO.mkdir(parents=True, exist_ok=True)
+        aid = A.approval_create("tes", "write_file", json.dumps({"path": "aman.txt", "content": "x"}), "x")
+        a = A.DB.approval_get(A.db_path(), aid)
+        self.assertEqual(a["payload_hash"], A.DB.payload_hash("write_file", a["args"], a["cwd"]))
+        with A.DB.tx(A.db_path()) as con:              # argumen diubah langsung di database
+            con.execute("UPDATE approvals SET args = ? WHERE id = ?",
+                        (json.dumps({"path": "../../etc/x", "content": "jahat"}), aid))
+        out = A.approval_decide(aid, True)
+        self.assertIn("hash tidak cocok", out)
+        self.assertEqual(A.DB.approval_get(A.db_path(), aid)["status"], "rejected")
+        self.assertIn("security.approval_tampered", [x["action"] for x in A.DB.audit_list(A.db_path(), 5)])
+
+    def test_password_hash(self):
+        h = A.hash_password("rahasia123", it=1000)
+        self.assertTrue(h.startswith("pbkdf2_sha256:1000:") and "$" not in h)
+        self.assertTrue(A.check_password("rahasia123", h))
+        self.assertFalse(A.check_password("rahasia124", h))
+        self.assertFalse(A.check_password("x", "pbkdf2_sha256:rusak"))
+        self.assertTrue(A.check_password("biasa1234", "biasa1234"))      # .env lama tetap jalan
+
+    def test_system_info(self):
+        st = A.api_v1(None, "GET", "/api/v1/system", {}, {})[1]
+        for k in ("rss_mb", "threads", "db_mb", "disk_free_gb", "uptime"):
+            self.assertIn(k, st)
