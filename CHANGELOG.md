@@ -2,6 +2,11 @@
 
 ## Belum dirilis
 
+- `GET /conversations/{id}` menyertakan `active_task_id`, jadi aplikasi bisa menyambung lagi ke jawaban yang sedang dikerjakan setelah chat ditutup.
+- Tugas "butuh persetujuan" dari chat kini muncul di menu Persetujuan dan bisa disetujui/ditolak di sana. Sebelumnya izin chat hanya disimpan di memori, jadi tidak tampil dan hilang saat server dimulai ulang.
+- Saat server mulai, tugas chat yang terputus ditandai gagal dan izinnya kedaluwarsa, tidak lagi menggantung.
+- Riwayat bisa dihapus per item atau semua: tugas, persetujuan, percakapan, pemakaian token, log audit (log audit menyisakan satu catatan kapan dikosongkan).
+- Tugas tidak lagi dobel: bila model mencatat ulang permintaan chat yang sedang dikerjakan (atau tugas terbuka dengan judul sama untuk pemilik yang sama), tugas lama dipakai.
 - Login GitHub seperti ARVEDEPLOY: aplikasi menampilkan kode, buka github.com/login/device, dan token tersimpan di server tanpa ditempel. Tidak perlu pengaturan tambahan. Personal access token tetap bisa dipakai.
 
 ## 2.1.0

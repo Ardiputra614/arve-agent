@@ -3304,7 +3304,18 @@ def co_unfilled():
 def _board():
     return DB.tasks(db_path())
 
+def _same_title(a, b):
+    norm = lambda x: re.sub(r"\W+", " ", str(x or "").lower()).strip()
+    return norm(a) == norm(b)
+
 def t_task_add(title, owner, detail=""):
+    # Jangan dobel: permintaan chat yang sedang dikerjakan sudah tercatat sebagai tugas, dan tugas terbuka dengan
+    # judul yang sama untuk pemilik yang sama dipakai ulang (model sering mencatat ulang permintaan yang sama).
+    for t in DB.tasks(db_path()):
+        if t["status"] in DB.FINAL or not _same_title(t["title"], title):
+            continue
+        if t["id"] == CURRENT_TASK or t["owner"] == owner:
+            return f"OK: tugas ini sudah tercatat sebagai T{t['id']} (tidak dibuat dobel)."
     tid = DB.task_add(db_path(), title, owner, DB.PENDING, detail, CURRENT_ROLE or "pemilik", _fmt(time.time()))
     return f"OK: tugas T{tid} dibuat untuk {owner}."
 
@@ -4259,17 +4270,49 @@ class ApiUI:
         self.s.emit("agent.started" if started else "agent.completed", agent=role, report=report[:2000])
     def confirm(self, what):
         c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None, "task": self.s.tid}
+        # juga dicatat di antrean Persetujuan, supaya tugas yang menunggu izin selalu terlihat dan bisa dijawab di sana
+        c["aid"] = DB.approval_add(db_path(), role=CURRENT_ROLE or "agent", tool=CHAT_APPROVAL_TOOL,
+                                   args={"task_id": self.s.tid, "confirm": c["id"]}, cwd="",
+                                   why=f"Tugas #{self.s.tid}", preview=what[:1500], status="pending",
+                                   created=_fmt(time.time()), ts=time.time())
         CHAT_CONFIRM[c["id"]] = c
         DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.APPROVAL_REQUIRED, actor="agent", force=True)
-        self.s.emit("approval.required", id=c["id"], what=what[:1000])
+        self.s.emit("approval.required", id=c["id"], what=what[:1000], approval_id=c["aid"])
         try:
             answered = c["ev"].wait(approval_timeout())
         finally:
             CHAT_CONFIRM.pop(c["id"], None)
-        DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.RUNNING, actor="agent", force=True)
         ok = answered and c["ok"] in ("y", "a")
+        DB.approval_set(db_path(), c["aid"], only_if_status="pending", decided=_fmt(time.time()),
+                        status="approved" if ok else "rejected" if answered else "expired")
+        DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.RUNNING, actor="agent", force=True)
         self.s.emit("task.status", status=DB.RUNNING, approval=c["id"], approved=ok)
         return ok
+
+CHAT_APPROVAL_TOOL = "chat.confirm"     # persetujuan dari chat: dijawab dengan membangunkan chat, bukan menjalankan tool
+
+def chat_approval_decide(a, ok):
+    """Jawab persetujuan chat dari menu Persetujuan. Tanpa AGENT_LOCK: chat yang menunggu sedang memegangnya."""
+    c = CHAT_CONFIRM.get((a.get("args") or {}).get("confirm") or "")
+    if not c:
+        DB.approval_set(db_path(), a["id"], only_if_status="pending", status="expired", decided=_fmt(time.time()),
+                        result="chat sudah tidak menunggu (selesai, dibatalkan, atau server dimulai ulang)")
+        return f"#{a['id']} sudah tidak berlaku: chat-nya tidak lagi menunggu."
+    c["ok"] = "y" if ok else "n"
+    c["ev"].set()
+    audit_log("approval." + ("approved" if ok else "rejected"), f"#{a['id']}", tool=a["tool"], role=a["role"])
+    return f"✅ #{a['id']} disetujui." if ok else f"❌ #{a['id']} ditolak."
+
+def chat_recover():
+    """Saat server mulai: tugas chat yang terputus karena restart ditandai gagal, persetujuannya kedaluwarsa."""
+    path = db_path()
+    for t in DB.tasks(path):
+        if t.get("conversation_id") and t["status"] not in DB.FINAL and t["id"] not in TaskStream.LIVE:
+            DB.task_update(path, t["id"], _now_label(), status=DB.FAILED, actor="sistem", force=True,
+                           result="Terhenti karena server dimulai ulang. Kirim ulang pesannya.")
+    for a in DB.approvals(path):
+        if a["tool"] == CHAT_APPROVAL_TOOL and a["status"] == "pending":
+            DB.approval_set(path, a["id"], status="expired", decided=_fmt(time.time()), result="server dimulai ulang")
 
 CONV_MSGS = {}                         # percakapan → riwayat lengkap (dengan pemanggilan tool) selama proses hidup
 
@@ -4450,8 +4493,10 @@ def _v1_task(t, events=False):
     return out
 
 def _v1_approval(a):
-    return {k: a.get(k) for k in ("id", "role", "tool", "args", "why", "preview", "status", "created", "ts",
-                                  "decided", "result", "payload_hash")}
+    out = {k: a.get(k) for k in ("id", "role", "tool", "args", "why", "preview", "status", "created", "ts",
+                                 "decided", "result", "payload_hash")}
+    out["task_id"] = (a.get("args") or {}).get("task_id") if a.get("tool") == CHAT_APPROVAL_TOOL else None
+    return out
 
 def _v1_job(j):
     return {"id": j["id"], "kind": j.get("kind") or "prompt", "schedule": j.get("schedule"), "prompt": j.get("prompt"),
@@ -4514,6 +4559,10 @@ def api_v1(llm, method, path, q, body, actor="api"):
     if head == "conversations":
         if rid is None and method == "GET":
             return 200, {"items": DB.convs(db_path(), _qi(q, "limit", 50))}
+        if rid is None and method == "DELETE":
+            n = DB.convs_clear(db_path())
+            CONV_MSGS.clear()
+            return 200, {"ok": True, "deleted": n}
         if rid is None and method == "POST":
             mode = "ceo" if g("mode") == "ceo" else "agent"
             cid = DB.conv_create(db_path(), str(g("title") or "Percakapan baru")[:120], mode)
@@ -4522,7 +4571,10 @@ def api_v1(llm, method, path, q, body, actor="api"):
         if not c:
             return 404, {"error": "percakapan tidak ada"}
         if sub is None and method == "GET":
-            return 200, c
+            active = [t for t in DB.tasks(db_path())
+                      if t.get("conversation_id") == int(rid) and t["status"] not in DB.FINAL]
+            return 200, {**c, "active_task_id": active[-1]["id"] if active else None,
+                         "active_status": active[-1]["status"] if active else None}
         if sub is None and method == "DELETE":
             DB.conv_delete(db_path(), rid)
             CONV_MSGS.pop(int(rid), None)
@@ -4567,11 +4619,18 @@ def api_v1(llm, method, path, q, body, actor="api"):
             tid = DB.task_add(db_path(), title[:300], (g("owner") or "ceo")[:60], DB.PENDING, (g("detail") or "")[:5000],
                               "pemilik", _fmt(time.time()))
             return 201, _v1_task(DB.task_get(db_path(), tid), events=True)
+        if rid is None and method == "DELETE":
+            return 200, {"ok": True, "deleted": DB.tasks_clear(db_path())}
         t = DB.task_get(db_path(), rid) if rid else None
         if not t:
             return 404, {"error": "tugas tidak ada"}
         if sub is None and method == "GET":
             return 200, _v1_task(t, events=True)
+        if sub is None and method == "DELETE":
+            if t["status"] not in DB.FINAL:
+                return 409, {"error": "tugas masih berjalan atau menunggu. Batalkan dulu, baru hapus."}
+            DB.task_delete(db_path(), rid)
+            return 200, {"ok": True}
         if sub == "events" and method == "GET":
             return 200, {"items": DB.task_events(db_path(), rid, _qi(q, "after", 0, 0, 10**12))}
         if sub == "cancel" and method == "POST":
@@ -4595,15 +4654,25 @@ def api_v1(llm, method, path, q, body, actor="api"):
             st = (q.get("status") or [""])[0]
             rows = [a for a in _approvals()[::-1] if not st or a["status"] == st]
             return 200, {"items": [_v1_approval(a) for a in rows[:_qi(q, "limit", 100)]], "total": len(rows)}
+        if rid is None and method == "DELETE":
+            return 200, {"ok": True, "deleted": DB.approvals_clear(db_path())}
         a = DB.approval_get(db_path(), rid) if rid else None
         if not a:
             return 404, {"error": "persetujuan tidak ada"}
         if sub is None and method == "GET":
             return 200, _v1_approval(a)
+        if sub is None and method == "DELETE":
+            if a["status"] == "pending":
+                return 409, {"error": "masih menunggu keputusan. Setujui atau tolak dulu."}
+            DB.approval_delete(db_path(), rid)
+            return 200, {"ok": True}
         if sub == "decision" and method == "POST":
             d = (g("decision") or "").lower()
             if d not in ("approve", "reject"):
                 return 400, {"error": "decision harus approve atau reject"}
+            if a["status"] == "pending" and a["tool"] == CHAT_APPROVAL_TOOL:
+                info = chat_approval_decide(a, d == "approve")
+                return 200, {"info": info, "approval": _v1_approval(DB.approval_get(db_path(), rid))}
             with AGENT_LOCK:
                 info = approval_decide(int(rid), d == "approve")
             return 200, {"info": info, "approval": _v1_approval(DB.approval_get(db_path(), rid))}
@@ -4668,6 +4737,10 @@ def api_v1(llm, method, path, q, body, actor="api"):
                 _bg(run_job, llm, j, panel_deliver)
             return 202, {"info": "Dijalankan."}
     # ---- pemakaian
+    if head == "usage" and rid is None and method == "DELETE":
+        return 200, {"ok": True, "deleted": DB.usage_clear(db_path())}
+    if head == "audit" and rid is None and method == "DELETE":
+        return 200, {"ok": True, "deleted": DB.audit_clear(db_path(), actor)}
     if head == "usage" and method == "GET":
         if rid == "summary":
             return 200, _v1_usage_summary()
@@ -5726,6 +5799,7 @@ def main():
     mcp_connect_all(verbose=not a.prompt)
 
     if a.telegram or a.daemon or a.panel:
+        chat_recover()
         srv = start_panel(llm)
         if a.panel and not srv and not a.telegram:
             sys.exit(red("Panel butuh ARVE_PANEL_PASSWORD (min. 8 karakter) di .env"))
