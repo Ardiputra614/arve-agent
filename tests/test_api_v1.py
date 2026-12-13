@@ -147,6 +147,14 @@ class TestApiV1(unittest.TestCase):
             op.open(r, timeout=10)
         self.assertEqual(e.exception.code, 403)
 
+    def test_dashboard_page(self):
+        with urllib.request.urlopen(self.base + "/dashboard", timeout=5) as x:
+            html = x.read().decode()
+            self.assertIn("default-src 'self'", x.headers["Content-Security-Policy"])
+        for p in ("overview", "chat", "tasks", "agents", "automations", "approvals", "usage", "integrations",
+                  "audit", "settings", "Emergency stop", "/api/v1"):
+            self.assertIn(p, html)
+
     def test_chat_sse(self):
         """Chat lewat API: tugas dibuat, SSE mengirim event sampai tugas selesai (di sini gagal: model tidak ada)."""
         code, r = self.r("POST", "/api/v1/chat", {"text": "halo"})
