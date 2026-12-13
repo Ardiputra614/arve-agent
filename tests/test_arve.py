@@ -2018,11 +2018,12 @@ class TestChatTaskFixes(unittest.TestCase):
         tid = A.DB.task_add(path, "deploy", "agent", A.DB.RUNNING, "", "api", "x")
         ui = A.ApiUI(A.TaskStream.open(tid))
         out = {}
-        th = threading.Thread(target=lambda: out.setdefault("ok", ui.confirm("⚙️ jalankan: npm run build")))
+        th = threading.Thread(target=lambda: out.setdefault("ok", ui.confirm("⚙️ jalankan: npm run build")), daemon=True)
         th.start()
-        for _ in range(200):
-            pend = [a for a in A.DB.approvals(path) if a["tool"] == A.CHAT_APPROVAL_TOOL and a["status"] == "pending"]
-            if pend:
+        for _ in range(500):
+            pend = [a for a in A.DB.approvals(path) if a["tool"] == A.CHAT_APPROVAL_TOOL and a["status"] == "pending"
+                    and a["args"].get("task_id") == tid]
+            if pend and any(c["task"] == tid for c in list(A.CHAT_CONFIRM.values())):
                 break
             time.sleep(0.01)
         self.assertEqual(A.DB.task_get(path, tid)["status"], A.DB.APPROVAL_REQUIRED)

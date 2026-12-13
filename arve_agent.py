@@ -4397,13 +4397,13 @@ class ApiUI:
         self.s.emit("agent.started" if started else "agent.completed", agent=role, report=report[:2000])
     def confirm(self, what):
         c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None, "task": self.s.tid}
+        DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.APPROVAL_REQUIRED, actor="agent", force=True)
+        CHAT_CONFIRM[c["id"]] = c
         # juga dicatat di antrean Persetujuan, supaya tugas yang menunggu izin selalu terlihat dan bisa dijawab di sana
         c["aid"] = DB.approval_add(db_path(), role=CURRENT_ROLE or "agent", tool=CHAT_APPROVAL_TOOL,
                                    args={"task_id": self.s.tid, "confirm": c["id"]}, cwd="",
                                    why=f"Tugas #{self.s.tid}", preview=what[:1500], status="pending",
                                    created=_fmt(time.time()), ts=time.time())
-        CHAT_CONFIRM[c["id"]] = c
-        DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.APPROVAL_REQUIRED, actor="agent", force=True)
         self.s.emit("approval.required", id=c["id"], what=what[:1000], approval_id=c["aid"])
         try:
             answered = c["ev"].wait(approval_timeout())
