@@ -174,6 +174,44 @@ class TestApiV1(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen(self.base + r["stream"], timeout=5)
 
+    def test_files_attach_save_delete(self):
+        """Lampiran seperti WhatsApp: unggah, kirim di chat, unduh, simpan ke Dokumen, hapus."""
+        import base64
+        raw = "tanggal,total\n2026-12-01,150000\n".encode()
+        code, f = self.r("POST", "/api/v1/files", {"name": "../../penjualan.csv", "mime": "text/csv",
+                                                   "data": base64.b64encode(raw).decode()})
+        self.assertEqual(code, 201, f)
+        self.assertEqual((f["name"], f["kind"], f["size"], f["saved"]), ("penjualan.csv", "text", len(raw), False))
+        self.assertIn("150000", f["summary"])
+        self.assertIn("expires_ts", f)
+        self.assertEqual(self.r("POST", "/api/v1/files", {"name": "x", "data": "bukan base64!"})[0], 400)
+        req = urllib.request.Request(self.base + f["url"], headers={"Authorization": "Bearer " + self.tok})
+        with urllib.request.urlopen(req, timeout=5) as x:
+            self.assertEqual(x.read(), raw)
+            self.assertIn("attachment", x.headers["Content-Disposition"])
+            self.assertIn("sandbox", x.headers["Content-Security-Policy"])
+        with self.assertRaises(urllib.error.HTTPError):                      # tanpa token
+            urllib.request.urlopen(self.base + f["url"], timeout=5)
+        code, r = self.r("POST", "/api/v1/chat", {"text": "", "files": [f["id"]]})
+        self.assertEqual(code, 202, r)
+        code, m = self.r("GET", f"/api/v1/conversations/{r['conversation_id']}/messages")
+        self.assertEqual(m["items"][0]["meta"]["files"][0]["id"], f["id"])
+        # lampiran yang sudah dipakai tidak bisa dipakai lagi di pesan lain
+        self.assertEqual(self.r("POST", "/api/v1/chat", {"text": "lagi", "files": [f["id"]]})[0], 400)
+        code, s = self.r("PATCH", f"/api/v1/files/{f['id']}", {"saved": True})
+        self.assertTrue(s["saved"])
+        self.assertNotIn("expires_ts", s)
+        self.assertIn(f["id"], [x["id"] for x in self.r("GET", "/api/v1/files?saved=1")[1]["items"]])
+        # percakapan dihapus: dokumen tersimpan tetap ada
+        for _ in range(100):
+            if self.r("GET", f"/api/v1/tasks/{r['task_id']}")[1]["status"] in ("failed", "completed"):
+                break
+            time.sleep(0.1)
+        self.assertEqual(self.r("DELETE", f"/api/v1/conversations/{r['conversation_id']}")[0], 200)
+        self.assertEqual(self.r("GET", f"/api/v1/files/{f['id']}")[0], 200)
+        self.assertEqual(self.r("DELETE", f"/api/v1/files/{f['id']}")[0], 200)
+        self.assertEqual(self.r("GET", f"/api/v1/files/{f['id']}")[0], 404)
+
 
 if __name__ == "__main__":
     unittest.main()
