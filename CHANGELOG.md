@@ -2,6 +2,13 @@
 
 ## Belum dirilis
 
+**Laporan bisnis ARVEPoS dan ARVEMART (Fase 5, sisi agent)**
+- Tool baca-saja `business_report`: penjualan, produk, outlet, pendapatan, dan stok ARVEPoS; penjualan, transaksi, produk, dan pendapatan ARVEMART.
+- Disambungkan lewat `.env` (`ARVEPOS_REPORT_URL`/`_TOKEN`, `ARVEMART_REPORT_URL`/`_TOKEN`). URL kosong = mati, dan tool tidak dikirim ke model.
+- Hanya GET, wajib https (kecuali localhost), redirect tidak diikuti, jawaban maksimal 512 KB.
+- `GET /api/v1/integrations` dan `GET /api/v1/reports/{source}/{report}`.
+- Kontrak endpoint yang perlu dibuat di kedua sistem: `docs/BUSINESS_REPORTS.md`.
+
 **Penyimpanan SQLite (Fase 1)**
 - Papan tugas, antrean persetujuan, dan pemakaian token kini disimpan di `~/.arve/arve.db` (SQLite stdlib, mode WAL, izin 600).
 - Saat pertama jalan, `company/board.json`, `company/approvals.json`, dan `usage.json` dipindah sekali ke database. File aslinya tidak dihapus, hanya diberi akhiran `.dipindah`.
