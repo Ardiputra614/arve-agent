@@ -4268,6 +4268,211 @@ def _tail(f, n=6000):
     except OSError:
         return ""
 
+# ---------------------------------------------------------------- API v1 (aplikasi Flutter & dashboard baru)
+# Rute /api/v1/... berdampingan dengan /api/... lama (panel sekarang tetap jalan).
+# Autentikasi: header "Authorization: Bearer <token>" (dari POST /api/v1/auth/login), atau cookie panel.
+V1_SETTINGS = {"ARVE_DAILY_TOKENS": r"\d{0,12}", "ARVE_MONTHLY_TOKENS": r"\d{0,13}",
+               "ARVE_APPROVAL": r"manual|auto|coding|smart|all", "ARVE_APPROVAL_TTL_HOURS": r"\d{1,4}"}
+
+def _v1_task(t, events=False):
+    out = {k: t[k] for k in ("id", "title", "owner", "status", "detail", "notes", "result", "created_ts", "updated_ts",
+                             "started_ts", "finished_ts")}
+    out["created_by"] = t["by"]
+    if events:
+        out["events"] = DB.task_events(db_path(), t["id"])
+        out["usage"] = DB.usage_by_task(db_path(), t["id"])
+    return out
+
+def _v1_approval(a):
+    return {k: a.get(k) for k in ("id", "role", "tool", "args", "why", "preview", "status", "created", "ts",
+                                  "decided", "result")}
+
+def _v1_job(j):
+    return {"id": j["id"], "kind": j.get("kind") or "prompt", "schedule": j.get("schedule"), "prompt": j.get("prompt"),
+            "enabled": bool(j.get("enabled")), "next_ts": j.get("next"), "last_ts": j.get("last"),
+            "allow_actions": bool(j.get("allow_actions")), "allow_shell": bool(j.get("allow_shell"))}
+
+def _v1_usage_summary():
+    today = dt.date.today()
+    month0 = today.replace(day=1).isoformat()
+    days = DB.usage_by_day(db_path(), month0)
+    tot = lambda d: (d.get("in") or 0) + (d.get("out") or 0)
+    t = days.get(today.isoformat(), {})
+    return {"today": {**{"in": 0, "out": 0, "cached": 0, "calls": 0}, **t},
+            "month": {"in": sum(d["in"] for d in days.values()), "out": sum(d["out"] for d in days.values()),
+                      "calls": sum(d["calls"] for d in days.values())},
+            "limits": {"daily_tokens": int(os.environ.get("ARVE_DAILY_TOKENS") or 0),
+                       "monthly_tokens": int(os.environ.get("ARVE_MONTHLY_TOKENS") or 0)},
+            "today_total": tot(t), "month_total": sum(tot(d) for d in days.values()),
+            "by_model": DB.usage_by_model(db_path(), month0), "session": dict(USAGE)}
+
+def _qi(q, k, default, lo=1, hi=500):
+    try:
+        return max(lo, min(hi, int((q.get(k) or [default])[0])))
+    except (TypeError, ValueError):
+        return default
+
+def api_v1(llm, method, path, q, body, actor="api"):
+    """/api/v1/... → (kode HTTP, objek JSON). Dipanggil setelah autentikasi."""
+    g = lambda k, d=None: body.get(k, d) if isinstance(body, dict) else d
+    parts = [x for x in path[len("/api/v1"):].split("/") if x]
+    head, rid = (parts[0] if parts else ""), (parts[1] if len(parts) > 1 else None)
+    sub = parts[2] if len(parts) > 2 else None
+    if rid is not None and head in ("tasks", "approvals", "workflows") and not rid.isdigit():
+        return 404, {"error": "id tidak valid"}
+    if head == "me" and method == "GET":
+        return 200, {"name": "pemilik", "role": "owner", "auth": actor.split(":")[0]}
+    if head == "dashboard" and rid == "summary" and method == "GET":
+        counts = DB.task_counts(db_path())
+        return 200, {"version": VERSION, "model": llm.label, "provider": llm.provider, "uptime": int(time.time() - STARTED),
+                     "busy": bool(PANEL.get("busy")), "company": company_on(), "approval_mode": approval_mode(),
+                     "tasks": {"by_status": counts, "open": sum(n for st, n in counts.items() if st not in DB.FINAL)},
+                     "approvals_pending": sum(1 for a in _approvals() if a["status"] == "pending"),
+                     "workflows_active": sum(1 for j in load_jobs() if j.get("enabled")),
+                     "usage": _v1_usage_summary(), "notices": list(NOTICES)[-10:]}
+    # ---- tugas
+    if head == "tasks":
+        if rid is None and method == "GET":
+            st = DB.norm_status((q.get("status") or [""])[0])
+            owner = (q.get("owner") or [""])[0]
+            rows = [t for t in _board()[::-1] if (not st or t["status"] == st) and (not owner or t["owner"] == owner)]
+            return 200, {"items": [_v1_task(t) for t in rows[:_qi(q, "limit", 100)]], "total": len(rows)}
+        if rid is None and method == "POST":
+            title = (g("title") or "").strip()
+            if not title:
+                return 400, {"error": "title wajib diisi"}
+            tid = DB.task_add(db_path(), title[:300], (g("owner") or "ceo")[:60], DB.PENDING, (g("detail") or "")[:5000],
+                              "pemilik", _fmt(time.time()))
+            return 201, _v1_task(DB.task_get(db_path(), tid), events=True)
+        t = DB.task_get(db_path(), rid) if rid else None
+        if not t:
+            return 404, {"error": "tugas tidak ada"}
+        if sub is None and method == "GET":
+            return 200, _v1_task(t, events=True)
+        if sub == "events" and method == "GET":
+            return 200, {"items": DB.task_events(db_path(), rid, _qi(q, "after", 0, 0, 10**12))}
+        if sub == "cancel" and method == "POST":
+            if t["status"] in DB.FINAL:
+                return 409, {"error": f"tugas sudah {t['status']}"}
+            t = DB.task_update(db_path(), rid, _fmt(time.time()), status=DB.CANCELLED, actor=actor,
+                               note=f"{_fmt(time.time())} pemilik: dibatalkan" + (f" ({g('reason')})" if g("reason") else ""))
+            return 200, _v1_task(t, events=True)
+        if sub is None and method == "PATCH":
+            try:
+                t = DB.task_update(db_path(), rid, _fmt(time.time()), status=g("status"), actor=actor, force=True,
+                                   note=f"{_fmt(time.time())} pemilik: {g('note')}" if g("note") else None)
+            except DB.TransitionError as e:
+                return 400, {"error": str(e)}
+            return 200, _v1_task(t, events=True)
+    # ---- persetujuan
+    if head == "approvals":
+        if rid is None and method == "GET":
+            st = (q.get("status") or [""])[0]
+            rows = [a for a in _approvals()[::-1] if not st or a["status"] == st]
+            return 200, {"items": [_v1_approval(a) for a in rows[:_qi(q, "limit", 100)]], "total": len(rows)}
+        a = DB.approval_get(db_path(), rid) if rid else None
+        if not a:
+            return 404, {"error": "persetujuan tidak ada"}
+        if sub is None and method == "GET":
+            return 200, _v1_approval(a)
+        if sub == "decision" and method == "POST":
+            d = (g("decision") or "").lower()
+            if d not in ("approve", "reject"):
+                return 400, {"error": "decision harus approve atau reject"}
+            with AGENT_LOCK:
+                info = approval_decide(int(rid), d == "approve")
+            return 200, {"info": info, "approval": _v1_approval(DB.approval_get(db_path(), rid))}
+    # ---- agent (divisi perusahaan)
+    if head == "agents":
+        if company_on():
+            co_init()
+        roles = co_roles() if company_on() else {}
+        def ag(n, r, full=False):
+            out = {"id": n, "title": r["title"], "model": r["model"], "tools": r["tools"]}
+            if full:
+                out["text"] = r["file"].read_text(errors="replace")
+            return out
+        if rid is None and method == "GET":
+            return 200, {"items": [ag(n, r) for n, r in roles.items()], "company": company_on()}
+        if rid not in roles:
+            return 404, {"error": "agent tidak ada"}
+        if method == "GET":
+            return 200, ag(rid, roles[rid], True)
+        if method == "PATCH":
+            if g("text") is not None:
+                set_role_text(rid, str(g("text"))[:20000])
+            return 200, ag(rid, co_roles()[rid], True)
+    # ---- workflow (tugas terjadwal)
+    if head == "workflows":
+        jobs = load_jobs()
+        if rid is None and method == "GET":
+            return 200, {"items": [_v1_job(j) for j in jobs]}
+        if rid is None and method == "POST":
+            saved = AUTO_YES
+            globals()["AUTO_YES"] = True        # pembuatnya pemilik sendiri
+            try:
+                info = t_schedule_task(g("schedule") or "", g("prompt") or "", bool(g("allow_actions")),
+                                       bool(g("allow_shell")))
+            finally:
+                globals()["AUTO_YES"] = saved
+            if not info.startswith("OK"):
+                return 400, {"error": info}
+            return 201, {"info": info, "items": [_v1_job(j) for j in load_jobs()]}
+        j = next((x for x in jobs if x["id"] == int(rid)), None)
+        if not j:
+            return 404, {"error": "workflow tidak ada"}
+        if sub is None and method == "GET":
+            return 200, _v1_job(j)
+        if sub is None and method == "PATCH":
+            if g("enabled") is not None:
+                j["enabled"] = bool(g("enabled"))
+                if j["enabled"] and (not j.get("next") or j["next"] < time.time()):
+                    j["next"] = next_run(j["schedule"], time.time()) or time.time() + 60
+                save_jobs(jobs)
+            return 200, _v1_job(j)
+        if sub == "run" and method == "POST":
+            if j.get("kind") == "company":
+                _bg(company_cycle, llm, panel_deliver, NOTIFY_APPROVAL)
+            else:
+                _bg(run_job, llm, j, panel_deliver)
+            return 202, {"info": "Dijalankan."}
+    # ---- pemakaian
+    if head == "usage" and method == "GET":
+        if rid == "summary":
+            return 200, _v1_usage_summary()
+        if rid == "history":
+            n = _qi(q, "days", 30, 1, 400)
+            since = (dt.date.today() - dt.timedelta(days=n - 1)).isoformat()
+            return 200, {"items": [{"day": k, **v} for k, v in DB.usage_by_day(db_path(), since).items()]}
+    # ---- setelan
+    if head == "settings":
+        if method == "GET":
+            env = {k: os.environ.get(k, "") for k in V1_SETTINGS}
+            return 200, {"version": VERSION, "provider": llm.provider, "model": llm.model, "company": company_on(),
+                         "approval_mode": approval_mode(), "editable": env,
+                         "panel_hostnames": os.environ.get("ARVE_PANEL_HOSTNAMES", "")}
+        if method == "PATCH":
+            changed = []
+            for k, v in (body or {}).items():
+                if k not in V1_SETTINGS or not re.fullmatch(V1_SETTINGS[k], str(v)):
+                    return 400, {"error": f"setelan {k} tidak boleh diubah lewat API atau nilainya tidak valid"}
+            for k, v in body.items():
+                env_write(k, str(v))
+                os.environ[k] = str(v)
+                changed.append(k)
+            return 200, {"changed": changed, "info": "Tersimpan dan langsung berlaku."}
+    # ---- log audit
+    if head == "audit" and method == "GET":
+        return 200, {"items": DB.audit_list(db_path(), _qi(q, "limit", 100),
+                                            _qi(q, "before", 0, 0, 10**12) or None)}
+    # ---- token API
+    if head == "auth" and rid == "tokens":
+        if method == "GET":
+            return 200, {"items": DB.tokens(db_path())}
+        if method == "DELETE" and sub and sub.isdigit():
+            return (200, {"ok": True}) if DB.token_revoke(db_path(), token_id=int(sub)) else (404, {"error": "token tidak ada"})
+    return 404, {"error": "rute tidak ada"}
+
 _AUDIT_TARGET = ("id", "name", "key", "path", "model", "provider", "status", "ok", "schedule")
 
 def panel_audit(path, body, actor):
@@ -4576,10 +4781,92 @@ def start_panel(llm):
                 raise ValueError("terlalu besar")
             raw = self.rfile.read(n) if n else b"{}"
             return json.loads(raw or b"{}")
+        def _bearer(self):
+            a = self.headers.get("Authorization") or ""
+            return a[7:].strip() if a[:7].lower() == "bearer " else ""
+        def _too_many(self, ip):
+            f = fails.get(ip, [0, 0])
+            return f[0] >= 8 and time.time() - f[1] < 900
+        def _failed(self, ip):
+            f = fails.get(ip, [0, 0])
+            fails[ip] = [f[0] + 1, time.time()]
+            time.sleep(1)
+        def _v1(self, method):
+            u = urlparse(self.path)
+            ip = self.client_address[0]
+            if u.path == "/api/v1/health" and method == "GET":
+                try:
+                    DB.version(db_path())
+                    return self._send(200, {"status": "ok"})
+                except Exception:
+                    return self._send(503, {"status": "error", "error": "database tidak bisa dibuka"})
+            body = {}
+            if method in ("POST", "PATCH", "DELETE"):
+                try:
+                    body = self._body()
+                except ValueError:
+                    return self._send(400, {"error": "body harus JSON (maks 1 MB)"})
+                if not isinstance(body, dict):
+                    return self._send(400, {"error": "body harus objek JSON"})
+            if u.path == "/api/v1/auth/login" and method == "POST":
+                if self._too_many(ip):
+                    return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
+                if not secrets.compare_digest(str(body.get("password", "")).encode(), pw.encode()):
+                    self._failed(ip)
+                    audit_log("v1.login_failed", ip, f"api:{ip}")
+                    return self._send(401, {"error": "password salah"})
+                fails.pop(ip, None)
+                tok, exp = DB.token_create(db_path(), str(body.get("device") or "aplikasi"))
+                activity(f"🔑 login API dari {ip}")
+                audit_log("v1.login", ip, f"api:{ip}", device=str(body.get("device") or "")[:80])
+                return self._send(200, {"token": tok, "token_type": "Bearer", "expires_ts": exp})
+            tok = self._bearer()
+            if tok:
+                row = DB.token_check(db_path(), tok)
+                if not row:
+                    return self._send(401, {"error": "token tidak sah atau kedaluwarsa"})
+                actor = f"token:{row['id']}"
+            elif self._authed():
+                if method != "GET" and self.headers.get("X-Arve") != "1":      # cookie: cegah CSRF
+                    return self._send(403, {"error": "ditolak"})
+                actor = f"panel:{ip}"
+            else:
+                return self._send(401, {"error": "login"})
+            if u.path == "/api/v1/auth/logout" and method == "POST":
+                if tok:
+                    DB.token_revoke(db_path(), tok)
+                return self._send(200, {"ok": True})
+            if u.path == "/api/v1/auth/refresh" and method == "POST":
+                if not tok:
+                    return self._send(400, {"error": "refresh hanya untuk token"})
+                new, exp = DB.token_create(db_path(), row["label"])
+                DB.token_revoke(db_path(), tok)
+                return self._send(200, {"token": new, "token_type": "Bearer", "expires_ts": exp})
+            try:
+                code, obj = api_v1(llm, method, u.path, parse_qs(u.query), body, actor)
+            except Exception as e:
+                code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+            if method != "GET" and code < 400:
+                panel_audit(u.path, body, actor)
+            self._send(code, obj)
+        def do_PATCH(self):
+            if not self._host_ok():
+                return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
+            if urlparse(self.path).path.startswith("/api/v1/"):
+                return self._v1("PATCH")
+            self._send(405, {"error": "metode tidak didukung"})
+        def do_DELETE(self):
+            if not self._host_ok():
+                return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
+            if urlparse(self.path).path.startswith("/api/v1/"):
+                return self._v1("DELETE")
+            self._send(405, {"error": "metode tidak didukung"})
         def do_GET(self):
             if not self._host_ok():
                 return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             u = urlparse(self.path)
+            if u.path.startswith("/api/v1/"):
+                return self._v1("GET")
             if u.path in ("/", "/index.html"):
                 return self._send(200, PANEL_HTML, "text/html")
             if not self._authed():
@@ -4593,12 +4880,13 @@ def start_panel(llm):
             if not self._host_ok():
                 return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             u = urlparse(self.path)
+            if u.path.startswith("/api/v1/"):
+                return self._v1("POST")
             if self.headers.get("X-Arve") != "1":          # cegah CSRF dari situs lain
                 return self._send(403, {"error": "ditolak"})
             ip = self.client_address[0]
             if u.path == "/api/login":
-                f = fails.get(ip, [0, 0])
-                if f[0] >= 8 and time.time() - f[1] < 900:
+                if self._too_many(ip):
                     return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
                 try:
                     given = str(self._body().get("password", ""))
@@ -4612,8 +4900,7 @@ def start_panel(llm):
                     audit_log("panel.login", ip, f"panel:{ip}")
                     return self._send(200, {"ok": True}, extra={
                         "Set-Cookie": f"arve={tok}{self._cookie_attr()}; Max-Age=43200"})
-                fails[ip] = [f[0] + 1, time.time()]
-                time.sleep(1)
+                self._failed(ip)
                 activity(f"⛔ login gagal dari {ip}")
                 audit_log("panel.login_failed", ip, f"panel:{ip}")
                 return self._send(401, {"error": "password salah"})

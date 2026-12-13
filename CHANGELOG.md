@@ -10,6 +10,12 @@
 - `arve --backup` menyertakan salinan database yang konsisten walau agent sedang berjalan.
 - Program kini terdiri dari `arve_agent.py` dan folder `arve/`. `install.sh` dan `arve update` menyalin keduanya.
 
+**API v1 (Fase 1)**
+- Rute baru `/api/v1/...` untuk aplikasi Flutter dan dashboard baru, berdampingan dengan `/api/...` lama. Daftar lengkap di `docs/API_V1.md`.
+- Login dengan token Bearer (`POST /api/v1/auth/login`), berlaku 30 hari, bisa di-refresh dan dicabut. Database hanya menyimpan hash token.
+- Tugas, riwayat tugas, persetujuan, divisi, tugas terjadwal, pemakaian token (hari ini, bulan ini, per model), setelan terbatas, dan log audit.
+- `GET /api/v1/health` tanpa login untuk pemantauan.
+
 **Siklus status tugas dan log audit (Fase 1)**
 - Status tugas mengikuti spesifikasi: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`. Nama lama (`todo`, `doing`, `done`, `blocked`) tetap diterima dan data lama diubah otomatis.
 - Perpindahan status diperiksa. Agent tidak bisa melompat, misalnya dari `pending` langsung ke `completed`. Pemilik di panel tetap bisa memaksa.
