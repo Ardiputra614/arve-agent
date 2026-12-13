@@ -73,3 +73,30 @@ class TestMonthlyBudget(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestModelRouting(unittest.TestCase):
+    def test_tiers(self):
+        with mock.patch.dict(os.environ, {"ARVE_MODEL_ECONOMICAL": "kecil", "ARVE_MODEL_STRONG": ""}):
+            self.assertEqual(A.resolve_model("hemat", "utama-m"), "kecil")
+            self.assertEqual(A.resolve_model("kuat", "utama-m"), "utama-m")       # belum diset → model utama
+            self.assertEqual(A.resolve_model("gpt-x", "utama-m"), "gpt-x")
+            self.assertEqual(A.resolve_model("", "utama-m"), "utama-m")
+            self.assertEqual(A.model_for("classification", "utama-m"), "kecil")
+            self.assertEqual(A.model_for("planning", "utama-m"), "utama-m")
+            llm = A.LLM("http://127.0.0.1:1/v1", "k", "utama-m", "ollama")
+            self.assertEqual(llm.clone("hemat").model, "kecil")
+            self.assertEqual(llm.clone().model, "utama-m")
+            info = A.routing_info("utama-m")
+            self.assertEqual(info["workloads"]["summary"], "kecil")
+
+    def test_job_model_and_settings(self):
+        jobs = A.load_jobs()
+        try:
+            A.save_jobs([{"id": 5, "prompt": "cek", "schedule": "every 30m", "next": time.time() + 999,
+                          "last": 0, "enabled": True}])
+            code, j = A.api_v1(None, "PATCH", "/api/v1/workflows/5", {}, {"model": "hemat"})
+            self.assertEqual((code, j["model"]), (200, "hemat"))
+            self.assertEqual(A.api_v1(None, "PATCH", "/api/v1/workflows/5", {}, {"model": "a b;"})[0], 400)
+        finally:
+            A.save_jobs(jobs)

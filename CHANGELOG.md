@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+**Routing model (Fase 4)**
+- `ARVE_MODEL_ECONOMICAL` (model hemat) dan `ARVE_MODEL_STRONG` (model kuat), keduanya opsional. Kosong = model utama, jadi tanpa setelan perilaku tidak berubah.
+- Penilai mode `smart` (klasifikasi) memakai model hemat; CEO mode perusahaan (perencanaan) memakai model kuat bila divisinya tidak punya model sendiri.
+- Model divisi dan tugas terjadwal bisa diisi nama model atau tingkat `hemat` / `kuat` / `utama`. Tugas terjadwal: `PATCH /api/v1/workflows/{id}` dengan `{"model": "hemat"}`.
+- `GET /api/v1/settings` kini menyertakan `routing` (model per jenis pekerjaan).
+
 **Emergency stop dan batas token bulanan (Fase 4)**
 - `/darurat [alasan]` di Telegram dan terminal (atau tombol di dashboard / `POST /api/v1/emergency`): semua panggilan model, tool, tugas terjadwal, siklus perusahaan, dan persetujuan langsung berhenti. Status tersimpan di database, jadi tetap aktif setelah restart. `/darurat off` untuk melanjutkan.
 - `ARVE_MONTHLY_TOKENS`: batas token per bulan, di samping batas harian. Bila terlampaui, tugas terjadwal dan siklus perusahaan ditunda (chat biasa tetap bisa).
