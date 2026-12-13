@@ -1,0 +1,296 @@
+"""Penyimpanan SQLite (stdlib). Satu file ~/.arve/arve.db, mode WAL.
+
+Koneksi dibuka per operasi: murah, aman dipakai banyak thread (panel, daemon, Telegram)
+dan banyak proses (perintah `arve` di terminal) sekaligus.
+"""
+import contextlib
+import json
+import os
+import sqlite3
+import threading
+import time
+
+# Setiap elemen = satu versi skema. Jangan ubah yang lama; tambahkan di akhir.
+MIGRATIONS = [
+    """
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        status TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '[]',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_ts REAL NOT NULL,
+        updated_ts REAL NOT NULL,
+        updated TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX tasks_status ON tasks(status);
+    CREATE TABLE approvals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        role TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        args TEXT NOT NULL DEFAULT '{}',
+        cwd TEXT NOT NULL DEFAULT '',
+        why TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL,
+        created TEXT NOT NULL DEFAULT '',
+        ts REAL NOT NULL,
+        decided TEXT,
+        result TEXT
+    );
+    CREATE INDEX approvals_status ON approvals(status);
+    CREATE TABLE usage_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL,
+        day TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT '',
+        model TEXT NOT NULL DEFAULT '',
+        task_id INTEGER,
+        tokens_in INTEGER NOT NULL DEFAULT 0,
+        tokens_out INTEGER NOT NULL DEFAULT 0,
+        tokens_cached INTEGER NOT NULL DEFAULT 0,
+        calls INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX usage_day ON usage_records(day);
+    """,
+]
+
+_migrate_lock = threading.Lock()
+
+
+def connect(path):
+    """Koneksi baru. Skema dibuat/diperbarui otomatis bila versinya tertinggal."""
+    path = str(path)
+    if not os.path.exists(path):
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))     # data agent: hanya pemilik
+    con = sqlite3.connect(path, timeout=15, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout = 15000")
+    con.execute("PRAGMA foreign_keys = ON")
+    ver = con.execute("PRAGMA user_version").fetchone()[0]
+    if ver != len(MIGRATIONS):
+        try:
+            with _migrate_lock:
+                _migrate(con)
+        except BaseException:
+            con.close()
+            raise
+    return con
+
+
+def _migrate(con):
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        ver = con.execute("PRAGMA user_version").fetchone()[0]     # dibaca ulang setelah kunci didapat
+        if ver > len(MIGRATIONS):
+            raise RuntimeError(f"arve.db versi skema {ver} lebih baru dari program ini ({len(MIGRATIONS)}). Perbarui ARVE.")
+        for i, sql in enumerate(MIGRATIONS[ver:], start=ver + 1):
+            for stmt in sql.split(";"):
+                if stmt.strip():
+                    con.execute(stmt)
+            con.execute(f"PRAGMA user_version = {i}")
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+
+
+def version(path):
+    with contextlib.closing(connect(path)) as con:
+        return con.execute("PRAGMA user_version").fetchone()[0]
+
+
+@contextlib.contextmanager
+def tx(path):
+    """Transaksi tulis (BEGIN IMMEDIATE): commit bila sukses, rollback bila error."""
+    con = connect(path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            yield con
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+    finally:
+        con.close()
+
+
+def rows(path, sql, params=()):
+    with contextlib.closing(connect(path)) as con:
+        return [dict(r) for r in con.execute(sql, params)]
+
+
+def meta_get(con, key, default=None):
+    r = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def meta_set(con, key, value):
+    con.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, str(value)))
+
+
+def snapshot(path, dest):
+    """Salinan konsisten (backup API SQLite), aman saat agent sedang menulis."""
+    with contextlib.closing(connect(path)) as src, contextlib.closing(sqlite3.connect(str(dest))) as dst:
+        src.backup(dst)
+
+
+# ---------------------------------------------------------------- papan tugas
+def _task(r):
+    d = dict(r)
+    return {"id": d["id"], "title": d["title"], "owner": d["owner"], "status": d["status"], "detail": d["detail"],
+            "notes": json.loads(d["notes"] or "[]"), "by": d["created_by"], "updated": d["updated"],
+            "created_ts": d["created_ts"], "updated_ts": d["updated_ts"]}
+
+
+def tasks(path):
+    with contextlib.closing(connect(path)) as con:
+        return [_task(r) for r in con.execute("SELECT * FROM tasks ORDER BY id")]
+
+
+def task_get(path, tid):
+    with contextlib.closing(connect(path)) as con:
+        r = con.execute("SELECT * FROM tasks WHERE id = ?", (int(tid),)).fetchone()
+        return _task(r) if r else None
+
+
+def task_add(path, title, owner, status, detail, by, updated, tid=None, notes=None, ts=None):
+    ts = ts or time.time()
+    with tx(path) as con:
+        cur = con.execute("INSERT INTO tasks(id, title, owner, status, detail, notes, created_by, created_ts, "
+                          "updated_ts, updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                          (tid, title, owner, status, detail, json.dumps(notes or [], ensure_ascii=False),
+                           by, ts, ts, updated))
+        return cur.lastrowid
+
+
+def task_update(path, tid, updated, status=None, note=None, keep_notes=10):
+    """Ubah status dan/atau tambah catatan. Hasil: tugas terbaru, atau None bila tidak ada."""
+    with tx(path) as con:
+        r = con.execute("SELECT * FROM tasks WHERE id = ?", (int(tid),)).fetchone()
+        if not r:
+            return None
+        t = _task(r)
+        if status:
+            t["status"] = status
+        if note:
+            t["notes"] = (t["notes"] + [note])[-keep_notes:]
+        con.execute("UPDATE tasks SET status = ?, notes = ?, updated_ts = ?, updated = ? WHERE id = ?",
+                    (t["status"], json.dumps(t["notes"], ensure_ascii=False), time.time(), updated, int(tid)))
+        t["updated"] = updated
+        return t
+
+
+def task_delete(path, tid):
+    with tx(path) as con:
+        return con.execute("DELETE FROM tasks WHERE id = ?", (int(tid),)).rowcount > 0
+
+
+# ---------------------------------------------------------------- persetujuan
+_AP_COLS = ("role", "tool", "args", "cwd", "why", "preview", "status", "created", "ts", "decided", "result")
+
+
+def _approval(r):
+    d = dict(r)
+    d["args"] = json.loads(d["args"] or "{}")
+    for k in ("decided", "result"):
+        if d.get(k) is None:
+            d.pop(k, None)
+    return d
+
+
+def approvals(path):
+    with contextlib.closing(connect(path)) as con:
+        return [_approval(r) for r in con.execute("SELECT * FROM approvals ORDER BY id")]
+
+
+def approval_get(path, aid):
+    with contextlib.closing(connect(path)) as con:
+        r = con.execute("SELECT * FROM approvals WHERE id = ?", (int(aid),)).fetchone()
+        return _approval(r) if r else None
+
+
+def approval_add(path, aid=None, **f):
+    vals = [json.dumps(f.get("args") or {}, ensure_ascii=False) if k == "args" else f.get(k) for k in _AP_COLS]
+    vals = ["" if v is None and k not in ("decided", "result") else v for k, v in zip(_AP_COLS, vals)]
+    if not f.get("ts"):
+        vals[_AP_COLS.index("ts")] = time.time()
+    with tx(path) as con:
+        cur = con.execute(f"INSERT INTO approvals(id, {', '.join(_AP_COLS)}) VALUES(?{', ?' * len(_AP_COLS)})",
+                          [aid] + vals)
+        return cur.lastrowid
+
+
+def approval_set(path, aid, only_if_status=None, **f):
+    """Ubah kolom persetujuan. only_if_status mencegah keputusan ganda (mis. dua klik bersamaan)."""
+    sets = ", ".join(f"{k} = ?" for k in f)
+    vals = [json.dumps(v, ensure_ascii=False) if k == "args" else v for k, v in f.items()]
+    sql = f"UPDATE approvals SET {sets} WHERE id = ?"
+    if only_if_status:
+        sql += " AND status = ?"
+        vals += [int(aid), only_if_status]
+    else:
+        vals += [int(aid)]
+    with tx(path) as con:
+        return con.execute(sql, vals).rowcount > 0
+
+
+# ---------------------------------------------------------------- pemakaian token
+def usage_add(path, day, tokens_in, tokens_out, cached=0, provider="", model="", task_id=None, calls=1, ts=None,
+              keep_days=400):
+    with tx(path) as con:
+        con.execute("INSERT INTO usage_records(ts, day, provider, model, task_id, tokens_in, tokens_out, "
+                    "tokens_cached, calls) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (ts or time.time(), day, provider or "", model or "", task_id, int(tokens_in or 0),
+                     int(tokens_out or 0), int(cached or 0), int(calls)))
+        if keep_days:
+            con.execute("DELETE FROM usage_records WHERE ts < ?", (time.time() - keep_days * 86400,))
+
+
+def usage_by_day(path, since_day=None):
+    """{hari: {in, out, cached, calls}} urut hari."""
+    sql = ("SELECT day, SUM(tokens_in) i, SUM(tokens_out) o, SUM(tokens_cached) c, SUM(calls) n "
+           "FROM usage_records" + (" WHERE day >= ?" if since_day else "") + " GROUP BY day ORDER BY day")
+    return {r["day"]: {"in": r["i"], "out": r["o"], "cached": r["c"], "calls": r["n"]}
+            for r in rows(path, sql, (since_day,) if since_day else ())}
+
+
+# ---------------------------------------------------------------- pindah dari JSON (sekali)
+def import_json(path, board=None, approvals_list=None, usage=None):
+    """Masukkan data versi lama. Dipanggil sekali; tiap sumber ditandai di tabel meta agar tidak terulang."""
+    done = []
+    with tx(path) as con:
+        if board is not None and not meta_get(con, "import.board"):
+            for t in board:
+                con.execute("INSERT OR IGNORE INTO tasks(id, title, owner, status, detail, notes, created_by, "
+                            "created_ts, updated_ts, updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (int(t["id"]), t.get("title") or "", t.get("owner") or "", t.get("status") or "todo",
+                             t.get("detail") or "", json.dumps(t.get("notes") or [], ensure_ascii=False),
+                             t.get("by") or "", time.time(), time.time(), t.get("updated") or ""))
+            meta_set(con, "import.board", time.time())
+            done.append("board")
+        if approvals_list is not None and not meta_get(con, "import.approvals"):
+            for a in approvals_list:
+                con.execute(f"INSERT OR IGNORE INTO approvals(id, {', '.join(_AP_COLS)}) "
+                            f"VALUES(?{', ?' * len(_AP_COLS)})",
+                            (int(a["id"]), a.get("role") or "", a.get("tool") or "",
+                             json.dumps(a.get("args") or {}, ensure_ascii=False), a.get("cwd") or "",
+                             a.get("why") or "", a.get("preview") or "", a.get("status") or "pending",
+                             a.get("created") or "", float(a.get("ts") or 0), a.get("decided"), a.get("result")))
+            meta_set(con, "import.approvals", time.time())
+            done.append("approvals")
+        if usage is not None and not meta_get(con, "import.usage"):
+            for day, v in usage.items():
+                con.execute("INSERT INTO usage_records(ts, day, tokens_in, tokens_out, tokens_cached, calls) "
+                            "VALUES(?,?,?,?,?,?)",
+                            (time.time(), day, int(v.get("in") or 0), int(v.get("out") or 0),
+                             int(v.get("cached") or 0), int(v.get("calls") or 0)))
+            meta_set(con, "import.usage", time.time())
+            done.append("usage")
+    return done
