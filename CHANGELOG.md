@@ -2,6 +2,10 @@
 
 ## Belum dirilis
 
+## 2.3.2
+
+- Pilihan ARVEPoS dan ARVEMART dihapus dari Tambah koneksi. Yang tersisa GitHub dan server MCP lain. Koneksi laporan yang sudah ada tetap tampil dan bisa dihapus.
+
 ## 2.3.1
 
 - Perbaikan: sebelum masuk, dashboard sempat menampilkan sidebar dan header kosong di bawah kotak login. Elemen yang disembunyikan sekarang benar-benar tersembunyi.
