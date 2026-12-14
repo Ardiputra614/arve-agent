@@ -1,209 +1,407 @@
-"""Dashboard web baru (spesifikasi 14). Satu halaman statis, memakai /api/v1 dengan cookie panel.
-Tanpa langkah build: tidak perlu Node di server."""
+"""Dashboard web ARVE Agent (spesifikasi 14). Satu-satunya panel web: alamat / diarahkan ke /dashboard.
+Satu halaman statis tanpa langkah build (tidak perlu Node di server). Memakai /api/v1 dan API panel /api/*
+dengan cookie panel + header X-Arve (anti-CSRF)."""
 
 DASHBOARD_HTML = r"""<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ARVE Agent</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230A0F1E'/%3E%3Cpath d='M28 80 50 22 72 80' fill='none' stroke='%236A6CF6' stroke-width='11' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M41 49l7 5-7 5M52 62h8' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-:root{--bg:#0B1020;--panel:#121A2E;--panel2:#18223A;--line:#24304D;--text:#E6EAF2;--muted:#8B95AD;
---accent:#3B82F6;--accent2:#8B5CF6;--ok:#22C55E;--warn:#F59E0B;--bad:#EF4444}
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
-a{color:var(--accent)}button,input,select,textarea{font:inherit;color:inherit}
+:root{--bg:#0A0F1E;--panel:#111830;--panel2:#172038;--hover:#1C2744;--line:#222D4A;--line2:#2C3A5E;--text:#E7EBF4;--muted:#8A94AE;--dim:#5F6A86;
+--accent:#4F7BF7;--accent2:#7C6CF6;--grad:linear-gradient(135deg,#4F7BF7,#7C6CF6);--ok:#22C55E;--warn:#F59E0B;--bad:#EF4444;--r:12px}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
+a{color:var(--accent)}button,input,select,textarea{font:inherit;color:inherit}code{font:12.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#C7D2FE}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--line2);border-radius:10px;border:2px solid var(--bg)}
 .app{display:flex;min-height:100vh}
-nav{width:220px;background:var(--panel);border-right:1px solid var(--line);padding:16px 10px;flex-shrink:0}
-nav .logo{font-weight:700;font-size:18px;padding:6px 10px 16px;background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
-nav button{display:block;width:100%;text-align:left;background:none;border:0;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--muted)}
-nav button.on,nav button:hover{background:var(--panel2);color:var(--text)}
+nav{width:244px;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px;flex-shrink:0;position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 10px 18px}
+.brand b{font-size:16px;letter-spacing:.2px}.brand small{display:block;color:var(--dim);font-size:11px;font-weight:500}
+.grp{color:var(--dim);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;padding:14px 12px 6px}
+nav button.it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;padding:8px 12px;border-radius:9px;cursor:pointer;color:var(--muted);font-weight:500}
+nav button.it svg{width:17px;height:17px;flex-shrink:0;opacity:.85}
+nav button.it:hover{background:var(--hover);color:var(--text)}
+nav button.it.on{background:var(--panel2);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
+nav .badge{margin-left:auto;background:var(--warn);color:#111;border-radius:99px;font-size:11px;font-weight:700;padding:0 7px}
+nav .foot{margin-top:auto;padding:14px 12px 0;color:var(--dim);font-size:12px}
 main{flex:1;min-width:0;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
-header h1{font-size:17px;margin:0;flex:1}
-#content{padding:20px;flex:1;overflow:auto}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
-.card .k{color:var(--muted);font-size:12px}.card .v{font-size:24px;font-weight:600;margin-top:4px}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer}
-.btn.pri{background:linear-gradient(90deg,var(--accent),var(--accent2));border:0;color:#fff}
-.btn.bad{background:var(--bad);border:0;color:#fff}.btn:disabled{opacity:.5;cursor:default}
-input,select,textarea{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
-table{width:100%;border-collapse:collapse;margin-top:10px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--muted);font-weight:500;font-size:12px}tr.click{cursor:pointer}tr.click:hover{background:var(--panel2)}
-.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.empty{color:var(--muted);padding:30px;text-align:center}
-.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--panel2);border:1px solid var(--line)}
-.s-completed,.s-approved,.s-ok{color:var(--ok)}.s-failed,.s-rejected,.s-cancelled{color:var(--bad)}
-.s-running,.s-planning{color:var(--accent)}.s-approval_required,.s-pending,.s-review{color:var(--warn)}
-.pager{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--muted)}
-.split{display:grid;grid-template-columns:1fr 360px;gap:16px}
-.detail{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;white-space:pre-wrap;word-break:break-word;max-height:75vh;overflow:auto}
-.chat{display:flex;flex-direction:column;height:calc(100vh - 120px)}
-.msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding-bottom:10px}
-.m{max-width:80%;padding:9px 12px;border-radius:12px;white-space:pre-wrap;word-break:break-word}
-.m.user{align-self:flex-end;background:linear-gradient(90deg,var(--accent),var(--accent2));color:#fff}
-.m.assistant{align-self:flex-start;background:var(--panel)}.m.ev{align-self:center;color:var(--muted);font-size:12px;background:none}
-.ask{border:1px solid var(--warn);border-radius:10px;padding:10px;background:var(--panel)}
-.bar{height:120px;display:flex;align-items:flex-end;gap:3px;margin-top:10px}.bar div{flex:1;background:linear-gradient(var(--accent2),var(--accent));border-radius:3px 3px 0 0;min-height:1px}
-.emer{background:var(--bad);color:#fff;padding:8px 20px;font-weight:600}
-#login{max-width:340px;margin:12vh auto}
-@media(max-width:860px){nav{display:none}nav.open{display:block;position:fixed;z-index:5;height:100%}.split{grid-template-columns:1fr}#menu{display:inline-block!important}}
+header{display:flex;align-items:center;gap:12px;padding:14px 28px;border-bottom:1px solid var(--line);background:rgba(10,15,30,.88);backdrop-filter:blur(8px);position:sticky;top:0;z-index:3}
+header h1{font-size:18px;font-weight:650;margin:0;white-space:nowrap}
+header .sub{color:var(--muted);font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:12px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex-shrink:0}.dot.bad{background:var(--bad)}
+#content{padding:24px 28px 40px;flex:1;max-width:1440px;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+.card+.card,.grid+.card,.card+.grid{margin-top:16px}
+.card h3{margin:0 0 4px;font-size:15px;font-weight:600}.card .hint{color:var(--muted);font-size:13px;margin:0 0 12px}
+.stat .k{color:var(--muted);font-size:12px;font-weight:500}.stat .v{font-size:26px;font-weight:650;margin-top:6px;letter-spacing:-.3px}
+.stat .f{color:var(--dim);font-size:12px;margin-top:2px}
+.k{color:var(--muted);font-size:12px}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line2);border-radius:9px;padding:7px 14px;cursor:pointer;font-weight:500;white-space:nowrap;text-decoration:none;color:var(--text)}
+.btn:hover{background:var(--hover)}.btn.pri{background:var(--grad);border-color:transparent;color:#fff}.btn.pri:hover{filter:brightness(1.08)}
+.btn.bad{background:transparent;border-color:rgba(239,68,68,.5);color:#F87171}.btn.bad:hover{background:rgba(239,68,68,.12)}
+.btn.sm{padding:4px 10px;font-size:12px}.btn:disabled{opacity:.5;cursor:default}.btn svg{width:16px;height:16px}
+input,select,textarea{background:var(--bg);border:1px solid var(--line2);border-radius:9px;padding:8px 11px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,123,247,.18)}
+textarea.code,pre{font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+textarea.code{width:100%;min-height:340px;resize:vertical}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px;max-height:65vh;overflow:auto}
+label.ck{display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.06em;background:var(--panel2)}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}tr.sel td{background:var(--panel2)}
+.tbwrap{overflow:auto;border:1px solid var(--line);border-radius:10px;margin-top:12px}.tbwrap tr:last-child td{border-bottom:0}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.tools .q{min-width:220px}
+.empty{color:var(--muted);padding:36px;text-align:center}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;font-weight:500;background:var(--panel2);border:1px solid var(--line2)}
+.s-completed,.s-approved,.s-ok{color:var(--ok)}.s-failed,.s-rejected,.s-cancelled,.s-expired{color:#F87171}
+.s-running,.s-planning{color:#7FA1FF}.s-approval_required,.s-pending,.s-review{color:var(--warn)}
+.pager{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-top:10px;color:var(--muted);font-size:12px}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:18px;align-items:start}
+.detail{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px;white-space:pre-wrap;word-break:break-word;max-height:calc(100vh - 140px);overflow:auto;position:sticky;top:84px}
+.detail .ph{color:var(--muted)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow:auto}
+.tabs button{background:none;border:0;padding:9px 14px;color:var(--muted);cursor:pointer;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
+.chat{display:flex;flex-direction:column;height:calc(100vh - 150px)}
+.msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:4px 4px 12px}
+.m{max-width:78%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;word-break:break-word}
+.m.user{align-self:flex-end;background:var(--grad);color:#fff;border-bottom-right-radius:4px}
+.m.assistant{align-self:flex-start;background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
+.m.ev{align-self:center;color:var(--muted);font-size:12px;background:none;padding:2px}
+.m .files{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;white-space:normal}
+.att{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:10px;background:rgba(0,0,0,.22);border:1px solid rgba(255,255,255,.14);color:inherit;text-decoration:none;font-size:12.5px;max-width:280px}
+.att span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.att small{opacity:.7;white-space:nowrap}
+.att img{width:36px;height:36px;object-fit:cover;border-radius:6px}
+.ask{border:1px solid rgba(245,158,11,.5);border-radius:12px;padding:12px;background:rgba(245,158,11,.07);align-self:stretch}
+.composer{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px}
+.composer.drag{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,123,247,.18)}
+.composer .rowc{display:flex;gap:8px;align-items:flex-end}
+.composer textarea{flex:1;border:0;background:none;resize:none;box-shadow:none}
+.pend{display:flex;flex-wrap:wrap;gap:6px;padding:2px 2px 8px}.pend:empty{display:none}
+.pend .att{background:var(--panel2);border-color:var(--line2)}.pend .att button{background:none;border:0;color:var(--muted);cursor:pointer;padding:0 2px;font-size:15px}
+.bar{height:140px;display:flex;align-items:flex-end;gap:4px;margin-top:14px}.bar div{flex:1;background:var(--grad);border-radius:4px 4px 0 0;min-height:2px;opacity:.9}.bar div:hover{opacity:1}
+.feed div{padding:9px 0;border-bottom:1px solid var(--line)}.feed div:last-child{border:0}
+.banner{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:var(--r);border:1px solid rgba(79,123,247,.45);background:rgba(79,123,247,.08);margin-bottom:16px}
+.banner p{margin:0;flex:1}
+.emer{background:var(--bad);color:#fff;padding:9px 28px;font-weight:600}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.list .li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
+.list .li:hover{background:var(--hover)}.list .li.on{background:var(--panel2)}
+#toast{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:9}
+#toast div{background:var(--panel2);border:1px solid var(--line2);border-left:3px solid var(--accent);padding:10px 14px;border-radius:10px;max-width:380px;box-shadow:0 8px 24px rgba(0,0,0,.35);white-space:pre-wrap}
+#toast div.err{border-left-color:var(--bad)}
+#login{min-height:100vh;display:grid;place-items:center;padding:20px}
+#login .card{width:100%;max-width:380px;padding:28px}#login input{width:100%}
+@media(max-width:980px){.split{grid-template-columns:1fr}.detail{position:static;max-height:none}}
+@media(max-width:860px){nav{display:none;position:fixed;z-index:6;box-shadow:0 0 40px rgba(0,0,0,.5)}nav.open{display:flex}#menu{display:inline-flex!important}
+ #content{padding:16px}header{padding:12px 16px}header .sub,#mchip{display:none}.m{max-width:92%}}
 </style></head><body>
-<div id="login" class="card" hidden><h2>ARVE Agent</h2><p class="k">Masuk dengan password panel.</p>
-<form id="lf"><input id="pw" type="password" placeholder="Password" style="width:100%" autocomplete="current-password"><br><br>
-<button class="btn pri" style="width:100%">Masuk</button><p id="lerr" class="s-failed"></p></form></div>
+<div id="login" hidden><div class="card"><div class="brand" style="padding:0 0 18px"><span id="lg1"></span><div><b>ARVE Agent</b><small>Dashboard pemilik</small></div></div>
+<form id="lf"><label class="k">Password panel</label><input id="pw" type="password" autocomplete="current-password" style="margin:6px 0 14px">
+<button class="btn pri" style="width:100%;justify-content:center">Masuk</button><p id="lerr" class="s-failed" style="margin:10px 0 0"></p></form></div></div>
 <div class="app" id="app" hidden>
-<nav id="nav"><div class="logo">ARVE Agent</div></nav>
+<nav id="nav"></nav>
 <main><div id="emer" class="emer" hidden></div>
-<header><button id="menu" class="btn" style="display:none">☰</button><h1 id="title"></h1>
-<button class="btn bad" id="stopbtn">Emergency stop</button><button class="btn" id="out">Keluar</button></header>
-<div id="content"></div></main></div>
+<header><button id="menu" class="btn" style="display:none" aria-label="Menu">☰</button><h1 id="title"></h1><span class="sub" id="sub"></span>
+<span class="chip" id="mchip"></span><button class="btn bad" id="stopbtn">Emergency stop</button><button class="btn" id="out">Keluar</button></header>
+<div id="content"></div></main></div><div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=ts=>ts?new Date(ts*1000).toLocaleString("id-ID",{dateStyle:"short",timeStyle:"short"}):"-";
 const num=n=>(n||0).toLocaleString("id-ID");
-async function api(path,method="GET",body){
-  const r=await fetch("/api/v1"+path,{method,credentials:"same-origin",headers:{"Content-Type":"application/json","X-Arve":"1"},body:body?JSON.stringify(body):undefined});
+const size=b=>b>=1048576?(b/1048576).toFixed(1)+" MB":b>=1024?Math.round(b/1024)+" KB":(b||0)+" B";
+const LOGO=(n=30)=>`<svg width="${n}" height="${n}" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="lgA" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#4F7BF7"/><stop offset="1" stop-color="#7C6CF6"/></linearGradient></defs><rect x="1" y="1" width="98" height="98" rx="24" fill="#0A0F1E" stroke="#2C3A5E" stroke-width="2"/><path d="M28 80 50 22 72 80" fill="none" stroke="url(#lgA)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/><path d="M41 49l7 5-7 5M52 62h8" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+async function call(url,method,body){
+  const r=await fetch(url,{method,credentials:"same-origin",headers:{"Content-Type":"application/json","X-Arve":"1"},body:body?JSON.stringify(body):undefined});
   if(r.status===401){showLogin();throw new Error("login")}
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
   return j}
-function toast(t){alert(t)}
-const PAGES=[["overview","Overview"],["chat","Chat"],["tasks","Tasks"],["agents","Agents"],["automations","Automations"],
-["approvals","Approvals"],["usage","Usage"],["integrations","Koneksi"],["audit","Audit logs"],["settings","Settings"]];
-let page="overview",timer=null,es=null;
-function nav(){$("#nav").innerHTML='<div class="logo">ARVE Agent</div>'+PAGES.map(([k,t])=>`<button data-p="${k}" class="${k===page?"on":""}">${t}</button>`).join("");
-  $("#nav").querySelectorAll("button").forEach(b=>b.onclick=()=>go(b.dataset.p))}
-function go(p){page=p;location.hash=p;clearInterval(timer);if(es){es.close();es=null}nav();$("#nav").classList.remove("open");
-  $("#title").textContent=PAGES.find(x=>x[0]===p)[1];$("#content").innerHTML='<div class="empty">Memuat…</div>';
+const api=(path,method="GET",body)=>call("/api/v1"+path,method,body);          // API v1 (dipakai juga oleh aplikasi)
+const papi=(path,body)=>call("/api"+path,body===undefined?"GET":"POST",body);   // API panel untuk menu pemilik
+function toast(t,err){const d=document.createElement("div");if(err)d.className="err";d.textContent=t;$("#toast").appendChild(d);setTimeout(()=>d.remove(),err?7000:4000)}
+const fail=x=>{if(x.message!=="login")toast(x.message,1)};
+const I={overview:'<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+chat:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',documents:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+tasks:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/>',
+approvals:'<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',automations:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+agents:'<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 21v-5h6v5M9 10h.01M15 10h.01"/>',model:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+skills:'<path d="M12 2 3 7l9 5 9-5z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/>',rules:'<path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6M9 18h3"/>',
+integrations:'<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/>',usage:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+logs:'<path d="M4 5h16M4 10h16M4 15h10M4 20h7"/>',audit:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+settings:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+clip:'<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>'};
+const ico=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[k]||""}</svg>`;
+// [kunci, judul, keterangan]; kunci lama (agents, integrations, settings) tetap agar tautan lama jalan
+const GROUPS=[["Utama",[["overview","Ringkasan","Kesehatan sistem, tugas, dan aktivitas terbaru"],["chat","Chat","Bicara dengan agent atau CEO, kirim gambar dan dokumen"],
+ ["documents","Dokumen","File yang disimpan dan lampiran chat"],["tasks","Tugas","Papan tugas: tambah, ubah status, batalkan, hapus"],["approvals","Persetujuan","Aksi berisiko yang menunggu keputusanmu"]]],
+ ["Otomasi",[["automations","Jadwal","Tugas terjadwal: buat, jalankan, matikan, hapus"],["agents","Perusahaan","Divisi, profil, siklus, dan jadwal mode perusahaan"]]],
+ ["Agent",[["model","Model","Provider dan model yang dipakai agent"],["skills","Skill","Lihat, ubah, buat, dan hapus skill"],
+ ["rules","Aturan & Memori","AGENTS.md global, memori agent, dan mcp.json"],["integrations","Koneksi","Server MCP dan laporan bisnis"]]],
+ ["Sistem",[["usage","Pemakaian","Token per hari dan per model"],["logs","Log","Aktivitas, log perusahaan, dan log tiap jadwal"],
+ ["audit","Audit","Catatan semua aksi yang mengubah sesuatu"],["settings","Setelan","Setelan agent, .env, izin, perangkat login, restart"]]]];
+const PAGES=GROUPS.flatMap(g=>g[1]);
+let page="overview",timer=null,es=null,ST={};
+function nav(){$("#nav").innerHTML=`<div class="brand">${LOGO(32)}<div><b>ARVE Agent</b><small>Dashboard pemilik</small></div></div>`+
+  GROUPS.map(([g,ps])=>`<div class="grp">${g}</div>`+ps.map(([k,t])=>`<button class="it ${k===page?"on":""}" data-p="${k}">${ico(k)}<span>${esc(t)}</span>${k==="approvals"&&ST.approvals?`<span class="badge">${ST.approvals}</span>`:""}</button>`).join("")).join("")+
+  `<div class="foot">${ST.version?"Versi "+esc(ST.version):""}</div>`;
+  $("#nav").querySelectorAll("button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p))}
+function go(p){if(!PAGES.some(x=>x[0]===p))p="overview";page=p;history.replaceState(null,"","#"+p);clearInterval(timer);if(es){es.close();es=null}nav();$("#nav").classList.remove("open");
+  const pg=PAGES.find(x=>x[0]===p);$("#title").textContent=pg[1];$("#sub").textContent=pg[2];document.title=pg[1]+" · ARVE Agent";
+  $("#content").innerHTML='<div class="empty">Memuat…</div>';
   (R[p]||R.overview)().catch(e=>{if(e.message!=="login")$("#content").innerHTML=`<div class="empty s-failed">${esc(e.message)}</div>`})}
 // tabel dengan pencarian, filter, halaman, dan keadaan kosong
-function table(el,rows,cols,{filters=[],onRow=null,per=15}={}){
-  let q="",f={},pg=0;
+function table(el,rows,cols,{filters=[],onRow=null,per=15,search=true}={}){
+  let q="",f={},pg=0,sel=null;
   function draw(){const list=rows.filter(r=>(!q||JSON.stringify(r).toLowerCase().includes(q))&&Object.entries(f).every(([k,v])=>!v||String(r[k])===v));
     const n=Math.max(1,Math.ceil(list.length/per));pg=Math.min(pg,n-1);const part=list.slice(pg*per,pg*per+per);
-    el.querySelector(".tb").innerHTML=list.length?`<table><tr>${cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr>${part.map((r,i)=>`<tr data-i="${rows.indexOf(r)}" class="${onRow?"click":""}">${cols.map(c=>`<td>${c[2]?c[2](r):esc(r[c[0]])}</td>`).join("")}</tr>`).join("")}</table>
-      <div class="pager"><button class="btn" ${pg?"":"disabled"} data-pg="-1">‹</button>${pg+1} / ${n} · ${list.length} baris<button class="btn" ${pg<n-1?"":"disabled"} data-pg="1">›</button></div>`:'<div class="empty">Belum ada data.</div>';
+    el.querySelector(".tb").innerHTML=list.length?`<div class="tbwrap"><table><tr>${cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr>${part.map(r=>`<tr data-i="${rows.indexOf(r)}" class="${onRow?"click":""} ${r===sel?"sel":""}">${cols.map(c=>`<td>${c[2]?c[2](r):esc(r[c[0]])}</td>`).join("")}</tr>`).join("")}</table></div>
+      <div class="pager">${n>1?`<button class="btn sm" ${pg?"":"disabled"} data-pg="-1">‹</button>${pg+1} / ${n} · `:""}${list.length} baris${n>1?`<button class="btn sm" ${pg<n-1?"":"disabled"} data-pg="1">›</button>`:""}</div>`:'<div class="empty">Belum ada data.</div>';
     el.querySelectorAll("[data-pg]").forEach(b=>b.onclick=()=>{pg+=+b.dataset.pg;draw()});
-    if(onRow)el.querySelectorAll("tr[data-i]").forEach(t=>t.onclick=()=>onRow(rows[+t.dataset.i]))}
-  el.innerHTML=`<div class="tools"><input class="q" placeholder="Cari…">${filters.map(([k,label,opts])=>`<select data-f="${k}"><option value="">${label}: semua</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`).join("")}</div><div class="tb"></div>`;
-  el.querySelector(".q").oninput=e=>{q=e.target.value.toLowerCase();pg=0;draw()};
+    if(onRow)el.querySelectorAll("tr[data-i]").forEach(t=>t.onclick=e=>{if(e.target.closest("button,input,select,a"))return;sel=rows[+t.dataset.i];draw();onRow(sel)})}
+  el.innerHTML=`<div class="tools">${search?'<input class="q" placeholder="Cari…">':""}${filters.map(([k,label,opts])=>`<select data-f="${k}"><option value="">${label}: semua</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`).join("")}</div><div class="tb"></div>`;
+  if(search)el.querySelector(".q").oninput=e=>{q=e.target.value.toLowerCase();pg=0;draw()};
   el.querySelectorAll("select[data-f]").forEach(s=>s.onchange=()=>{f[s.dataset.f]=s.value;pg=0;draw()});
   draw()}
+function tabs(el,list,onPick){let cur=list[0][0];
+  const draw=()=>{el.querySelector(".tabs").innerHTML=list.map(([k,t])=>`<button data-t="${k}" class="${k===cur?"on":""}">${esc(t)}</button>`).join("");
+    el.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{cur=b.dataset.t;draw()});onPick(cur,el.querySelector(".tbody"))};
+  el.innerHTML='<div class="tabs"></div><div class="tbody"></div>';draw()}
 const st=s=>`<span class="pill s-${esc(s)}">${esc(s)}</span>`;
 const STATUSES=["pending","planning","running","review","completed","approval_required","failed","cancelled"];
+const FINAL=["completed","failed","cancelled"];
+const bars=items=>{const mx=Math.max(1,...items.map(d=>(d.in||0)+(d.out||0)));
+  return items.length?`<div class="bar">${items.map(d=>`<div title="${esc(d.day)}: ${num((d.in||0)+(d.out||0))} token" style="height:${100*((d.in||0)+(d.out||0))/mx}%"></div>`).join("")}</div>`:'<div class="empty">Belum ada pemakaian.</div>'};
+function editor(el,{title,hint="",text,save,extra=""}){
+  el.innerHTML=`<div class="card"><div class="row"><div><h3>${esc(title)}</h3>${hint?`<p class="hint">${hint}</p>`:""}</div><div class="tools">${extra}<button class="btn pri" data-save>Simpan</button></div></div>
+  <textarea class="code" spellcheck="false">${esc(text)}</textarea></div>`;
+  el.querySelector("[data-save]").onclick=async()=>{try{const r=await save(el.querySelector("textarea").value);toast((r&&r.info)||"Tersimpan")}catch(x){fail(x)}}}
+// lampiran: unduh lewat /api/v1/files/{id}/content (cookie panel); tampil sebagai chip
+const att=f=>`<a class="att" href="${esc(f.url||("/api/v1/files/"+f.id+"/content"))}" download title="Unduh ${esc(f.name)}">📎 <span>${esc(f.name)}</span><small>${size(f.size)}</small></a>`;
+const b64=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=()=>no(new Error("file tidak bisa dibaca"));r.readAsDataURL(file)});
+async function upload(file,cid){return api("/files","POST",{name:file.name||"tempel.png",mime:file.type||"",data:await b64(file),...(cid?{conversation_id:cid}:{})})}
 const R={
-async overview(){const s=await api("/dashboard/summary");const h=await api("/usage/history?days=14");const y=await api("/system");
-  const by=s.tasks.by_status||{},mx=Math.max(1,...h.items.map(d=>(d.in||0)+(d.out||0)));
-  $("#content").innerHTML=`<div class="grid">
-  <div class="card"><div class="k">Sistem</div><div class="v ${s.emergency?"s-failed":"s-ok"}">${s.emergency?"Berhenti":"Sehat"}</div><div class="k">v${esc(s.version)} · ${esc(s.model)}</div></div>
-  <div class="card"><div class="k">Tugas aktif</div><div class="v">${num(s.tasks.open)}</div></div>
-  <div class="card"><div class="k">Tugas selesai</div><div class="v">${num(by.completed)}</div></div>
-  <div class="card"><div class="k">Persetujuan menunggu</div><div class="v ${s.approvals_pending?"s-pending":""}">${num(s.approvals_pending)}</div></div>
-  <div class="card"><div class="k">Token hari ini</div><div class="v">${num(s.usage.today_total)}</div><div class="k">bulan ini ${num(s.usage.month_total)}${s.over_budget?` · <span class="s-failed">batas ${esc(s.over_budget)} lewat</span>`:""}</div></div>
-  <div class="card"><div class="k">Server</div><div class="v">${y.rss_mb??"-"} MB</div><div class="k">disk ${y.disk_used_pct}% terpakai · DB ${y.db_mb} MB${y.load?" · beban "+y.load[0]:""}</div></div>
-  <div class="card"><div class="k">Otomasi aktif</div><div class="v">${num(s.workflows_active)}</div><div class="k">${s.busy?"agent sedang bekerja":"agent siaga"}</div></div></div>
-  <div class="card" style="margin-top:12px"><div class="k">Pemakaian token 14 hari</div><div class="bar">${h.items.map(d=>`<div title="${esc(d.day)}: ${num((d.in||0)+(d.out||0))}" style="height:${100*((d.in||0)+(d.out||0))/mx}%"></div>`).join("")||'<span class="k">Belum ada pemakaian.</span>'}</div></div>
-  <div class="card" style="margin-top:12px"><div class="k">Aktivitas terbaru</div>${(s.notices||[]).slice().reverse().map(n=>`<div style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="k">${esc(n.t)}</span> ${esc(n.text.split("\n")[0])}</div>`).join("")||'<div class="empty">Belum ada aktivitas.</div>'}</div>`;
+async overview(){const [s,h,y,p]=await Promise.all([api("/dashboard/summary"),api("/usage/history?days=14"),api("/system"),papi("/status")]);
+  const by=s.tasks.by_status||{};ST.approvals=s.approvals_pending;nav();
+  $("#content").innerHTML=(p.latest?`<div class="banner"><p><b>Versi baru ${esc(p.latest)} tersedia.</b> <span class="k">Terpasang ${esc(p.version)}. Update mengambil versi terbaru lalu me-restart agent (±1 menit); konfigurasi tetap.</span></p><button class="btn pri" id="upd">Update sekarang</button></div>`:"")+
+  `<div class="grid">
+  <div class="card stat"><div class="k">Sistem</div><div class="v ${s.emergency?"s-failed":"s-ok"}">${s.emergency?"Berhenti":"Sehat"}</div><div class="f">v${esc(s.version)} · aktif ${Math.floor((s.uptime||0)/3600)} jam</div></div>
+  <div class="card stat"><div class="k">Tugas aktif</div><div class="v">${num(s.tasks.open)}</div><div class="f">${num(by.completed)} selesai</div></div>
+  <div class="card stat"><div class="k">Persetujuan menunggu</div><div class="v ${s.approvals_pending?"s-pending":""}">${num(s.approvals_pending)}</div><div class="f">${p.grant?"izin file 10 menit aktif":"izin file normal"}</div></div>
+  <div class="card stat"><div class="k">Token hari ini</div><div class="v">${num(s.usage.today_total)}</div><div class="f">bulan ini ${num(s.usage.month_total)}${s.over_budget?` · <span class="s-failed">batas ${esc(s.over_budget)} lewat</span>`:""}</div></div>
+  <div class="card stat"><div class="k">Server</div><div class="v">${y.rss_mb??"-"} MB</div><div class="f">disk ${y.disk_used_pct}% · DB ${y.db_mb} MB${y.load?" · beban "+y.load[0]:""}</div></div>
+  <div class="card stat"><div class="k">Jadwal aktif</div><div class="v">${num(s.workflows_active)}</div><div class="f">${s.busy?"agent sedang bekerja":"agent siaga"}</div></div></div>
+  <div class="card"><h3>Pemakaian token 14 hari</h3>${bars(h.items)}</div>
+  <div class="card"><h3>Aktivitas terbaru</h3><div class="feed">${(s.notices||[]).slice().reverse().map(n=>`<div><span class="k">${esc(n.t)}</span> &nbsp;${esc(n.text.split("\n")[0])}</div>`).join("")||'<div class="empty">Belum ada aktivitas.</div>'}</div></div>`;
+  if($("#upd"))$("#upd").onclick=async e=>{const b=e.target;b.disabled=true;b.textContent="Memperbarui…";
+    try{const r=await papi("/update",{});toast(r.message);setTimeout(()=>location.reload(),70000)}catch(x){b.disabled=false;b.textContent="Update sekarang";fail(x)}};
   timer=setInterval(()=>page==="overview"&&R.overview().catch(()=>{}),15000)},
-async chat(){const c=await api("/conversations");let cid=null;
+async chat(){const c=await api("/conversations");let cid=null,pend=[];
   $("#content").innerHTML=`<div class="split"><div class="chat"><div class="msgs" id="msgs"><div class="empty">Mulai percakapan baru, atau pilih di kanan.</div></div>
-  <form id="cf" class="tools"><select id="mode"><option value="agent">Agent</option><option value="ceo">CEO</option></select>
-  <textarea id="txt" rows="2" style="flex:1" placeholder="Tulis pesan… (Ctrl+Enter kirim)"></textarea><button class="btn pri" id="send">Kirim</button></form></div>
-  <div><button class="btn" id="newc">+ Percakapan baru</button><div id="convs"></div></div></div>`;
+  <form id="cf" class="composer"><div class="pend" id="pend"></div><div class="rowc"><button type="button" class="btn" id="attb" title="Lampirkan gambar atau dokumen">${ico("clip")}</button>
+  <input type="file" id="fi" multiple hidden><select id="mode" title="Lawan bicara"><option value="agent">Agent</option><option value="ceo">CEO</option></select>
+  <textarea id="txt" rows="2" placeholder="Tulis pesan… (Ctrl+Enter kirim; tarik atau tempel file untuk melampirkan)"></textarea><button class="btn pri" id="send">Kirim</button></div></form></div>
+  <div class="card"><div class="row"><h3>Percakapan</h3><button class="btn sm" id="newc">+ Baru</button></div><div id="convs"></div></div></div>`;
   const box=$("#msgs");
-  const add=(role,text)=>{if(box.querySelector(".empty"))box.innerHTML="";const d=document.createElement("div");d.className="m "+role;d.textContent=text;box.appendChild(d);box.scrollTop=1e9;return d};
-  async function open(id){cid=id;box.innerHTML="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content));if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>'}
-  table($("#convs"),c.items,[["title","Percakapan"],["updated_ts","Terakhir",r=>fmt(r.updated_ts)]],{onRow:r=>open(r.id),per:10});
+  const add=(role,text,files)=>{if(box.querySelector(".empty"))box.innerHTML="";const d=document.createElement("div");d.className="m "+role;d.textContent=text;
+    if(files&&files.length){const w=document.createElement("div");w.className="files";w.innerHTML=files.map(att).join("");d.appendChild(w)}box.appendChild(d);box.scrollTop=1e9;return d};
+  const drawPend=()=>{$("#pend").innerHTML=pend.map((f,i)=>`<span class="att">${f.prev?`<img src="${f.prev}" alt="">`:"📄"}<span>${esc(f.file.name||"tempel.png")}</span><small>${size(f.file.size)}</small><button type="button" data-x="${i}" title="Buang">×</button></span>`).join("");
+    $("#pend").querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{pend.splice(+b.dataset.x,1);drawPend()})};
+  const pick=files=>{for(const f of files){if(pend.length>=10){toast("Maksimal 10 lampiran per pesan",1);break}const it={file:f,prev:""};pend.push(it);
+    if(/^image\//.test(f.type)&&f.size<8e6){const r=new FileReader();r.onload=()=>{it.prev=r.result;drawPend()};r.readAsDataURL(f)}}drawPend()};
+  $("#attb").onclick=()=>$("#fi").click();$("#fi").onchange=e=>{pick(e.target.files);e.target.value=""};
+  const cf=$("#cf");cf.ondragover=e=>{e.preventDefault();cf.classList.add("drag")};cf.ondragleave=()=>cf.classList.remove("drag");
+  cf.ondrop=e=>{e.preventDefault();cf.classList.remove("drag");pick(e.dataTransfer.files)};
+  $("#txt").onpaste=e=>{const fs=[...(e.clipboardData||{}).files||[]];if(fs.length){e.preventDefault();pick(fs)}};
+  async function open(id){cid=id;box.innerHTML="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>'}
+  table($("#convs"),c.items,[["title","Judul"],["updated_ts","Terakhir",r=>fmt(r.updated_ts)]],{onRow:r=>open(r.id).catch(fail),per:10});
   $("#newc").onclick=()=>{cid=null;box.innerHTML='<div class="empty">Percakapan baru.</div>'};
-  $("#txt").onkeydown=e=>{if(e.key==="Enter"&&e.ctrlKey)$("#cf").requestSubmit()};
-  $("#cf").onsubmit=async e=>{e.preventDefault();const t=$("#txt").value.trim();if(!t)return;$("#send").disabled=true;
-    try{const r=await api("/chat","POST",{text:t,conversation_id:cid,mode:$("#mode").value});cid=r.conversation_id;$("#txt").value="";add("user",t);
+  $("#txt").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))cf.requestSubmit()};
+  cf.onsubmit=async e=>{e.preventDefault();const t=$("#txt").value.trim();if(!t&&!pend.length)return;$("#send").disabled=true;
+    try{const ups=[];for(let i=0;i<pend.length;i++){$("#send").textContent=`Mengunggah ${i+1}/${pend.length}…`;ups.push(await upload(pend[i].file,cid))}
+      $("#send").textContent="Kirim";
+      const r=await api("/chat","POST",{text:t,conversation_id:cid,mode:$("#mode").value,...(ups.length?{files:ups.map(f=>f.id)}:{})});
+      cid=r.conversation_id;$("#txt").value="";pend=[];drawPend();add("user",t,ups);
       let ans=null;es=new EventSource(r.stream);
       es.addEventListener("assistant.delta",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;box.scrollTop=1e9});
       es.addEventListener("tool.result",ev=>{const d=JSON.parse(ev.data);add("ev","🔧 "+(d.role?d.role+" › ":"")+d.tool)});
+      es.addEventListener("file",ev=>{const d=JSON.parse(ev.data);add("assistant",d.caption||"",[d.file])});
       es.addEventListener("agent.started",ev=>add("ev","▶ "+JSON.parse(ev.data).agent+" mulai"));
       es.addEventListener("agent.completed",ev=>add("ev","✓ "+JSON.parse(ev.data).agent+" selesai"));
       es.addEventListener("approval.required",ev=>{const d=JSON.parse(ev.data);const a=add("ev","");a.className="ask";
-        a.innerHTML=`<b>Butuh izin</b><div style="white-space:pre-wrap">${esc(d.what)}</div><br><button class="btn pri" data-ok="y">Izinkan</button> <button class="btn" data-ok="n">Tolak</button>`;
-        a.querySelectorAll("button").forEach(b=>b.onclick=async()=>{await api(`/chat/${d.task_id}/confirm`,"POST",{id:d.id,ok:b.dataset.ok}).catch(x=>toast(x.message));a.innerHTML=b.dataset.ok==="y"?"✅ diizinkan":"❌ ditolak"})});
+        a.innerHTML=`<b>Butuh izin</b><div style="white-space:pre-wrap;margin:6px 0 10px">${esc(d.what)}</div><div class="tools"><button class="btn pri sm" data-ok="y">Izinkan</button><button class="btn sm" data-ok="a">Izinkan + file 10 menit</button><button class="btn sm" data-ok="n">Tolak</button></div>`;
+        a.querySelectorAll("button").forEach(b=>b.onclick=async()=>{try{await api(`/chat/${d.task_id}/confirm`,"POST",{id:d.id,ok:b.dataset.ok});a.innerHTML=b.dataset.ok==="n"?"❌ ditolak":"✅ diizinkan"}catch(x){fail(x)}})});
       es.addEventListener("task.completed",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;es.close();es=null;$("#send").disabled=false});
       es.addEventListener("task.failed",ev=>{add("assistant","⚠️ "+JSON.parse(ev.data).error);es.close();es=null;$("#send").disabled=false});
       es.onerror=()=>{if(es&&es.readyState===2){es=null;$("#send").disabled=false}};
-    }catch(x){toast(x.message);$("#send").disabled=false}}},
+    }catch(x){fail(x);$("#send").disabled=false;$("#send").textContent="Kirim"}}},
+async documents(){
+  tabs($("#content"),[["saved","Dokumen tersimpan"],["all","Semua lampiran"]],async(k,el)=>{el.innerHTML='<div class="empty">Memuat…</div>';
+    try{const f=await api("/files?limit=500"+(k==="saved"?"&saved=1":""));
+      el.innerHTML=`<div class="card"><div class="row"><p class="hint" style="margin:0">${k==="saved"?"Dokumen tersimpan permanen dan bisa dibaca agent kapan saja.":`Lampiran yang tidak disimpan ke Dokumen dihapus otomatis setelah ${f.keep_days} hari.`}</p>
+      <div class="tools"><input type="file" id="du" multiple hidden><button class="btn pri" id="dub">${ico("clip")} Unggah ke Dokumen</button></div></div><div id="dt"></div></div>`;
+      $("#dub").onclick=()=>$("#du").click();
+      $("#du").onchange=async e=>{const fs=[...e.target.files];for(const x of fs){try{const u=await upload(x);await api("/files/"+u.id,"PATCH",{saved:true});toast(x.name+" tersimpan")}catch(err){fail(err)}}go("documents")};
+      table($("#dt"),f.items,[["name","Nama",r=>att(r)],["kind","Jenis"],["origin","Dari",r=>r.origin==="agent"?"agent":"kamu"],["created_ts","Waktu",r=>fmt(r.created_ts)],
+        ["expires_ts","Status",r=>r.saved?'<span class="s-ok">tersimpan</span>':`<span class="k">hapus ${fmt(r.expires_ts)}</span>`],
+        ["x","",r=>`<div class="tools"><button class="btn sm" data-sv="${r.id}" data-v="${r.saved?0:1}">${r.saved?"Lepas":"Simpan"}</button><button class="btn bad sm" data-del="${r.id}">Hapus</button></div>`]],
+        {filters:[["kind","Jenis",[...new Set(f.items.map(x=>x.kind))]]],per:20});
+      $("#dt").onclick=async e=>{const d=e.target.dataset;try{if(d.sv){await api("/files/"+d.sv,"PATCH",{saved:d.v==="1"});go("documents")}
+        if(d.del&&confirm("Hapus file ini?")){await api("/files/"+d.del,"DELETE");go("documents")}}catch(x){fail(x)}}}
+    catch(x){el.innerHTML=`<div class="empty s-failed">${esc(x.message)}</div>`}})},
 async tasks(){const t=await api("/tasks?limit=500");
-  $("#content").innerHTML='<div class="split"><div id="tt"></div><div class="detail" id="td">Pilih tugas untuk melihat detail.</div></div>';
+  $("#content").innerHTML=`<form id="tf" class="card tools"><input id="tt1" placeholder="Judul tugas baru" style="flex:1;min-width:200px" required><input id="to" placeholder="Pemilik (mis. ceo)" size="14"><input id="td1" placeholder="Detail (opsional)" style="flex:1;min-width:200px"><button class="btn pri">Tambah tugas</button></form>
+  <div class="split" style="margin-top:16px"><div class="card" id="tt"></div><div class="detail" id="td"><span class="ph">Pilih tugas untuk melihat detail.</span></div></div>`;
+  $("#tf").onsubmit=async e=>{e.preventDefault();try{await api("/tasks","POST",{title:$("#tt1").value,owner:$("#to").value||"ceo",detail:$("#td1").value});toast("Tugas ditambahkan");go("tasks")}catch(x){fail(x)}};
   table($("#tt"),t.items,[["id","#"],["title","Judul"],["owner","Pemilik"],["status","Status",r=>st(r.status)],["updated_ts","Diubah",r=>fmt(r.updated_ts)]],
-   {filters:[["status","Status",STATUSES],["owner","Pemilik",[...new Set(t.items.map(x=>x.owner))]]],onRow:async r=>{const d=await api("/tasks/"+r.id);
-    $("#td").innerHTML=`<b>#${d.id} ${esc(d.title)}</b>\n${st(d.status)} · ${esc(d.owner)}\n\n${esc(d.detail)}\n\n<b>Hasil</b>\n${esc(d.result||"-")}\n\n<b>Token</b> ${num(d.usage.tokens_in)} masuk · ${num(d.usage.tokens_out)} keluar\n\n<b>Riwayat</b>\n${d.events.map(e=>`${fmt(e.ts)} ${esc(e.kind)} ${esc(JSON.stringify(e.data))}`).join("\n")}\n\n`+
-    (["pending","planning","running","approval_required","review"].includes(d.status)?`<button class="btn bad" id="cx">Batalkan</button>`:"");
-    if($("#cx"))$("#cx").onclick=async()=>{await api(`/tasks/${d.id}/cancel`,"POST",{});go("tasks")}}})},
-async agents(){const a=await api("/agents");
-  $("#content").innerHTML='<div class="split"><div id="at"></div><div class="detail" id="ad">Pilih divisi.</div></div>';
-  table($("#at"),a.items,[["id","Divisi"],["title","Nama"],["model","Model",r=>esc(r.model||"utama")]],{onRow:async r=>{const d=await api("/agents/"+encodeURIComponent(r.id));
-    $("#ad").innerHTML=`<b>${esc(d.title)}</b><br><textarea id="atx" rows="18" style="width:100%">${esc(d.text)}</textarea><br><button class="btn pri" id="asv">Simpan</button>`;
-    $("#asv").onclick=async()=>{await api("/agents/"+encodeURIComponent(r.id),"PATCH",{text:$("#atx").value}).then(()=>toast("Tersimpan")).catch(x=>toast(x.message))}}});
-  if(!a.items.length)$("#at").innerHTML='<div class="empty">Mode perusahaan belum aktif (ARVE_COMPANY=1).</div>'},
-async automations(){const w=await api("/workflows");
-  $("#content").innerHTML=`<form id="wf" class="card tools"><input id="ws" placeholder="Jadwal, mis. daily 07:00" required><input id="wp" placeholder="Perintah" style="flex:1" required><button class="btn pri">Tambah</button></form><div id="wt"></div>`;
-  table($("#wt"),w.items,[["id","#"],["schedule","Jadwal"],["prompt","Perintah",r=>esc((r.prompt||r.kind).slice(0,90))],["model","Model",r=>esc(r.model||"utama")],["next_ts","Berikutnya",r=>fmt(r.next_ts)],
-    ["enabled","Aktif",r=>`<input type="checkbox" data-w="${r.id}" ${r.enabled?"checked":""}>`],["run","",r=>`<button class="btn" data-run="${r.id}">Jalankan</button>`]],{filters:[["kind","Jenis",["prompt","company"]]]});
-  $("#wt").onclick=async e=>{const t=e.target;if(t.dataset.w)await api("/workflows/"+t.dataset.w,"PATCH",{enabled:t.checked}).catch(x=>toast(x.message));
-    if(t.dataset.run)await api(`/workflows/${t.dataset.run}/run`,"POST",{}).then(()=>toast("Dijalankan")).catch(x=>toast(x.message))};
-  $("#wf").onsubmit=async e=>{e.preventDefault();await api("/workflows","POST",{schedule:$("#ws").value,prompt:$("#wp").value}).then(()=>go("automations")).catch(x=>toast(x.message))}},
+   {filters:[["status","Status",STATUSES],["owner","Pemilik",[...new Set(t.items.map(x=>x.owner))]]],onRow:async r=>{try{const d=await api("/tasks/"+r.id);
+    $("#td").innerHTML=`<h3 style="margin:0">#${d.id} ${esc(d.title)}</h3>${st(d.status)} <span class="k">· ${esc(d.owner)}</span>\n\n${esc(d.detail)}\n\n<b>Hasil</b>\n${esc(d.result||"-")}\n\n<b>Token</b> ${num(d.usage.tokens_in)} masuk · ${num(d.usage.tokens_out)} keluar\n\n<b>Ubah status</b>\n<div class="tools"><select id="ts">${STATUSES.map(x=>`<option ${x===d.status?"selected":""}>${x}</option>`).join("")}</select><input id="tn" placeholder="Catatan (opsional)" style="flex:1"><button class="btn sm" id="tsv">Simpan</button></div>\n<div class="tools">`+
+    (FINAL.includes(d.status)?`<button class="btn bad sm" id="tdel">Hapus tugas</button>`:`<button class="btn bad sm" id="cx">Batalkan</button>`)+`</div>\n<b>Riwayat</b>\n<span class="k">${d.events.map(e=>`${fmt(e.ts)} ${esc(e.kind)} ${esc(JSON.stringify(e.data))}`).join("\n")}</span>`;
+    $("#tsv").onclick=async()=>{try{await api("/tasks/"+d.id,"PATCH",{status:$("#ts").value,note:$("#tn").value});toast("Tersimpan");go("tasks")}catch(x){fail(x)}};
+    if($("#cx"))$("#cx").onclick=async()=>{try{await api(`/tasks/${d.id}/cancel`,"POST",{});go("tasks")}catch(x){fail(x)}};
+    if($("#tdel"))$("#tdel").onclick=async()=>{if(!confirm(`Hapus tugas #${d.id}?`))return;try{await api("/tasks/"+d.id,"DELETE",{});go("tasks")}catch(x){fail(x)}}}catch(x){fail(x)}}})},
 async approvals(){const a=await api("/approvals?limit=500");
-  $("#content").innerHTML='<div class="split"><div id="pt"></div><div class="detail" id="pd">Pilih permintaan.</div></div>';
+  $("#content").innerHTML='<div class="split"><div class="card" id="pt"></div><div class="detail" id="pd"><span class="ph">Pilih permintaan.</span></div></div>';
   table($("#pt"),a.items,[["id","#"],["role","Divisi"],["tool","Aksi"],["status","Status",r=>st(r.status)],["created","Dibuat"]],{filters:[["status","Status",["pending","approved","rejected","expired","running"]]],
-   onRow:r=>{$("#pd").innerHTML=`<b>#${r.id} ${esc(r.tool)}</b> ${st(r.status)}\n\n${esc(r.why)}\n\n${esc(r.preview||r.args)}\n\n${esc(r.result||"")}\n`+(r.status==="pending"?`<button class="btn pri" data-d="approve">Setujui</button> <button class="btn" data-d="reject">Tolak</button>`:"");
-    $("#pd").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{await api(`/approvals/${r.id}/decision`,"POST",{decision:b.dataset.d}).then(x=>toast(x.result||"OK")).catch(x=>toast(x.message));go("approvals")})}})},
-async usage(){const s=await api("/usage/summary"),h=await api("/usage/history?days=60");const mx=Math.max(1,...h.items.map(d=>(d.in||0)+(d.out||0)));
-  $("#content").innerHTML=`<div class="grid"><div class="card"><div class="k">Hari ini</div><div class="v">${num(s.today_total)}</div><div class="k">batas ${s.limits.daily_tokens?num(s.limits.daily_tokens):"tanpa batas"}</div></div>
-  <div class="card"><div class="k">Bulan ini</div><div class="v">${num(s.month_total)}</div><div class="k">batas ${s.limits.monthly_tokens?num(s.limits.monthly_tokens):"tanpa batas"}</div></div>
-  <div class="card"><div class="k">Panggilan bulan ini</div><div class="v">${num(s.month.calls)}</div></div></div>
-  <div class="card" style="margin-top:12px"><div class="k">60 hari</div><div class="bar">${h.items.map(d=>`<div title="${esc(d.day)}: ${num((d.in||0)+(d.out||0))}" style="height:${100*((d.in||0)+(d.out||0))/mx}%"></div>`).join("")}</div></div><div id="um"></div>`;
-  table($("#um"),s.by_model||[],[["model","Model"],["provider","Provider"],["tokens_in","Masuk",r=>num(r.tokens_in)],["tokens_out","Keluar",r=>num(r.tokens_out)],["calls","Panggilan",r=>num(r.calls)]])},
+   onRow:r=>{$("#pd").innerHTML=`<h3 style="margin:0">#${r.id} ${esc(r.tool)}</h3>${st(r.status)}\n\n${esc(r.why)}\n\n<pre>${esc(r.preview||r.args)}</pre>\n${esc(r.result||"")}\n`+(r.status==="pending"?`<div class="tools"><button class="btn pri" data-d="approve">Setujui</button><button class="btn" data-d="reject">Tolak</button></div>`:"");
+    $("#pd").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{try{const x=await api(`/approvals/${r.id}/decision`,"POST",{decision:b.dataset.d});toast(x.result||"OK")}catch(x){fail(x)}go("approvals")})}})},
+async automations(){const w=await api("/workflows");
+  $("#content").innerHTML=`<form id="wf" class="card"><h3>Jadwal baru</h3><p class="hint">Contoh jadwal: <code>daily 07:00</code>, <code>every 2h</code>, <code>mon,thu 09:00</code>.</p>
+  <div class="tools"><input id="ws" placeholder="Jadwal" required size="16"><input id="wp" placeholder="Perintah untuk agent" style="flex:1;min-width:240px" required>
+  <label class="ck"><input type="checkbox" id="wa"> boleh mengubah file</label><label class="ck"><input type="checkbox" id="wsh"> boleh shell</label><button class="btn pri">Tambah</button></div></form><div class="card" id="wt"></div>`;
+  table($("#wt"),w.items,[["id","#"],["schedule","Jadwal"],["prompt","Perintah",r=>esc((r.prompt||r.kind).slice(0,90))],["model","Model",r=>esc(r.model||"utama")],["next_ts","Berikutnya",r=>fmt(r.next_ts)],
+    ["enabled","Aktif",r=>`<input type="checkbox" data-w="${r.id}" ${r.enabled?"checked":""}>`],["run","",r=>`<div class="tools"><button class="btn sm" data-run="${r.id}">Jalankan</button><button class="btn bad sm" data-del="${r.id}">Hapus</button></div>`]],{filters:[["kind","Jenis",["prompt","company"]]]});
+  $("#wt").onclick=async e=>{const t=e.target;try{if(t.dataset.w)await api("/workflows/"+t.dataset.w,"PATCH",{enabled:t.checked});
+    if(t.dataset.run){await api(`/workflows/${t.dataset.run}/run`,"POST",{});toast("Dijalankan; hasilnya muncul di Ringkasan.")}
+    if(t.dataset.del&&confirm(`Hapus jadwal #${t.dataset.del}?`)){await papi("/jobs/delete",{id:+t.dataset.del});go("automations")}}catch(x){fail(x)}};
+  $("#wf").onsubmit=async e=>{e.preventDefault();try{const r=await api("/workflows","POST",{schedule:$("#ws").value,prompt:$("#wp").value,allow_actions:$("#wa").checked,allow_shell:$("#wsh").checked});toast(r.info);go("automations")}catch(x){fail(x)}}},
+async agents(){const s=await papi("/status");
+  if(!s.company){$("#content").innerHTML=`<div class="card"><h3>Mode perusahaan mati</h3><p class="hint">Mode perusahaan menjalankan CEO dan divisi (mis. marketing, CS) yang bekerja dalam siklus. Menyalakannya mengubah <code>ARVE_COMPANY=1</code> lalu me-restart agent.</p><button class="btn pri" id="con">Nyalakan mode perusahaan</button></div>`;
+    $("#con").onclick=async()=>{try{await papi("/env",{key:"ARVE_COMPANY",value:"1"});await papi("/restart",{});toast("Restart… muat ulang halaman dalam ±15 detik.")}catch(x){fail(x)}};return}
+  tabs($("#content"),[["div","Divisi"],["profile","Profil perusahaan"],["cycle","Siklus & jadwal"],["cfg","Setelan & izin otomatis"]],async(k,el)=>{el.innerHTML='<div class="empty">Memuat…</div>';
+   try{const c=await papi("/company");
+    if(k==="div"){const a=await api("/agents");
+      el.innerHTML=`<form id="nf" class="card tools"><input id="nn" placeholder="nama divisi baru, mis. cs" required><input id="nt" placeholder="Judul, mis. Divisi Customer Service" style="flex:1"><button class="btn pri">Tambah divisi</button></form>
+      <div class="split" style="margin-top:16px"><div class="card" id="at"></div><div class="detail" id="ad"><span class="ph">Pilih divisi.</span></div></div>`;
+      $("#nf").onsubmit=async e=>{e.preventDefault();const n=$("#nn").value.trim();try{await papi("/company/role",{name:n,text:`---\ntitle: ${$("#nt").value.trim()||"Divisi "+n}\nmodel:\nskills:\n---\n\n## Tugas\n- `});toast("Divisi ditambahkan");go("agents")}catch(x){fail(x)}};
+      const un=Object.fromEntries(c.roles.map(r=>[r.name,r.unfilled]));
+      table($("#at"),a.items,[["id","Divisi"],["title","Nama"],["model","Model",r=>esc(r.model||"utama")],["u","",r=>un[r.id]?'<span class="pill s-pending">belum diisi</span>':""]],{onRow:async r=>{try{const d=await api("/agents/"+encodeURIComponent(r.id));
+        $("#ad").innerHTML=`<div class="row"><h3 style="margin:0">${esc(d.title)}</h3><div class="tools"><button class="btn pri sm" id="asv">Simpan</button>${r.id!=="ceo"?'<button class="btn bad sm" id="adl">Hapus</button>':""}</div></div><textarea id="atx" class="code" spellcheck="false" style="margin-top:12px">${esc(d.text)}</textarea>`;
+        $("#asv").onclick=async()=>{try{await api("/agents/"+encodeURIComponent(r.id),"PATCH",{text:$("#atx").value});toast("Tersimpan")}catch(x){fail(x)}};
+        if($("#adl"))$("#adl").onclick=async()=>{if(!confirm(`Hapus divisi ${r.id}?`))return;try{await papi("/company/role/delete",{name:r.id});go("agents")}catch(x){fail(x)}}}catch(x){fail(x)}}})}
+    if(k==="profile")editor(el,{title:"Profil perusahaan",hint:"Dibaca CEO dan semua divisi: bisnis, produk, target, gaya bahasa.",text:c.profile,save:t=>papi("/company/profile",{text:t})});
+    if(k==="cycle"){el.innerHTML=`<div class="card"><h3>Status</h3><pre>${esc(c.status)}</pre></div>
+      <div class="card"><h3>Jalankan siklus sekarang</h3><p class="hint">CEO membagi pekerjaan ke divisi. Laporan muncul di Ringkasan (dan Telegram).</p><div class="tools"><input id="ci" placeholder="Instruksi tambahan (opsional)" style="flex:1"><button class="btn pri" id="crun">Jalankan</button></div></div>
+      <div class="card"><h3>Jadwal siklus</h3><div class="feed">${c.schedule.map(j=>`<div>#${j.id} <b>${esc(j.schedule)}</b> · ${j.enabled?'<span class="s-ok">aktif</span>':'<span class="k">mati</span>'} · berikutnya ${esc(j.next)}</div>`).join("")||'<div class="k">Belum dijadwalkan.</div>'}</div>
+      <div class="tools" style="margin-top:12px"><input id="csc" placeholder="mis. daily 08:00" size="18"><button class="btn pri" id="cset">Atur jadwal</button><button class="btn bad" id="cstop">Hentikan jadwal</button></div></div>`;
+      $("#crun").onclick=async()=>{try{toast((await papi("/company/run",{instruction:$("#ci").value})).info)}catch(x){fail(x)}};
+      $("#cset").onclick=async()=>{if(!$("#csc").value.trim())return toast("Isi jadwal dulu",1);try{toast((await papi("/company/schedule",{schedule:$("#csc").value.trim()})).info);go("agents")}catch(x){fail(x)}};
+      $("#cstop").onclick=async()=>{try{toast((await papi("/company/schedule",{schedule:""})).info);go("agents")}catch(x){fail(x)}}}
+    if(k==="cfg")editor(el,{title:"settings.json",hint:"Setelan mode perusahaan, termasuk izin otomatis per divisi. Harus JSON valid.",text:c.settings,save:t=>papi("/company/settings",{text:t})});
+   }catch(x){el.innerHTML=`<div class="empty s-failed">${esc(x.message)}</div>`}})},
+async model(){
+  $("#content").innerHTML=`<div class="card"><h3>Model aktif</h3><p class="hint" id="cur">…</p>
+  <div class="tools"><select id="mp" title="Provider"></select><input id="mq" class="q" placeholder="Cari model…" style="flex:1"><input id="mm" placeholder="atau ketik ID model" size="26"><button class="btn pri" id="msv">Pakai model ini</button></div>
+  <p class="k" id="merr"></p><div class="list" id="ml" style="max-height:55vh;overflow:auto;margin-top:8px"></div></div>`;
+  let data=null;
+  const draw=()=>{const q=$("#mq").value.toLowerCase();const ms=data.models.filter(m=>m.toLowerCase().includes(q)).slice(0,200);
+    $("#ml").innerHTML=ms.map(m=>`<div class="li ${m===data.current?"on":""}" data-m="${esc(m)}"><span>${esc(m)}</span>${m===data.current?'<span class="pill s-ok">aktif</span>':""}</div>`).join("")||'<div class="empty">Tidak ada model.</div>';
+    $("#ml").querySelectorAll(".li").forEach(d=>d.onclick=()=>{$("#mm").value=d.dataset.m})};
+  const load=async()=>{data=await papi("/models");$("#cur").innerHTML=`<b>${esc(data.provider)}</b> / ${esc(data.current)} <span class="k">· ganti provider di kiri, lalu pilih model</span>`;
+    $("#mp").innerHTML=data.providers.map(p=>`<option ${p===data.provider?"selected":""}>${esc(p)}</option>`).join("");$("#merr").textContent=data.error||"";draw()};
+  $("#mq").oninput=draw;
+  $("#msv").onclick=async()=>{const prov=$("#mp").value,m=$("#mm").value.trim();if(!m&&prov===data.provider)return toast("Pilih model dulu",1);
+    try{const r=await papi("/model",{provider:prov,model:m});toast("Model sekarang "+r.model);ST.model=r.model;chip();$("#mm").value="";await load()}catch(x){fail(x)}};
+  await load()},
+async skills(){const s=await papi("/skills");
+  $("#content").innerHTML=`<form id="sf" class="card tools"><input id="sn" placeholder="nama skill baru, mis. tulis-caption" required size="30"><button class="btn pri">Buat skill</button><span class="k">Disimpan di ~/.arve/skills/NAMA/SKILL.md</span></form>
+  <div class="split" style="margin-top:16px"><div class="card" id="st"></div><div class="detail" id="sd" style="white-space:normal"><span class="ph">Pilih skill.</span></div></div>`;
+  const open=(name,text,own)=>{$("#sd").innerHTML=`<div class="row"><h3 style="margin:0">${esc(name)}</h3><div class="tools"><button class="btn pri sm" id="ssv">Simpan</button>${own?'<button class="btn bad sm" id="sdl">Hapus</button>':""}</div></div><textarea id="stx" class="code" spellcheck="false" style="margin-top:12px">${esc(text)}</textarea>`;
+    $("#ssv").onclick=async()=>{try{await papi("/skill",{name,text:$("#stx").value});toast("Tersimpan");go("skills")}catch(x){fail(x)}};
+    if($("#sdl"))$("#sdl").onclick=async()=>{if(!confirm(`Hapus skill ${name}?`))return;try{await papi("/skill/delete",{name});go("skills")}catch(x){fail(x)}}};
+  $("#sf").onsubmit=e=>{e.preventDefault();const n=$("#sn").value.trim();open(n,`---\nname: ${n}\ndescription: Kapan skill ini dipakai.\n---\n\nLangkah-langkah:\n1. `,false)};
+  table($("#st"),s.skills,[["name","Skill"],["desc","Keterangan",r=>esc((r.desc||"").slice(0,140))]],{onRow:r=>open(r.name,r.text,r.file.includes("/.arve/skills/"))})},
+async rules(){
+  tabs($("#content"),[["rules","AGENTS.md global"],["memory","Memori agent"],["mcp","mcp.json"]],async(k,el)=>{el.innerHTML='<div class="empty">Memuat…</div>';
+    try{const f=await papi("/file?which="+k);
+      const H={rules:"Aturan yang selalu dibaca agent di semua proyek.",memory:"Catatan yang diingat agent antar sesi. Boleh dirapikan atau dihapus.",mcp:"Daftar server MCP (JSON). Lebih mudah lewat menu Koneksi; simpan lalu muat ulang MCP."};
+      editor(el,{title:{rules:"AGENTS.md",memory:"Memori",mcp:"mcp.json"}[k],hint:H[k],text:f.text,save:t=>papi("/file",{which:k,text:t}),extra:k==="mcp"?'<button class="btn" id="mrl">Muat ulang MCP</button>':""});
+      if($("#mrl"))$("#mrl").onclick=async()=>{try{toast((await papi("/mcp/reload",{})).info)}catch(x){fail(x)}}}
+    catch(x){el.innerHTML=`<div class="empty s-failed">${esc(x.message)}</div>`}})},
 async integrations(){const [c,t]=await Promise.all([api("/connections"),api("/connections/templates")]);
-  $("#content").innerHTML=`<p class="k">Koneksi berjalan di server. Mulai kosong; tambah sendiri server MCP (mis. GitHub) atau laporan ARVEPoS/ARVEMART. Aksi yang mengubah sesuatu tetap minta izin.</p>
+  $("#content").innerHTML=`<div class="card"><h3>Tambah koneksi</h3><p class="hint">Koneksi berjalan di server. Mulai kosong; tambah sendiri server MCP (mis. GitHub) atau laporan ARVEPoS/ARVEMART. Aksi yang mengubah sesuatu tetap minta izin.</p>
   <form id="cfm" class="tools"><select id="ct">${t.items.map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")}</select>
-  <input id="cn" placeholder="nama (huruf kecil)" size="12"><input id="cu" placeholder="URL" size="34"><input id="ck" type="password" placeholder="token" size="18" autocomplete="off">
-  <button class="btn pri">Tambah</button></form><p class="k" id="ch"></p><div id="it"></div><div class="detail" id="ir" style="margin-top:12px" hidden></div>`;
+  <input id="cn" placeholder="nama (huruf kecil)" size="14"><input id="cu" placeholder="URL" style="flex:1;min-width:220px"><input id="ck" type="password" placeholder="token" size="20" autocomplete="off">
+  <button class="btn pri">Tambah</button></form><p class="k" id="ch"></p></div><div class="card" id="it"></div><div class="detail" id="ir" style="margin-top:16px;position:static" hidden></div>`;
   const tp=()=>t.items.find(x=>x.id===$("#ct").value),fill=()=>{const x=tp();$("#cu").value=x.url||"";$("#cn").value=x.type==="report"?x.id:(x.id==="mcp"?"":x.id);
     $("#cn").disabled=x.type==="report";$("#ck").placeholder=x.token_hint||"token";$("#ch").textContent=x.help||""};$("#ct").onchange=fill;fill();
   $("#cfm").onsubmit=async e=>{e.preventDefault();const x=tp();
     try{const r=await api("/connections","POST",{type:x.type,name:$("#cn").value,source:x.id,url:$("#cu").value,token:$("#ck").value,title:x.type==="mcp"&&x.id!=="mcp"?x.title:""});
-      toast(r.info);go("integrations")}catch(err){toast(err.message)}};
+      toast(r.info);go("integrations")}catch(err){fail(err)}};
   table($("#it"),c.items,[["title","Koneksi"],["type","Jenis",r=>r.type==="mcp"?"MCP":"Laporan"],
     ["status","Status",r=>r.status==="ok"?'<span class="s-ok">tersambung</span>':r.status==="off"?'<span class="k">mati</span>':`<span class="s-failed">${esc(r.error||"gagal")}</span>`],
-    ["tools","Tool",r=>r.type==="mcp"?`${r.tools}${r.tools_off?` (${r.tools_off} mati)`:""}`:Object.entries(r.reports).map(([x,d])=>`<button class="btn" data-s="${esc(r.id)}" data-r="${esc(x)}">${esc(d)}</button>`).join(" ")],
-    ["id","Aksi",r=>(r.type==="mcp"?`<button class="btn" data-tl="${esc(r.id)}">Atur tool</button> <button class="btn" data-on="${esc(r.id)}" data-v="${r.enabled?0:1}">${r.enabled?"Matikan":"Nyalakan"}</button> `:"")+`<button class="btn bad" data-rm="${esc(r.id)}">Hapus</button>`]],{per:20});
+    ["tools","Tool",r=>r.type==="mcp"?`${r.tools}${r.tools_off?` (${r.tools_off} mati)`:""}`:Object.entries(r.reports).map(([x,d])=>`<button class="btn sm" data-s="${esc(r.id)}" data-r="${esc(x)}">${esc(d)}</button>`).join(" ")],
+    ["id","Aksi",r=>`<div class="tools">`+(r.type==="mcp"?`<button class="btn sm" data-tl="${esc(r.id)}">Atur tool</button><button class="btn sm" data-on="${esc(r.id)}" data-v="${r.enabled?0:1}">${r.enabled?"Matikan":"Nyalakan"}</button>`:"")+`<button class="btn bad sm" data-rm="${esc(r.id)}">Hapus</button></div>`]],{per:20});
   $("#it").onclick=async e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
     try{if(d.r){$("#ir").hidden=false;$("#ir").textContent="Memuat…";$("#ir").textContent=JSON.stringify(await api(`/reports/${d.s}/${d.r}`),null,2);return}
       if(d.rm){if(confirm(`Hapus koneksi ${d.rm}? Token-nya ikut dihapus dari server.`)){await api(`/connections/${d.rm}`,"DELETE");go("integrations")}return}
       if(d.on){await api(`/connections/${d.on}`,"PATCH",{enabled:d.v==="1"});go("integrations");return}
       if(d.tl){const r=await api(`/connections/${d.tl}/tools`);$("#ir").hidden=false;
         $("#ir").innerHTML=`<b>Tool ${esc(d.tl)}</b> <span class="k">(baca = tanpa izin; ubah = selalu minta izin)</span><br>`+(r.items.length?r.items.map(x=>`<label style="display:block;margin:4px 0"><input type="checkbox" data-c="${esc(d.tl)}" data-t="${esc(x.name)}" ${x.enabled?"checked":""}> ${esc(x.name)} <span class="k">${x.readonly?"baca":"ubah"} · ${esc(x.description).slice(0,120)}</span></label>`).join(""):'<span class="k">Belum ada tool (koneksi mati atau gagal).</span>');
-        $("#ir").onchange=async ev=>{const cb=ev.target;try{await api(`/connections/${cb.dataset.c}/tools`,"PATCH",{tool:cb.dataset.t,enabled:cb.checked})}catch(err){toast(err.message);cb.checked=!cb.checked}}}}
-    catch(err){toast(err.message)}}},
+        $("#ir").onchange=async ev=>{const cb=ev.target;try{await api(`/connections/${cb.dataset.c}/tools`,"PATCH",{tool:cb.dataset.t,enabled:cb.checked})}catch(err){fail(err);cb.checked=!cb.checked}}}}
+    catch(err){fail(err)}}},
+async usage(){const [s,h]=await Promise.all([api("/usage/summary"),api("/usage/history?days=60")]);
+  $("#content").innerHTML=`<div class="grid"><div class="card stat"><div class="k">Hari ini</div><div class="v">${num(s.today_total)}</div><div class="f">batas ${s.limits.daily_tokens?num(s.limits.daily_tokens):"tanpa batas"}</div></div>
+  <div class="card stat"><div class="k">Bulan ini</div><div class="v">${num(s.month_total)}</div><div class="f">batas ${s.limits.monthly_tokens?num(s.limits.monthly_tokens):"tanpa batas"}</div></div>
+  <div class="card stat"><div class="k">Panggilan bulan ini</div><div class="v">${num(s.month.calls)}</div></div></div>
+  <div class="card"><h3>60 hari terakhir</h3>${bars(h.items)}</div><div class="card"><h3>Per model</h3><div id="um"></div></div>`;
+  table($("#um"),s.by_model||[],[["model","Model"],["provider","Provider"],["tokens_in","Masuk",r=>num(r.tokens_in)],["tokens_out","Keluar",r=>num(r.tokens_out)],["calls","Panggilan",r=>num(r.calls)]])},
+async logs(){const l=await papi("/logs");const jobs=Object.keys(l.jobs);
+  tabs($("#content"),[["act","Aktivitas"],["co","Perusahaan"],["jobs","Log jadwal"],["use","Pemakaian token"]],(k,el)=>{
+    if(k==="act")el.innerHTML=`<div class="card"><div class="feed">${l.activity.map(a=>`<div>${esc(a)}</div>`).join("")||'<div class="empty">Belum ada aktivitas.</div>'}</div></div>`;
+    if(k==="co")el.innerHTML=`<div class="card"><pre>${esc(l.company||"Belum ada log perusahaan.")}</pre></div>`;
+    if(k==="use")el.innerHTML=`<div class="card"><pre>${esc(l.usage)}</pre></div>`;
+    if(k==="jobs"){el.innerHTML=jobs.length?`<div class="card"><select id="jl">${jobs.map(j=>`<option>${esc(j)}</option>`).join("")}</select><pre id="jp" style="margin-top:12px"></pre></div>`:'<div class="card empty">Belum ada log jadwal.</div>';
+      if(jobs.length){const sh=()=>$("#jp").textContent=l.jobs[$("#jl").value]||"(kosong)";$("#jl").onchange=sh;sh()}}})},
 async audit(){const a=await api("/audit?limit=500");
-  $("#content").innerHTML='<div id="lt"></div>';
+  $("#content").innerHTML='<div class="card" id="lt"></div>';
   table($("#lt"),a.items,[["ts","Waktu",r=>fmt(r.ts)],["actor","Oleh"],["action","Aksi"],["target","Target"],["detail","Detail",r=>esc(JSON.stringify(r.detail)).slice(0,200)]],
    {filters:[["action","Aksi",[...new Set(a.items.map(x=>x.action))]]],per:25})},
-async settings(){const s=await api("/settings"),t=await api("/auth/tokens");
-  $("#content").innerHTML=`<div class="card"><div class="k">Model</div><div>${esc(s.provider)} / ${esc(s.model)} · mode izin ${esc(s.approval_mode)}</div>
-  <div class="k" style="margin-top:8px">Routing</div><div>${Object.entries(s.routing.workloads).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join(" · ")}</div></div>
-  <form id="sf" class="card" style="margin-top:12px">${Object.entries(s.editable).map(([k,v])=>`<label class="k">${esc(k)}</label><br><input name="${esc(k)}" value="${esc(v)}" style="width:100%;margin-bottom:8px">`).join("")}<button class="btn pri">Simpan</button></form>
-  <div class="card" style="margin-top:12px"><div class="k">Perangkat yang login (token API)</div><div id="tk"></div></div>`;
-  $("#sf").onsubmit=async e=>{e.preventDefault();const b={};new FormData($("#sf")).forEach((v,k)=>{if(v!==s.editable[k])b[k]=v});if(!Object.keys(b).length)return toast("Tidak ada yang berubah");await api("/settings","PATCH",b).then(()=>toast("Tersimpan")).catch(x=>toast(x.message))};
-  table($("#tk"),t.items,[["label","Perangkat"],["created_ts","Dibuat",r=>fmt(r.created_ts)],["last_used_ts","Terakhir",r=>fmt(r.last_used_ts)],["x","",r=>`<button class="btn" data-t="${r.id}">Cabut</button>`]]);
-  $("#tk").onclick=async e=>{if(e.target.dataset.t){await api("/auth/tokens/"+e.target.dataset.t,"DELETE").catch(x=>toast(x.message));go("settings")}}}};
-async function emer(){try{const e=await api("/emergency");$("#emer").hidden=!e.active;$("#emer").textContent=e.active?`EMERGENCY STOP AKTIF${e.state.reason?": "+e.state.reason:""}`:"";
-  $("#stopbtn").textContent=e.active?"Lanjutkan agent":"Emergency stop";$("#stopbtn").className="btn "+(e.active?"pri":"bad");$("#stopbtn").dataset.on=e.active?"1":""}catch(x){}}
+async settings(){const [s,t,e,p]=await Promise.all([api("/settings"),api("/auth/tokens"),papi("/env"),papi("/status")]);
+  $("#content").innerHTML=`<div class="grid">
+  <div class="card"><h3>Izin tulis file</h3><p class="hint">Selama 10 menit agent boleh menulis file tanpa bertanya. Shell tetap ditanya.</p><button class="btn ${p.grant?"bad":"pri"}" id="gr">${p.grant?"Cabut izin (aktif)":"Beri izin 10 menit"}</button></div>
+  <div class="card"><h3>Mode perusahaan</h3><p class="hint">CEO + divisi. Mengubah ARVE_COMPANY lalu restart.</p><button class="btn" id="cm">${p.company?"Matikan mode perusahaan":"Nyalakan mode perusahaan"}</button></div>
+  <div class="card"><h3>Restart agent</h3><p class="hint">Perlu setelah mengubah .env. Hidup lagi dalam ±10 detik.</p><button class="btn bad" id="rs">Restart</button></div></div>
+  <div class="card"><h3>Model & routing</h3><p class="hint">${esc(s.provider)} / ${esc(s.model)} · mode izin ${esc(s.approval_mode)}. Ganti di menu Model.</p><div class="k">${Object.entries(s.routing.workloads).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join(" · ")}</div></div>
+  <form id="sf" class="card"><h3>Setelan langsung berlaku</h3><p class="hint">Tidak perlu restart.</p><div class="grid">${Object.entries(s.editable).map(([k,v])=>`<div><label class="k">${esc(k)}</label><input name="${esc(k)}" value="${esc(v)}" style="width:100%;margin-top:4px"></div>`).join("")}</div><br><button class="btn pri">Simpan</button></form>
+  <div class="card"><h3>File .env</h3><p class="hint">${esc(e.file)} · nilai rahasia disamarkan dan tidak pernah dikirim ke browser. Perubahan berlaku setelah Restart.</p><div id="ev"></div></div>
+  <div class="card"><h3>Perangkat yang login</h3><p class="hint">Token API aplikasi Android dan klien lain.</p><div id="tk"></div></div>`;
+  $("#gr").onclick=async()=>{try{toast((await papi("/grant",{on:!p.grant})).info);go("settings")}catch(x){fail(x)}};
+  $("#cm").onclick=async()=>{if(!confirm("Ubah mode perusahaan dan restart agent?"))return;try{await papi("/env",{key:"ARVE_COMPANY",value:p.company?"0":"1"});await papi("/restart",{});toast("Restart… muat ulang halaman dalam ±15 detik.")}catch(x){fail(x)}};
+  $("#rs").onclick=async()=>{if(!confirm("Restart agent sekarang?"))return;try{toast((await papi("/restart",{})).info)}catch(x){fail(x)}};
+  $("#sf").onsubmit=async ev=>{ev.preventDefault();const b={};new FormData($("#sf")).forEach((v,k)=>{if(v!==s.editable[k])b[k]=v});if(!Object.keys(b).length)return toast("Tidak ada yang berubah");try{await api("/settings","PATCH",b);toast("Tersimpan")}catch(x){fail(x)}};
+  table($("#ev"),e.env,[["key","Kunci",r=>`<code>${esc(r.key)}</code>`],["value","Nilai",r=>r.set?esc(r.value):'<span class="k">kosong</span>'],["x","",r=>`<button class="btn sm" data-k="${esc(r.key)}" data-s="${r.secret?1:""}">Ubah</button>`]],{per:20});
+  $("#ev").onclick=async ev=>{const k=ev.target.dataset.k;if(!k)return;const v=prompt(`Nilai baru untuk ${k}`+(ev.target.dataset.s?" (rahasia; kosongkan untuk menghapus)":""),"");if(v===null)return;
+    try{toast((await papi("/env",{key:k,value:v})).info);go("settings")}catch(x){fail(x)}};
+  table($("#tk"),t.items,[["label","Perangkat"],["created_ts","Dibuat",r=>fmt(r.created_ts)],["last_used_ts","Terakhir",r=>fmt(r.last_used_ts)],["x","",r=>`<button class="btn bad sm" data-t="${r.id}">Cabut</button>`]],{search:false});
+  $("#tk").onclick=async ev=>{if(ev.target.dataset.t){try{await api("/auth/tokens/"+ev.target.dataset.t,"DELETE")}catch(x){fail(x)}go("settings")}}}};
+function chip(){$("#mchip").innerHTML=ST.model?`<span class="dot ${ST.emer?"bad":""}"></span>${esc(ST.model)}`:""}
+async function emer(){try{const e=await api("/emergency");ST.emer=e.active;$("#emer").hidden=!e.active;$("#emer").textContent=e.active?`EMERGENCY STOP AKTIF${e.state.reason?": "+e.state.reason:""}`:"";
+  $("#stopbtn").textContent=e.active?"Lanjutkan agent":"Emergency stop";$("#stopbtn").className="btn "+(e.active?"pri":"bad");$("#stopbtn").dataset.on=e.active?"1":"";chip()}catch(x){}}
+async function head(){try{const s=await api("/dashboard/summary");ST.model=s.model;ST.version=s.version;ST.approvals=s.approvals_pending;chip();nav()}catch(x){}}
 $("#stopbtn").onclick=async()=>{const on=!$("#stopbtn").dataset.on;let reason="";if(on){reason=prompt("Alasan emergency stop (boleh kosong):");if(reason===null)return}
-  await api("/emergency","POST",{active:on,reason}).catch(x=>toast(x.message));emer()};
+  try{await api("/emergency","POST",{active:on,reason})}catch(x){fail(x)}emer()};
 $("#out").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"X-Arve":"1"}});showLogin()};
 $("#menu").onclick=()=>$("#nav").classList.toggle("open");
 function showLogin(){$("#app").hidden=true;$("#login").hidden=false;clearInterval(timer)}
+$("#lg1").innerHTML=LOGO(38);
 $("#lf").onsubmit=async e=>{e.preventDefault();const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json","X-Arve":"1"},body:JSON.stringify({password:$("#pw").value})});
-  if(r.ok){$("#pw").value="";start()}else $("#lerr").textContent=(await r.json().catch(()=>({}))).error||"Gagal masuk"};
-async function start(){try{await api("/me")}catch(e){return}$("#login").hidden=true;$("#app").hidden=false;emer();setInterval(emer,20000);
-  go(PAGES.some(p=>p[0]===location.hash.slice(1))?location.hash.slice(1):"overview")}
+  if(r.ok){$("#pw").value="";$("#lerr").textContent="";start()}else $("#lerr").textContent=(await r.json().catch(()=>({}))).error||"Gagal masuk"};
+let started=false;
+async function start(){try{await api("/me")}catch(e){return}$("#login").hidden=true;$("#app").hidden=false;
+  if(!started){started=true;setInterval(emer,20000);setInterval(head,30000)}emer();head();go(location.hash.slice(1)||"overview")}
 start();
 </script></body></html>"""

@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -4161,7 +4161,7 @@ TG_DELIVER = None                    # diisi oleh mode Telegram
 NOTICES = collections.deque(maxlen=60)
 ACTIVITY = collections.deque(maxlen=300)
 STARTED = time.time()
-PANEL = {"log": [], "busy": False, "confirm": None, "msgs": None, "ceo_msgs": None, "mode": "agent"}
+PANEL = {"busy": False}
 
 def activity(text):
     ACTIVITY.append(f"{dt.datetime.now().strftime('%m-%d %H:%M:%S')} {text[:300]}")
@@ -4176,58 +4176,6 @@ def panel_deliver(chat, text):
             TG_DELIVER(chat, text)
         except Exception as e:
             print(red(f"  gagal kirim Telegram: {e}"))
-
-class WebUI:
-    """UI untuk chat di panel: progres ke transkrip, izin lewat tombol di browser."""
-    def busy(self): pass
-    def say(self, text): PANEL["log"].append({"r": "agent", "t": text.strip()})
-    def tool(self, name, args, result):
-        a = args if len(args) < 300 else args[:297] + "..."
-        PANEL["log"].append({"r": "tool", "t": f"{name} {a}\n→ {(result.splitlines() or [''])[0][:200]}"})
-        activity(f"🔧 {name}")
-    def info(self, text): PANEL["log"].append({"r": "info", "t": text})
-    def confirm(self, what):
-        c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None,
-             "file": (CURRENT_CALL or ("",))[0] in GRANT_TOOLS}
-        PANEL["confirm"] = c
-        answered = c["ev"].wait(approval_timeout())
-        PANEL["confirm"] = None
-        if not answered:
-            PANEL["log"].append({"r": "info", "t": "⏱ Tidak dijawab 15 menit, dianggap ditolak."})
-            return False
-        if c["ok"] == "a":
-            if c["file"]:
-                grant_files()
-            else:
-                c["ok"] = "y"
-        PANEL["log"].append({"r": "info", "t": f"{'✅ diizinkan' if c['ok'] in ('y', 'a') else '❌ ditolak'}: {what[:120]}"})
-        return c["ok"] in ("y", "a")
-
-def _panel_chat(llm, text, mode):
-    global UI
-    with AGENT_LOCK:
-        PANEL["busy"] = True
-        saved = UI
-        UI = WebUI()
-        try:
-            if mode == "ceo":
-                if PANEL["ceo_msgs"] is None:
-                    PANEL["ceo_msgs"] = [{"role": "system", "content": ""}]
-                run_ceo(llm, text, UI, PANEL["ceo_msgs"])
-            else:
-                if PANEL["msgs"] is None:
-                    PANEL["msgs"] = [{"role": "system", "content": ""}]
-                mark = len(PANEL["msgs"])
-                try:
-                    turn(llm, PANEL["msgs"], text)
-                except Exception:
-                    del PANEL["msgs"][mark:]
-                    raise
-        except Exception as e:
-            PANEL["log"].append({"r": "info", "t": f"⚠️ {e}"})
-        finally:
-            UI = saved
-            PANEL["busy"] = False
 
 # ---- chat lewat API v1 (spesifikasi 10): pesan → tugas → event SSE ----
 class TaskStream:
@@ -5067,36 +5015,6 @@ def panel_api(llm, method, path, q, body):
                      "sandbox": sandbox_ok(), "latest": check_update(timeout=3),
                      "notices": list(NOTICES)[-15:][::-1], "company": company_on(),
                      "unfilled": (co_init() or co_unfilled()) if company_on() else []}
-    # ---- chat
-    if path == "/api/chat" and method == "GET":
-        c = PANEL["confirm"]
-        return 200, {"log": PANEL["log"][-200:], "busy": PANEL["busy"], "mode": PANEL["mode"],
-                     "confirm": {"id": c["id"], "what": c["what"], "file": c["file"]} if c else None}
-    if path == "/api/chat" and method == "POST":
-        text = (g("text") or "").strip()
-        if not text:
-            return 400, {"error": "pesan kosong"}
-        if PANEL["busy"]:
-            return 409, {"error": "agent masih bekerja"}
-        PANEL["mode"] = "ceo" if g("mode") == "ceo" else "agent"
-        PANEL["log"].append({"r": "user", "t": (f"[CEO] " if PANEL["mode"] == "ceo" else "") + text})
-        activity(f"💬 panel: {text[:80]}")
-        PANEL["busy"] = True
-        threading.Thread(target=_panel_chat, args=(llm, text, PANEL["mode"]), daemon=True).start()
-        return 200, {"ok": True}
-    if path == "/api/chat/confirm":
-        c = PANEL["confirm"]
-        if not c or c["id"] != g("id"):
-            return 404, {"error": "permintaan izin sudah tidak berlaku"}
-        c["ok"] = g("ok") if g("ok") in ("y", "n", "a") else "n"
-        c["ev"].set()
-        return 200, {"ok": True}
-    if path == "/api/chat/reset":
-        if PANEL["busy"]:
-            return 409, {"error": "agent masih bekerja"}
-        PANEL.update(log=[], msgs=None, ceo_msgs=None)
-        ENABLED_MCP.clear()
-        return 200, {"ok": True}
     if path == "/api/update" and method == "POST":
         try:
             return 200, {"ok": True, "message": request_update()}
@@ -5502,8 +5420,8 @@ def start_panel(llm):
             u = urlparse(self.path)
             if u.path.startswith("/api/v1/"):
                 return self._v1("GET")
-            if u.path in ("/", "/index.html"):
-                return self._send(200, PANEL_HTML, "text/html")
+            if u.path in ("/", "/index.html"):          # panel lama sudah digabung ke /dashboard
+                return self._send(302, b"", "text/html", {"Location": "/dashboard"})
             if u.path in ("/dashboard", "/dashboard/"):
                 return self._send(200, DASHBOARD_HTML, "text/html")
             if not self._authed():
@@ -5552,7 +5470,7 @@ def start_panel(llm):
                 code, obj = panel_api(llm, "POST", u.path, {}, body)
             except Exception as e:
                 body, code, obj = {}, 500, {"error": f"{type(e).__name__}: {e}"}
-            if code < 400 and not u.path.startswith("/api/chat"):
+            if code < 400:
                 panel_audit(u.path, body, f"panel:{ip}")
             self._send(code, obj)
 
@@ -5570,7 +5488,6 @@ def start_panel(llm):
     activity("panel menyala")
     return srv
 
-from arve.panel_html import PANEL_HTML  # noqa: E402
 from arve.dashboard_html import DASHBOARD_HTML  # noqa: E402
 
 def load_env():
