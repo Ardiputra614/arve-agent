@@ -435,7 +435,10 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 ```
 - Integrasi langsung tersambung tanpa restart.
 - Di Telegram, pesan berisi key **otomatis dihapus** dari chat.
-- Bisa juga lewat dashboard → Setelan.
+- Bisa juga lewat dashboard → **Koneksi** → Tambah koneksi → **Buffer**: cukup tempel API key. Alamatnya otomatis https://mcp.buffer.com/mcp; alamat Buffer lama seperti `api.buffer.com` juga diarahkan ke sana.
+- Key yang ditolak Buffer (HTTP 401/403) tidak disimpan. HTTP 404 berarti alamat server MCP salah.
+- Kalau key diisi lewat `arve config` atau editor `.env` di dashboard (`BUFFER_API_KEY=…`), jalankan `arve restart` agar terpakai. Key yang salah tampil sebagai `HTTP 401 (API key salah atau kedaluwarsa)` di status integrasi (`/mcp`).
+- Integrasi yang diaktifkan di satu chat hanya aktif di chat itu, jadi tidak menambah token di chat lain.
 - Kalau belum diaktifkan, skill marketing tetap jalan dan hanya membuat draf untuk kamu posting manual.
 - **Server MCP lain — satu perintah** (Telegram/terminal, atau `arve mcp …` di server):
   ```
@@ -492,7 +495,10 @@ Lihat `/mcp` untuk memastikan status "tersambung".
 ## 10. Hemat token
 
 Sudah otomatis:
-- Tool Buffer, Composio, dan tool perusahaan hanya dikirim ke AI saat dibutuhkan.
+- Tool Buffer, Composio, dan tool perusahaan hanya dikirim ke AI saat dibutuhkan, dan hanya di chat yang memakainya.
+- Tool yang jarang dipakai (`schedule_task`, `list_tasks`, `delete_task`, `generate_image`, `view_image`, `save_skill`, `documents`) hanya dikirim bila pesan menyebut kebutuhannya (mis. "jadwalkan", "poster", "lampiran"). Kalau perlu di luar itu, agent memanggil `use_tools`.
+- Skill hanya dikirim nama dan deskripsinya; isi lengkap dimuat lewat `load_skill` saat dipakai.
+- Prompt dasar dibuat pendek. Chat baru "halo" sekitar 1.400 token masuk (versi 2.3.x sekitar 2.300).
 - Hasil tool dari giliran lama dipangkas.
 - File besar dibaca per 400 baris.
 - Prompt caching aktif.
