@@ -1421,6 +1421,14 @@ class TestPanelJS(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-600:])
 
+    def test_hidden_elements_stay_hidden(self):
+        """Sebelum masuk, kerangka dashboard (#app) tidak boleh ikut tampil di bawah login.
+        Aturan display seperti .app{display:flex} mengalahkan atribut hidden kecuali ada [hidden]{display:none!important}."""
+        css = A.DASHBOARD_HTML.split("<style>")[1].split("</style>")[0]
+        self.assertIn("[hidden]{display:none!important}", css.replace(" ", ""))
+        self.assertIn('<div class="app" id="app" hidden>', A.DASHBOARD_HTML)
+        self.assertIn('<div id="login" hidden>', A.DASHBOARD_HTML)
+
 
 class TestInstaller(unittest.TestCase):
     def test_syntax(self):

@@ -2,6 +2,10 @@
 
 ## Belum dirilis
 
+## 2.3.1
+
+- Perbaikan: sebelum masuk, dashboard sempat menampilkan sidebar dan header kosong di bawah kotak login. Elemen yang disembunyikan sekarang benar-benar tersembunyi.
+
 ## 2.3.0
 
 **Satu dashboard**
