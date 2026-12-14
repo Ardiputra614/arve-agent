@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.3.1"
+VERSION = "2.3.2"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -2089,8 +2089,9 @@ def mcp_status():
     return "\n".join(f"• {n}: " + (f"GAGAL — {c.error}" if c.error else f"{len(c.tools)} tools") for n, c in MCP_CLIENTS.items())
 
 # ---------------------------------------------------------------- koneksi (gaya MCP)
-# Daftar koneksi mulai kosong. Pemilik menambah sendiri: server MCP (GitHub, server lain) atau
-# laporan bisnis baca-saja (ARVEPoS, ARVEMART). Semua koneksi berjalan di server; aplikasi hanya mengatur.
+# Daftar koneksi mulai kosong. Pemilik menambah sendiri server MCP (GitHub, server lain).
+# Laporan ARVEPoS/ARVEMART tidak lagi ditawarkan sebagai pilihan (2.3.2), tapi yang sudah
+# tersambung lewat .env tetap tampil dan bisa dihapus. Semua koneksi berjalan di server.
 CONNECTION_TEMPLATES = [
     {"id": "github", "type": "mcp", "title": "GitHub", "url": "https://api.githubcopilot.com/mcp/",
      "header": "Authorization", "needs_token": True,
@@ -2099,10 +2100,7 @@ CONNECTION_TEMPLATES = [
     {"id": "mcp", "type": "mcp", "title": "Server MCP lain", "url": "", "header": "Authorization",
      "needs_token": False, "token_hint": "Token atau API key (kosongkan bila tidak perlu)",
      "help": "Alamat Streamable HTTP, misalnya https://contoh.com/mcp."},
-] + [{"id": n, "type": "report", "title": sp["title"], "url": "", "needs_token": True,
-      "token_hint": f"Token baca-saja dari {sp['title']}",
-      "help": f"Laporan baca-saja. URL dasar endpoint agent di {sp['title']}, misalnya https://…/api/agent/v1."}
-     for n, sp in BIZ.SOURCES.items()]
+]
 
 def connections_list():
     data = _mcp_file_load()

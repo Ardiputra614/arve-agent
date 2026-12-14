@@ -344,7 +344,7 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Seja
 | Agent | Model | cari & ganti model / provider |
 | | Skill | lihat, edit, buat, hapus skill |
 | | Aturan & Memori | edit `AGENTS.md` global, memori, `mcp.json` (+ muat ulang MCP) |
-| | Koneksi | server MCP dan laporan ARVEPoS/ARVEMART |
+| | Koneksi | GitHub dan server MCP lain |
 | Sistem | Pemakaian | token per hari dan per model |
 | | Log | aktivitas, log perusahaan, log tiap jadwal, pemakaian token |
 | | Audit | catatan semua aksi yang mengubah sesuatu |
