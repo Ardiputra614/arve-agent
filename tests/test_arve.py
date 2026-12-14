@@ -2132,3 +2132,48 @@ class TestChatTaskFixes(unittest.TestCase):
         A.api_v1(None, "DELETE", "/api/v1/audit", {}, {})
         log = A.DB.audit_list(path)
         self.assertEqual([e["action"] for e in log], ["audit.cleared"])
+
+
+class TestLeanTokens(unittest.TestCase):
+    """Hemat token: tool jarang dikirim hanya bila perlu, dan tidak terbawa ke chat lain."""
+    def setUp(self):
+        A.ENABLED_EXTRA.clear(); A.ENABLED_MCP.clear()
+    tearDown = setUp
+
+    def names(self):
+        return {t["function"]["name"] for t in A.tool_schemas()}
+
+    def test_rare_tools_only_when_needed(self):
+        n = self.names()
+        self.assertTrue({"read_file", "edit_file", "use_tools"} <= n)
+        self.assertFalse(set(A.DEFERRED_TOOLS) & n)
+        self.assertIn("schedule_task", A.system_prompt())          # disebut namanya saja
+        A.enable_tools_for("tolong jadwalkan laporan setiap pagi")
+        self.assertIn("schedule_task", self.names())
+        self.assertNotIn("generate_image", self.names())
+        self.assertIn("OK", A.t_use_tools("generate_image, ngawur"))
+        self.assertIn("ngawur", A.t_use_tools("ngawur"))
+        self.assertIn("generate_image", self.names())
+        self.assertNotIn("generate_image", A.system_prompt())
+
+    def test_chat_tools_stay_in_their_chat(self):
+        path, seen = A.db_path(), []
+
+        class L:
+            exclude, model = set(), "x"
+
+            def chat(self, messages):
+                seen.append({t["function"]["name"] for t in A.tool_schemas()})
+                return {"role": "assistant", "content": "ok"}, {}
+
+        def send(cid, text):
+            tid = A.DB.task_add(path, text, "agent", A.DB.PENDING, text, "api", "x")
+            A.DB.task_link(path, tid, cid)
+            A.chat_run(L(), cid, tid, text, "agent", A.TaskStream.open(tid))
+            return seen[-1]
+
+        c1, c2 = A.DB.conv_create(path, "a", "agent"), A.DB.conv_create(path, "b", "agent")
+        self.assertIn("generate_image", send(c1, "buat poster promo"))
+        self.assertNotIn("generate_image", send(c2, "halo"))
+        self.assertIn("generate_image", send(c1, "lanjut"))
+        self.assertFalse(A.ENABLED_EXTRA)                          # keadaan global kembali seperti semula
