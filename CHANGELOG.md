@@ -2,6 +2,19 @@
 
 ## Belum dirilis
 
+## 2.6.0
+
+**Ngobrol selagi tugas berjalan**
+- Pekerjaan panjang dijalankan sebagai tugas latar belakang lewat tool baru `run_in_background`. Chat langsung dijawab dan hasilnya masuk ke chat yang sama saat selesai. Tugas berjalan satu per satu.
+- Pesan yang datang saat agent sibuk dijawab chat samping: satu panggilan model ringan yang hanya membaca ringkasan status tugas, bukan lognya. Chat samping bisa mengantrekan tugas, mengirim arahan ke tugas yang berjalan, dan menghentikannya.
+- Arahan dari chat disisipkan ke tugas sebelum langkah berikutnya.
+- Model routing: chat samping memakai `ARVE_MODEL_ECONOMICAL`, tugas latar belakang `ARVE_MODEL_STRONG` (keduanya bila diset).
+- Token per giliran (perkiraan dari ukuran permintaan, sekitar 4 huruf per token, untuk "gimana progresnya?" dengan riwayat pendek): sebelumnya sekitar 1.500 dan pesan harus menunggu tugas selesai. Kini balasan chat samping sekitar 450, dan giliran chat penuh sekitar 1.600 (naik sekitar 90 karena tool baru, ditambah sekitar 45 per tugas aktif untuk ringkasan).
+- API baru: `GET/POST /api/v1/background`, `POST /api/v1/background/{id}/note`, `POST /api/v1/background/{id}/cancel`. `GET /conversations/{id}` berisi `background`.
+- Dashboard web: daftar tugas latar belakang di atas kolom chat dengan tombol Arahkan dan Hentikan; hasil tugas muncul sendiri.
+- Perbaikan: membatalkan tugas chat yang sedang berjalan lewat API kini benar-benar menghentikannya di langkah berikutnya.
+- Setelan baru: `ARVE_BACKGROUND` (bawaan aktif) dan `ARVE_SIDE_WAIT` (bawaan 2 detik).
+
 ## 2.5.0
 
 **Laporan masuk dari projek**

@@ -509,6 +509,17 @@ Sudah otomatis:
 - Hasil tool dari giliran lama dipangkas.
 - File besar dibaca per 400 baris.
 - Prompt caching aktif.
+- Chat selagi tugas berjalan (aplikasi dan dashboard): pekerjaan panjang dijalankan sebagai tugas latar belakang, dan pesan yang datang saat agent sibuk dijawab chat samping yang hanya membaca ringkasan status tugas. Satu balasan chat samping sekitar 450 token masuk, sedangkan giliran chat penuh sekitar 1.600. Detail di bawah.
+
+### Ngobrol selagi tugas berjalan
+
+Di aplikasi dan dashboard web, chat tidak lagi terkunci selama agent bekerja:
+- Minta pekerjaan panjang (riset, coding beberapa file, laporan), dan agent menjalankannya sebagai **tugas latar belakang** lalu langsung menjawab. Hasilnya masuk ke chat yang sama saat selesai.
+- Selama tugas berjalan kamu tetap bisa bertanya ("gimana progresnya?"), menambah arahan ("fokus ke harga saja"), mengantrekan pekerjaan lain, atau menghentikannya. Bisa juga lewat tombol **Arahkan** dan **Hentikan** di atas kolom chat.
+- Balasan saat agent sibuk memakai model hemat (`ARVE_MODEL_ECONOMICAL`) bila diset, dan hanya membaca ringkasan status tugas, tidak pernah lognya. Tugas latar belakang memakai `ARVE_MODEL_STRONG` bila diset.
+- Tugas latar belakang berjalan satu per satu. Pesan berlampiran tetap menunggu agent utama. Telegram dan terminal tetap seperti biasa.
+- Setelan `.env`: `ARVE_BACKGROUND=0` mematikan fitur ini, `ARVE_SIDE_WAIT` (detik, bawaan 2) lama menunggu agent utama sebelum dijawab chat samping.
+- API: `docs/API_V1.md`, bagian "Tugas latar belakang dan chat samping".
 
 Yang bisa kamu lakukan:
 - Pakai **model murah** untuk divisi ringan (lihat bagian 7) dan `/reset` saat ganti topik.

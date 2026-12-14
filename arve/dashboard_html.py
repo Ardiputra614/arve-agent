@@ -76,6 +76,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}tr.sel td{back
 .att span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.att small{opacity:.7;white-space:nowrap}
 .att img{width:36px;height:36px;object-fit:cover;border-radius:6px}
 .ask{border:1px solid rgba(245,158,11,.5);border-radius:12px;padding:12px;background:rgba(245,158,11,.07);align-self:stretch}
+.bgbar{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}.bgbar .bgi{display:flex;align-items:center;gap:8px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px}.bgbar .bgi span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .composer{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px}
 .composer.drag{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,123,247,.18)}
 .composer .rowc{display:flex;gap:8px;align-items:flex-end}
@@ -200,9 +201,9 @@ async overview(){const [s,h,y,p]=await Promise.all([api("/dashboard/summary"),ap
   if($("#upd"))$("#upd").onclick=async e=>{const b=e.target;b.disabled=true;b.textContent="Memperbarui…";
     try{const r=await papi("/update",{});toast(r.message);setTimeout(()=>location.reload(),70000)}catch(x){b.disabled=false;b.textContent="Update sekarang";fail(x)}};
   timer=setInterval(()=>page==="overview"&&R.overview().catch(()=>{}),15000)},
-async chat(){const c=await api("/conversations");let cid=null,pend=[];
+async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,bgKey="";
   $("#content").innerHTML=`<div class="split"><div class="chat"><div class="msgs" id="msgs"><div class="empty">Mulai percakapan baru, atau pilih di kanan.</div></div>
-  <form id="cf" class="composer"><div class="pend" id="pend"></div><div class="rowc"><button type="button" class="btn" id="attb" title="Lampirkan gambar atau dokumen">${ico("clip")}</button>
+  <div class="bgbar" id="bgbar"></div><form id="cf" class="composer"><div class="pend" id="pend"></div><div class="rowc"><button type="button" class="btn" id="attb" title="Lampirkan gambar atau dokumen">${ico("clip")}</button>
   <input type="file" id="fi" multiple hidden><select id="mode" title="Lawan bicara"><option value="agent">Agent</option><option value="ceo">CEO</option></select>
   <textarea id="txt" rows="2" placeholder="Tulis pesan… (Ctrl+Enter kirim; tarik atau tempel file untuk melampirkan)"></textarea><button class="btn pri" id="send">Kirim</button></div></form></div>
   <div class="card"><div class="row"><h3>Percakapan</h3><button class="btn sm" id="newc">+ Baru</button></div><div id="convs"></div></div></div>`;
@@ -217,15 +218,23 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[];
   const cf=$("#cf");cf.ondragover=e=>{e.preventDefault();cf.classList.add("drag")};cf.ondragleave=()=>cf.classList.remove("drag");
   cf.ondrop=e=>{e.preventDefault();cf.classList.remove("drag");pick(e.dataTransfer.files)};
   $("#txt").onpaste=e=>{const fs=[...(e.clipboardData||{}).files||[]];if(fs.length){e.preventDefault();pick(fs)}};
-  async function open(id){cid=id;box.innerHTML="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>'}
+  async function open(id){cid=id;box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';bgPoll()}
+  // tugas latar belakang: chat tetap bisa dipakai; hasilnya masuk sebagai pesan baru
+  const drawBg=items=>{const el=$("#bgbar");if(!el)return;el.innerHTML=items.map(b=>`<div class="bgi">${b.running?"⏳":"🕒"}<span title="${esc(b.title)}">#${b.id} ${esc(b.title)} · ${b.running?`berjalan, langkah ${b.steps}${b.last_tool?" ("+esc(b.last_tool)+")":""}`:b.status==="approval_required"?"menunggu izin":"antre ke-"+(b.queue_position||"?")}</span><button class="btn sm" data-n="${b.id}">Arahkan</button><button class="btn sm" data-x="${b.id}">Hentikan</button></div>`).join("");
+    el.querySelectorAll("[data-n]").forEach(x=>x.onclick=async()=>{const t=prompt("Arahan untuk tugas #"+x.dataset.n+":");if(!t||!t.trim())return;try{const r=await api(`/background/${x.dataset.n}/note`,"POST",{text:t});toast(r.info)}catch(e){fail(e)}});
+    el.querySelectorAll("[data-x]").forEach(x=>x.onclick=async()=>{if(!confirm("Hentikan tugas #"+x.dataset.x+"?"))return;try{await api(`/background/${x.dataset.x}/cancel`,"POST",{});toast("Dihentikan");bgPoll()}catch(e){fail(e)}})};
+  async function bgPoll(){if(page!=="chat"||!cid)return drawBg([]);try{const c2=await api(`/conversations/${cid}`);const items=c2.background||[];
+      const key=items.map(b=>b.id+b.status+b.steps).join();if(key!==bgKey){bgKey=key;drawBg(items)}
+      const m=await api(`/conversations/${cid}/messages?after=${lastId}`);m.items.forEach(x=>{lastId=Math.max(lastId,x.id);if((x.meta||{}).background&&x.role==="assistant")add("assistant",x.content,(x.meta||{}).files)})}catch(e){}}
+  timer=setInterval(()=>page==="chat"&&bgPoll(),4000);
   table($("#convs"),c.items,[["title","Judul"],["updated_ts","Terakhir",r=>fmt(r.updated_ts)]],{onRow:r=>open(r.id).catch(fail),per:10});
-  $("#newc").onclick=()=>{cid=null;box.innerHTML='<div class="empty">Percakapan baru.</div>'};
+  $("#newc").onclick=()=>{cid=null;lastId=0;drawBg([]);box.innerHTML='<div class="empty">Percakapan baru.</div>'};
   $("#txt").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))cf.requestSubmit()};
   cf.onsubmit=async e=>{e.preventDefault();const t=$("#txt").value.trim();if(!t&&!pend.length)return;$("#send").disabled=true;
     try{const ups=[];for(let i=0;i<pend.length;i++){$("#send").textContent=`Mengunggah ${i+1}/${pend.length}…`;ups.push(await upload(pend[i].file,cid))}
       $("#send").textContent="Kirim";
       const r=await api("/chat","POST",{text:t,conversation_id:cid,mode:$("#mode").value,...(ups.length?{files:ups.map(f=>f.id)}:{})});
-      cid=r.conversation_id;$("#txt").value="";pend=[];drawPend();add("user",t,ups);
+      if(cid!==r.conversation_id){cid=r.conversation_id;const m0=await api(`/conversations/${cid}/messages`);lastId=m0.items.length?m0.items[m0.items.length-1].id:0}$("#txt").value="";pend=[];drawPend();add("user",t,ups);
       let ans=null;es=new EventSource(r.stream);
       es.addEventListener("assistant.delta",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;box.scrollTop=1e9});
       es.addEventListener("tool.result",ev=>{const d=JSON.parse(ev.data);add("ev","🔧 "+(d.role?d.role+" › ":"")+d.tool)});
@@ -235,7 +244,7 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[];
       es.addEventListener("approval.required",ev=>{const d=JSON.parse(ev.data);const a=add("ev","");a.className="ask";
         a.innerHTML=`<b>Butuh izin</b><div style="white-space:pre-wrap;margin:6px 0 10px">${esc(d.what)}</div><div class="tools"><button class="btn pri sm" data-ok="y">Izinkan</button><button class="btn sm" data-ok="a">Izinkan + file 10 menit</button><button class="btn sm" data-ok="n">Tolak</button></div>`;
         a.querySelectorAll("button").forEach(b=>b.onclick=async()=>{try{await api(`/chat/${d.task_id}/confirm`,"POST",{id:d.id,ok:b.dataset.ok});a.innerHTML=b.dataset.ok==="n"?"❌ ditolak":"✅ diizinkan"}catch(x){fail(x)}})});
-      es.addEventListener("task.completed",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;es.close();es=null;$("#send").disabled=false});
+      es.addEventListener("task.completed",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;es.close();es=null;$("#send").disabled=false;bgPoll()});
       es.addEventListener("task.failed",ev=>{add("assistant","⚠️ "+JSON.parse(ev.data).error);es.close();es=null;$("#send").disabled=false});
       es.onerror=()=>{if(es&&es.readyState===2){es=null;$("#send").disabled=false}};
     }catch(x){fail(x);$("#send").disabled=false;$("#send").textContent="Kirim"}}},

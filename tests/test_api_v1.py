@@ -174,6 +174,33 @@ class TestApiV1(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen(self.base + r["stream"], timeout=5)
 
+    def test_background_api(self):
+        """Tugas latar belakang lewat API: dibuat, terlihat di daftar dan percakapan, catatan, batal."""
+        code, c = self.r("POST", "/api/v1/conversations", {"title": "latar"})
+        self.assertEqual(code, 201)
+        self.assertEqual(self.r("POST", "/api/v1/background", {"conversation_id": 999999, "instruction": "x"})[0], 400)
+        self.assertEqual(self.r("POST", "/api/v1/background", {"conversation_id": c["id"]})[0], 400)
+        code, r = self.r("POST", "/api/v1/background", {"conversation_id": c["id"], "title": "Riset",
+                                                         "instruction": "Riset harga kompetitor"})
+        self.assertEqual(code, 202, r)
+        code, lst = self.r("GET", f"/api/v1/background?conversation_id={c['id']}")
+        self.assertEqual(code, 200)
+        self.assertTrue(lst["enabled"])
+        # model tiruan tidak ada, jadi tugas gagal cepat; hasilnya tetap masuk ke chat
+        for _ in range(100):
+            if self.r("GET", f"/api/v1/tasks/{r['task_id']}")[1]["status"] in ("failed", "completed"):
+                break
+            time.sleep(0.1)
+        code, t = self.r("GET", f"/api/v1/tasks/{r['task_id']}")
+        self.assertEqual((t["owner"], t["status"]), ("background", "failed"))
+        code, m = self.r("GET", f"/api/v1/conversations/{c['id']}/messages")
+        self.assertEqual([x["role"] for x in m["items"]], ["user", "assistant"])
+        self.assertIn(f"Tugas latar belakang #{r['task_id']}", m["items"][-1]["content"])
+        self.assertEqual(self.r("POST", f"/api/v1/background/{r['task_id']}/note", {"text": "lanjut"})[0], 409)
+        self.assertEqual(self.r("POST", f"/api/v1/background/{r['task_id']}/cancel")[0], 409)
+        code, conv = self.r("GET", f"/api/v1/conversations/{c['id']}")
+        self.assertEqual(conv["background"], [])
+
     def test_files_attach_save_delete(self):
         """Lampiran seperti WhatsApp: unggah, kirim di chat, unduh, simpan ke Dokumen, hapus."""
         import base64
