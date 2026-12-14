@@ -117,6 +117,28 @@ Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
 
 Bila koneksi putus atau agent dimulai ulang, ambil status lewat `GET /tasks/{id}` dan pesan lewat `/conversations/{id}/messages`.
 
+## Tugas latar belakang dan chat samping
+
+Pekerjaan panjang berjalan sebagai tugas latar belakang (`owner` = `background`), satu per satu. Chat tetap bisa dipakai:
+
+- Di chat, agent memakai tool `run_in_background` untuk pekerjaan panjang, lalu menjawab singkat. Hasil akhirnya masuk ke percakapan sebagai pesan baru dengan `meta.background = true`.
+- Pesan yang datang saat agent utama sibuk (lebih dari `ARVE_SIDE_WAIT` detik, bawaan 2) dijawab **chat samping**: satu panggilan model ringan (`ARVE_MODEL_ECONOMICAL` bila diset) yang hanya melihat ringkasan status tugas, bukan log lengkapnya. Chat samping bisa mengantrekan tugas baru, mengirim arahan ke tugas yang berjalan, dan menghentikannya bila diminta. Pesan berlampiran tetap menunggu agent utama. Event dan pesannya sama seperti chat biasa (`task.completed` berisi `side: true`).
+- Tugas latar belakang memakai `ARVE_MODEL_STRONG` bila diset, selain itu model utama.
+- `ARVE_BACKGROUND=0` mematikan semuanya (perilaku lama: pesan menunggu giliran).
+- Server dimulai ulang: tugas yang belum selesai ditandai gagal.
+
+```
+GET  /background?conversation_id=12   tugas latar belakang yang belum selesai
+                                       → {"items": [{"id", "title", "status", "conversation_id", "running", "steps",
+                                                     "last_tool", "started_ts", "queue_position"}], "running", "enabled"}
+POST /background                      {"conversation_id": 12, "title": "...", "instruction": "..."}
+                                       → 202 {"task_id", "conversation_id", "stream"} (instruksi juga disimpan sebagai pesan pengguna)
+POST /background/{id}/note            {"text": "fokus ke harga"} → arahan dibaca agent sebelum langkah berikutnya
+POST /background/{id}/cancel          hentikan (yang berjalan berhenti di langkah berikutnya, yang antre tidak dimulai)
+```
+
+`GET /conversations/{id}` juga berisi `background` (daftar yang sama untuk percakapan itu). `active_task_id` kini hanya menunjuk pesan chat, bukan tugas latar belakang. Aplikasi cukup memanggil `GET /conversations/{id}` tiap beberapa detik selama `background` tidak kosong, lalu mengambil pesan baru lewat `/messages?after=`.
+
 ## Koneksi
 
 Koneksi berjalan di server, bukan di aplikasi. Token disimpan di `.env` server dan tidak pernah dikembalikan oleh API.
