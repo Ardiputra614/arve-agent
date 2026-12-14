@@ -7,6 +7,7 @@ DASHBOARD_HTML = r"""<!doctype html>
 <title>ARVE Agent</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='24' fill='%230A0F1E'/%3E%3Cpath d='M28 80 50 22 72 80' fill='none' stroke='%236A6CF6' stroke-width='11' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M41 49l7 5-7 5M52 62h8' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
+[hidden]{display:none!important}
 :root{--bg:#0A0F1E;--panel:#111830;--panel2:#172038;--hover:#1C2744;--line:#222D4A;--line2:#2C3A5E;--text:#E7EBF4;--muted:#8A94AE;--dim:#5F6A86;
 --accent:#4F7BF7;--accent2:#7C6CF6;--grad:linear-gradient(135deg,#4F7BF7,#7C6CF6);--ok:#22C55E;--warn:#F59E0B;--bad:#EF4444;--r:12px}
 *{box-sizing:border-box}html,body{height:100%}
