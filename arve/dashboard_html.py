@@ -131,7 +131,7 @@ tasks:'<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.5 1.5L7 5M3 12l1.5 1.5
 approvals:'<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',automations:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 agents:'<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 21v-5h6v5M9 10h.01M15 10h.01"/>',model:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
 skills:'<path d="M12 2 3 7l9 5 9-5z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/>',rules:'<path d="M5 4h11l3 3v13H5z"/><path d="M9 10h6M9 14h6M9 18h3"/>',
-integrations:'<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/>',usage:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+integrations:'<path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5"/>',reports:'<path d="M4 4h16v12H4z"/><path d="m4 16 4 4h8l4-4M12 7v6M9 10l3 3 3-3"/>',usage:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
 logs:'<path d="M4 5h16M4 10h16M4 15h10M4 20h7"/>',audit:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
 settings:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
 clip:'<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>'};
@@ -141,7 +141,7 @@ const GROUPS=[["Utama",[["overview","Ringkasan","Kesehatan sistem, tugas, dan ak
  ["documents","Dokumen","File yang disimpan dan lampiran chat"],["tasks","Tugas","Papan tugas: tambah, ubah status, batalkan, hapus"],["approvals","Persetujuan","Aksi berisiko yang menunggu keputusanmu"]]],
  ["Otomasi",[["automations","Jadwal","Tugas terjadwal: buat, jalankan, matikan, hapus"],["agents","Perusahaan","Divisi, profil, siklus, dan jadwal mode perusahaan"]]],
  ["Agent",[["model","Model","Provider dan model yang dipakai agent"],["skills","Skill","Lihat, ubah, buat, dan hapus skill"],
- ["rules","Aturan & Memori","AGENTS.md global, memori agent, dan mcp.json"],["integrations","Koneksi","Server MCP dan laporan bisnis"]]],
+ ["rules","Aturan & Memori","AGENTS.md global, memori agent, dan mcp.json"],["integrations","Koneksi","Server MCP dan laporan bisnis"],["reports","Laporan masuk","Projek yang mengirim ringkasan ke agent, dan cara memasangnya"]]],
  ["Sistem",[["usage","Pemakaian","Token per hari dan per model"],["logs","Log","Aktivitas, log perusahaan, dan log tiap jadwal"],
  ["audit","Audit","Catatan semua aksi yang mengubah sesuatu"],["settings","Setelan","Setelan agent, .env, izin, perangkat login, restart"]]]];
 const PAGES=GROUPS.flatMap(g=>g[1]);
@@ -354,6 +354,33 @@ async integrations(){const [c,t]=await Promise.all([api("/connections"),api("/co
         $("#ir").innerHTML=`<b>Tool ${esc(d.tl)}</b> <span class="k">(baca = tanpa izin; ubah = selalu minta izin)</span><br>`+(r.items.length?r.items.map(x=>`<label style="display:block;margin:4px 0"><input type="checkbox" data-c="${esc(d.tl)}" data-t="${esc(x.name)}" ${x.enabled?"checked":""}> ${esc(x.name)} <span class="k">${x.readonly?"baca":"ubah"} · ${esc(x.description).slice(0,120)}</span></label>`).join(""):'<span class="k">Belum ada tool (koneksi mati atau gagal).</span>');
         $("#ir").onchange=async ev=>{const cb=ev.target;try{await api(`/connections/${cb.dataset.c}/tools`,"PATCH",{tool:cb.dataset.t,enabled:cb.checked})}catch(err){fail(err);cb.checked=!cb.checked}}}}
     catch(err){fail(err)}}},
+async reports(){const [s,b]=await Promise.all([api("/report-sources"),api("/report-inbox?limit=300")]);const url=s.ingest_url;
+  $("#content").innerHTML=`<div class="card"><h3>Cara memasang di projek</h3><p class="hint">Projek yang <b>mengirim</b> ringkasan ke agent. Agent tidak masuk ke projek, dan projek tidak bisa membaca apa pun dari agent.</p>
+  <ol class="k" style="line-height:1.8;margin:8px 0 0 18px;padding:0"><li>Buat token di bawah, satu per projek. Token hanya tampil sekali.</li>
+  <li>Isi di .env projek: <code>ARVE_AGENT_REPORT_URL=${esc(url)}</code> dan <code>ARVE_AGENT_REPORT_TOKEN=&lt;token&gt;</code>.</li>
+  <li>Projek mengirim <code>POST</code> JSON berisi <code>kind</code>, <code>period</code>, dan <code>data</code> (angka agregat, tanpa data pribadi pelanggan), misalnya tiap malam.</li>
+  <li>Uji dengan contoh curl yang muncul setelah token dibuat. Jawaban <code>202</code> berarti diterima dan laporannya muncul di tabel bawah.</li>
+  <li>Minta agent menganalisis, atau buat jadwal mingguan di menu Jadwal, misalnya: "Tiap Senin 08.00 analisis laporan arvepos minggu lalu".</li></ol>
+  <p class="k" style="margin-top:8px">Panduan lengkap dengan contoh Go, PHP/Laravel, Node, Python, tanda tangan HMAC, dan keamanan: <code>docs/REPORT_INGEST.md</code> di repo arve-agent. Terminal: <code>arve laporan</code>.</p></div>
+  <div class="card"><h3>Tambah projek</h3><form id="rf" class="tools"><input id="rn" placeholder="nama (mis. arvepos)" size="18"><input id="rt" placeholder="judul (mis. ARVEPoS)" size="22"><button class="btn pri">Buat token</button></form><div id="rk"></div></div>
+  <div class="card"><h3>Projek pengirim</h3><div id="rs"></div></div><div class="card"><h3>Laporan diterima</h3><div id="ri"></div></div><div class="detail" id="rd" style="margin-top:16px;position:static" hidden></div>`;
+  const shown=(r,what)=>{const curl=`curl -sS -X POST '${r.ingest_url}' \\\n  -H 'Authorization: Bearer ${r.token}' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"kind":"daily_summary","period":{"start":"2026-01-01","end":"2026-01-01"},"currency":"IDR","data":{"transactions":0,"net":0}}'`;
+    $("#rk").innerHTML=`<div class="detail" style="position:static;margin-top:12px"><b>${esc(what)} ${esc(r.source.name)}</b> · simpan sekarang, token ini tidak ditampilkan lagi.<pre id="rtk" style="margin-top:8px">ARVE_AGENT_REPORT_URL=${esc(r.ingest_url)}\nARVE_AGENT_REPORT_TOKEN=${esc(r.token)}</pre><button class="btn sm" id="rcp" style="margin-top:8px">Salin .env</button><p class="k" style="margin-top:12px">Uji kirim dari server projek:</p><pre>${esc(curl)}</pre></div>`;
+    $("#rcp").onclick=()=>navigator.clipboard.writeText($("#rtk").textContent).then(()=>toast("Tersalin"),()=>toast("Salin manual",1))};
+  $("#rf").onsubmit=async e=>{e.preventDefault();try{const r=await api("/report-sources","POST",{name:$("#rn").value.trim(),title:$("#rt").value.trim()});shown(r,"Token baru untuk");
+    table($("#rs"),(await api("/report-sources")).items,cols)}catch(x){fail(x)}};
+  const cols=[["name","Projek",r=>`<b>${esc(r.title||r.name)}</b> <span class="k">${esc(r.name)}</span>`],["active","Status",r=>r.active?`<span class="s-ok">aktif</span> <span class="k">…${esc(r.token_hint)}</span>`:'<span class="k">dicabut</span>'],
+    ["received","Kiriman",r=>num(r.received)],["last_ts","Terakhir",r=>fmt(r.last_ts)],
+    ["x","Aksi",r=>`<div class="tools"><button class="btn sm" data-rot="${esc(r.name)}">${r.active?"Ganti token":"Aktifkan lagi"}</button>${r.active?`<button class="btn sm" data-rev="${esc(r.name)}">Cabut</button>`:""}<button class="btn bad sm" data-del="${esc(r.name)}">Hapus</button></div>`]];
+  table($("#rs"),s.items,cols,{search:false});
+  $("#rs").onclick=async e=>{const d=(e.target.closest("button")||{}).dataset||{};
+    try{if(d.rot){if(!confirm(`Buat token baru untuk ${d.rot}? Token lama langsung tidak berlaku.`))return;shown(await api(`/report-sources/${d.rot}/rotate`,"POST",{}),"Token baru untuk");table($("#rs"),(await api("/report-sources")).items,cols,{search:false})}
+      if(d.rev){if(!confirm(`Cabut token ${d.rev}? Projek tidak bisa mengirim lagi; laporan lama tetap ada.`))return;await api(`/report-sources/${d.rev}`,"DELETE");go("reports")}
+      if(d.del){if(!confirm(`Hapus ${d.del} beserta SEMUA laporannya?`))return;await api(`/report-sources/${d.del}?purge=1`,"DELETE");go("reports")}}catch(x){fail(x)}};
+  table($("#ri"),b.items,[["source","Projek"],["kind","Jenis"],["period_end","Periode",r=>r.period_start===r.period_end?esc(r.period_end):`${esc(r.period_start)} – ${esc(r.period_end)}`],
+    ["received_ts","Diterima",r=>fmt(r.received_ts)],["size","Ukuran",r=>size(r.size)]],
+    {filters:[["source","Projek",[...new Set(b.items.map(x=>x.source))]],["kind","Jenis",[...new Set(b.items.map(x=>x.kind))]]],per:20,
+     onRow:async r=>{$("#rd").hidden=false;$("#rd").textContent="Memuat…";try{$("#rd").textContent=JSON.stringify((await api("/report-inbox/"+r.id)).report,null,2)}catch(x){fail(x)}}})},
 async usage(){const [s,h]=await Promise.all([api("/usage/summary"),api("/usage/history?days=60")]);
   $("#content").innerHTML=`<div class="grid"><div class="card stat"><div class="k">Hari ini</div><div class="v">${num(s.today_total)}</div><div class="f">batas ${s.limits.daily_tokens?num(s.limits.daily_tokens):"tanpa batas"}</div></div>
   <div class="card stat"><div class="k">Bulan ini</div><div class="v">${num(s.month_total)}</div><div class="f">batas ${s.limits.monthly_tokens?num(s.limits.monthly_tokens):"tanpa batas"}</div></div>

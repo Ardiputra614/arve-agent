@@ -2,6 +2,19 @@
 
 ## Belum dirilis
 
+## 2.5.0
+
+**Laporan masuk dari projek**
+- Penerima laporan baru: projek (ARVEPoS, Lirasa, dan lainnya) mengirim ringkasan ke `POST /api/v1/reports/ingest`. Jawabannya tidak pernah berisi data, jadi pengirim tidak bisa membaca apa pun dari agent.
+- Satu token per projek (`arvr_...`), hanya hash-nya yang disimpan. Bisa diganti atau dicabut. Token ini ditolak di API lain, dan token API ditolak di penerima.
+- Tanda tangan HMAC opsional (`X-Arve-Timestamp`, `X-Arve-Signature`), wajib bila `ARVE_REPORT_REQUIRE_SIGNATURE=1`.
+- Batas 256 KB per kiriman dan 60 kiriman per jam per projek. Laporan dengan projek, jenis, dan periode yang sama menimpa yang lama. Kunci data pribadi pelanggan (email, nomor HP, alamat, NIK, nama pelanggan) ditolak.
+- Menu dashboard **Laporan masuk**: cara pemasangan, buat token (dengan baris `.env` dan contoh `curl`), ganti/cabut/hapus, dan isi laporan yang diterima.
+- Perintah `arve laporan add|rotate|revoke|remove|show|list`.
+- Tool agent `project_reports` untuk analisis, dikirim ke model hanya bila ada projek aktif.
+- Panduan pemasangan di projek: `docs/REPORT_INGEST.md`.
+- Tabel baru dibuat tanpa menaikkan versi skema, jadi `arve rollback` tetap aman.
+
 ## 2.4.0
 
 - Lebih hemat token. Chat baru "halo" kini sekitar 1.400 token masuk, dari sekitar 2.300.
