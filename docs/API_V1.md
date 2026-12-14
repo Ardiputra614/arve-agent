@@ -66,6 +66,14 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | PATCH | `/files/{id}` | `{"saved": true}` simpan ke Dokumen (permanen) · `false` kembali jadi lampiran biasa |
 | DELETE | `/files/{id}` | hapus file |
 | GET | `/reports/{source}/{report}?start=&end=&outlet=` | laporan ARVEPoS/ARVEMART (baca-saja), lihat `BUSINESS_REPORTS.md` |
+| POST | `/reports/ingest` | **untuk projek**, bukan aplikasi: kirim laporan dengan token projek (`arvr_...`). Jawaban `202 {"ok","id","replaced","signed"}`. Lihat `REPORT_INGEST.md` |
+| GET | `/report-sources` | projek pengirim laporan + `ingest_url` |
+| POST | `/report-sources` | `{"name", "title"}` → `201` dengan `token` (hanya sekali ini) |
+| GET | `/report-sources/{nama}` | detail projek + 50 laporan terakhir |
+| POST | `/report-sources/{nama}/rotate` | token baru; token lama langsung tidak berlaku |
+| DELETE | `/report-sources/{nama}` | cabut token (laporan tetap) · `?purge=1` hapus projek beserta laporannya |
+| GET | `/report-inbox?source=&kind=&start=&end=&limit=` | daftar laporan diterima (tanpa isi) |
+| GET | `/report-inbox/{id}` | satu laporan lengkap (`report.data`) |
 
 Status tugas: `pending`, `planning`, `running`, `review`, `completed`, `approval_required`, `failed`, `cancelled`.
 

@@ -453,6 +453,13 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   ```
 - Status integrasi: `/mcp`. Sambung ulang: `/mcp reload`.
 
+**Laporan masuk dari projek** (ARVEPoS, Lirasa, toko, aplikasi apa pun):
+- Projek **mengirim** ringkasan angka (penjualan, pesanan, stok) ke `POST /api/v1/reports/ingest`. Agent tidak masuk ke projek, dan projek tidak bisa membaca apa pun dari agent.
+- Satu token per projek, bisa diganti atau dicabut: dashboard → **Laporan masuk**, atau `arve laporan add arvepos "ARVEPoS"`.
+- Di `.env` projek: `ARVE_AGENT_REPORT_URL` dan `ARVE_AGENT_REPORT_TOKEN`. Projek di VPS yang sama boleh lewat `http://127.0.0.1:8090`; server luar lewat HTTPS.
+- Agent membaca laporan dengan tool `project_reports` (hanya dikirim ke model bila ada projek aktif). Cocok untuk jadwal mingguan: *"Tiap Senin jam 8, analisis laporan arvepos minggu lalu."*
+- Panduan lengkap (format, tanda tangan HMAC, contoh Go, PHP/Laravel, Node, Python, curl, jadwal, uji, keamanan): [docs/REPORT_INGEST.md](docs/REPORT_INGEST.md).
+
 **Web:**
 - `web_search` memakai Tavily, atau DuckDuckGo kalau tanpa key.
 - `fetch_url` membaca halaman. Kalau halaman butuh JavaScript atau aksesnya diblokir, otomatis lewat Jina Reader.
@@ -539,7 +546,7 @@ Yang bisa kamu lakukan:
 | `/mcp [reload]` | status integrasi |
 
 Perintah server (`arve setup`, `arve restart`, `arve update`, dll.): lihat bagian [Perintah `arve`](#perintah-arve).
-Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--list-models`, `--backup [FILE]`, `--restore FILE`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y` (izinkan tulis file saja; shell tetap ditanya).
+Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--reports …`, `--list-models`, `--backup [FILE]`, `--restore FILE`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y` (izinkan tulis file saja; shell tetap ditanya).
 
 ---
 
@@ -643,6 +650,7 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `arve doctor` | cek koneksi AI, Telegram, integrasi, folder |
 | `arve update` | tarik versi terbaru dari GitHub & pasang ulang (konfigurasi & user agent tetap) |
 | `arve access` | atur akses dalam satu perintah: `full` (akses penuh + otomatis), `normal` (mode aman), `auto [off]`, `all [off]` (tanpa tanya izin untuk sesi pemilik), `ask /path` (selalu ditanya) · `ask clear`, `add /path [ro]`, `remove /path` |
+| `arve laporan add NAMA [JUDUL]` · `rotate` · `revoke` · `remove` · `show` · `list` | token projek yang mengirim laporan ke agent (lihat [docs/REPORT_INGEST.md](docs/REPORT_INGEST.md)) |
 | `arve backup [FILE]` · `arve restore FILE` | backup / pulihkan data agent |
 | `arve version` · `arve help` | versi & daftar perintah |
 

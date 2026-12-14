@@ -92,6 +92,7 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
   - Request dibatasi 1 MB, ada header CSP, X-Frame-Options, dan nosniff.
   - Nilai rahasia `.env` tidak pernah dikirim ke browser.
 - **Jangan** membuka panel ke internet tanpa HTTPS (reverse proxy) atau jaringan privat (Tailscale/SSH tunnel).
+- **Penerima laporan** (`POST /api/v1/reports/ingest`): token per projek (`arvr_...`, hash saja) yang hanya bisa mengirim laporan; token ini ditolak di API lain dan token API ditolak di sini. Jawaban tidak berisi data. Tanda tangan HMAC opsional dengan jendela 5 menit. Batas 256 KB dan 60 kiriman/jam/projek. 8 token salah dari satu alamat dikunci 15 menit tanpa menolak token yang sah. Kunci data pribadi pelanggan ditolak. Isi laporan diberikan ke model sebagai data, bukan perintah. Lihat `docs/REPORT_INGEST.md`.
 
 ## 9. Perlindungan layanan produksi (systemd)
 Unit yang dipasang sebagai root memuat pengaturan berikut:
