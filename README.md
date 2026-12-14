@@ -268,7 +268,7 @@ Contoh: *"buat 3 poster promo Lirasa ukuran IG feed, caption, lalu tunggu perset
 ## 7. Mode perusahaan
 
 > Mode ini **mati secara default**. Aktifkan dengan `ARVE_COMPANY=1` di `~/.arve/.env`, lalu restart.
-> Bisa juga lewat pemasang, atau admin panel → Konfigurasi → tombol "Mode perusahaan".
+> Bisa juga lewat pemasang, atau dashboard → Setelan → tombol "Nyalakan mode perusahaan".
 > Kalau mati, perintah dan tab perusahaan disembunyikan dan tidak memakai token sama sekali.
 
 Ada satu **CEO** dan beberapa divisi (**Riset, Coding, Marketing, Sosmed & Iklan**). Setiap divisi adalah subagent dengan model, skill, tool, dan folder kerjanya sendiri.
@@ -330,21 +330,27 @@ Detail lengkap ada di [SECURITY.md](SECURITY.md).
 
 ## 7b. Admin panel
 
-Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Halamannya:
+Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Sejak 2.3.0 hanya ada satu panel, yaitu dashboard di `/dashboard`. Alamat `/` otomatis diarahkan ke sana. Menunya dikelompokkan di sidebar:
 
-| Halaman | Isi |
-|---|---|
-| 📊 Dashboard | model aktif, token hari ini, jadwal, tugas, persetujuan, laporan terbaru, status integrasi |
-| 💬 Chat | chat dengan agent biasa atau **CEO**, dengan tombol ✅/❌ (dan 📁 File 10 mnt untuk tulis file) di setiap izin |
-| 🏢 Perusahaan | edit profil & deskripsi tiap divisi, tambah/hapus divisi, jalankan siklus, atur jadwal siklus, izin otomatis |
-| 📋 Tugas | papan tugas: tambah, ubah status, beri catatan, hapus |
-| ⏸ Persetujuan | setujui/tolak aksi berisiko, beserta riwayatnya |
-| ⏰ Jadwal | buat, jalankan sekarang, matikan, hapus tugas terjadwal |
-| 🧩 Skill | lihat, edit, buat, hapus skill |
-| 🧠 Model | cari & ganti model / provider |
-| 📜 Aturan & Memori | edit `AGENTS.md` global, memori, `mcp.json` |
-| ⚙️ Konfigurasi | edit `.env` (nilai rahasia disamarkan), izin file 10 menit, mode perusahaan, tombol **Restart** |
-| 🗒 Log | aktivitas, log perusahaan, log tiap jadwal, pemakaian token |
+| Kelompok | Menu | Isi |
+|---|---|---|
+| Utama | Ringkasan | kesehatan sistem, tugas, persetujuan, token, server, aktivitas terbaru, tombol **Update sekarang** bila ada versi baru |
+| | Chat | chat dengan agent atau **CEO**, lampirkan gambar/dokumen (tombol 📎, tarik, atau tempel), tombol izin di setiap aksi |
+| | Dokumen | file tersimpan dan semua lampiran chat: unggah, unduh, simpan permanen, hapus |
+| | Tugas | papan tugas: tambah, ubah status + catatan, batalkan, hapus |
+| | Persetujuan | setujui/tolak aksi berisiko, beserta riwayatnya |
+| Otomasi | Jadwal | buat (dengan izin file/shell), jalankan sekarang, matikan, hapus tugas terjadwal |
+| | Perusahaan | divisi (tambah/ubah/hapus), profil perusahaan, jalankan siklus, jadwal siklus, `settings.json` (izin otomatis) |
+| Agent | Model | cari & ganti model / provider |
+| | Skill | lihat, edit, buat, hapus skill |
+| | Aturan & Memori | edit `AGENTS.md` global, memori, `mcp.json` (+ muat ulang MCP) |
+| | Koneksi | server MCP dan laporan ARVEPoS/ARVEMART |
+| Sistem | Pemakaian | token per hari dan per model |
+| | Log | aktivitas, log perusahaan, log tiap jadwal, pemakaian token |
+| | Audit | catatan semua aksi yang mengubah sesuatu |
+| | Setelan | izin file 10 menit, mode perusahaan, **Restart**, setelan langsung berlaku, `.env` (nilai rahasia disamarkan), perangkat yang login |
+
+Tombol **Emergency stop** selalu ada di bagian atas.
 
 **Menyalakan:** isi `ARVE_PANEL_PASSWORD` (minimal 8 karakter) di `.env`. Pemasang menanyakannya. Panel ikut berjalan di dalam service yang sama, dan hanya memakai beberapa MB RAM.
 Tanpa Telegram juga bisa: `arve --panel` menjalankan panel + penjadwal.
@@ -429,7 +435,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 ```
 - Integrasi langsung tersambung tanpa restart.
 - Di Telegram, pesan berisi key **otomatis dihapus** dari chat.
-- Bisa juga lewat admin panel → Konfigurasi.
+- Bisa juga lewat dashboard → Setelan.
 - Kalau belum diaktifkan, skill marketing tetap jalan dan hanya membuat draf untuk kamu posting manual.
 - **Server MCP lain — satu perintah** (Telegram/terminal, atau `arve mcp …` di server):
   ```

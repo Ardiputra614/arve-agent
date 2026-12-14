@@ -1343,19 +1343,41 @@ class TestPanel(unittest.TestCase):
         self.assertEqual(self.req("/api/status")[0], 200)
 
     def test_2_chat_with_approval(self):
+        """Chat dashboard (API v1 dengan cookie panel): izin dijawab lewat tombol, file dibuat."""
         self.login()
-        self.req("/api/chat", {"text": "buat hello.py", "mode": "agent"})
-        answered = 0
-        for _ in range(60):
-            c, ch = self.req("/api/chat")
-            if ch["confirm"]:
-                self.req("/api/chat/confirm", {"id": ch["confirm"]["id"], "ok": "y"})
-                answered += 1
-            elif not ch["busy"] and answered:
+        c, r = self.req("/api/v1/chat", {"text": "buat hello.py", "mode": "agent"})
+        self.assertEqual(c, 202, r)
+        tid, after, answered, done = r["task_id"], 0, 0, False
+        for _ in range(150):
+            c, ev = self.req(f"/api/v1/chat/events/{tid}?after={after}")
+            for e in ev["events"]:
+                after = e["seq"]
+                if e["event"] == "approval.required":
+                    self.assertEqual(self.req(f"/api/v1/chat/{tid}/confirm", {"id": e["data"]["id"], "ok": "y"})[0], 200)
+                    answered += 1
+            if ev["done"]:
+                done = True
                 break
             time.sleep(0.2)
-        self.assertGreaterEqual(answered, 2)
+        self.assertTrue(done)
+        self.assertGreaterEqual(answered, 1)
         self.assertEqual((self.work / "hello.py").read_text(), "print('halo dunia')\n")
+
+    def test_6_root_redirects_to_dashboard(self):
+        """Panel lama sudah digabung: / diarahkan ke /dashboard, yang memuat semua menu lama."""
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        op = urllib.request.build_opener(NoRedirect)
+        for p in ("/", "/index.html"):
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                op.open(self.base + p, timeout=5)
+            self.assertEqual((e.exception.code, e.exception.headers["Location"]), (302, "/dashboard"))
+        c, html = self.req("/dashboard")
+        for k in ('"model"', '"skills"', '"rules"', '"logs"', '"documents"', '"agents"', '"settings"', 'papi("/models")',
+                  'papi("/env")', 'papi("/skills")', 'papi("/file?which="', 'papi("/logs")', 'papi("/company")',
+                  'papi("/restart"', 'papi("/grant"', 'api("/files","POST"', "Lampirkan"):
+            self.assertIn(k, html)
 
     def test_3_env_masked_and_validated(self):
         self.login()
@@ -1390,11 +1412,11 @@ class TestPanel(unittest.TestCase):
 
 class TestPanelJS(unittest.TestCase):
     def test_panel_javascript_syntax(self):
-        """JavaScript admin panel harus valid (bug sintaks membuat seluruh panel mati)."""
+        """JavaScript dashboard harus valid (bug sintaks membuat seluruh panel mati)."""
         node = shutil.which("node")
         if not node:
             self.skipTest("node tidak tersedia")
-        js = A.PANEL_HTML.split("<script>")[1].split("</script>")[0]
+        js = A.DASHBOARD_HTML.split("<script>")[1].split("</script>")[0]
         r = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr[-600:])

@@ -2,6 +2,16 @@
 
 ## Belum dirilis
 
+## 2.3.0
+
+**Satu dashboard**
+- Panel lama digabung ke dashboard di `/dashboard`. Alamat `/` sekarang diarahkan ke sana, dan kode panel lama dihapus.
+- Menu yang dipindah: Model (ganti provider/model), Skill (lihat, ubah, buat, hapus), Aturan & Memori (`AGENTS.md`, memori, `mcp.json`, muat ulang MCP), Perusahaan (divisi, profil, siklus, jadwal siklus, `settings.json`), Log (aktivitas, perusahaan, tiap jadwal, pemakaian token), dan Setelan (`.env` dengan nilai rahasia disamarkan, izin file 10 menit, mode perusahaan, Restart).
+- Tugas bisa ditambah, diubah statusnya, dan dihapus dari dashboard. Jadwal bisa dihapus dan diberi izin file/shell saat dibuat. Tombol Update sekarang muncul di Ringkasan bila ada versi baru.
+- Chat web bisa melampirkan gambar dan dokumen (tombol 📎, tarik-lepas, atau tempel), sama seperti aplikasi Android. File dari agent tampil dan bisa diunduh. Halaman baru Dokumen untuk file tersimpan dan lampiran.
+- Tampilan baru: sidebar berkelompok dengan ikon dan logo ARVE Agent, notifikasi kecil menggantikan pop-up, tab, dan panel detail.
+- Endpoint chat lama `/api/chat` dihapus; chat web memakai `/api/v1/chat`. Endpoint panel lain (`/api/models`, `/api/env`, dan seterusnya) tetap, dengan login, CSRF, dan validasi yang sama.
+
 ## 2.2.0
 
 - Lampiran seperti WhatsApp: kirim foto, PDF, dokumen Word/Excel/PowerPoint, CSV, kode, dan APK di chat. Agent membaca isinya (gambar lewat model vision; APK: paket, versi, SDK, izin) dan bisa mengirim file balik. Lampiran tersimpan di `~/.arve/files`, dihapus otomatis setelah 30 hari kecuali disimpan ke Dokumen. Tool baru `documents` untuk membaca dokumen tersimpan lagi.
