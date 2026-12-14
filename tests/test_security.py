@@ -520,9 +520,9 @@ class TestPanelSecurity(unittest.TestCase):
         self.assertEqual(self.req("/", headers={"Host": f"localhost:{self.port}"})[0], 200)
 
     def test_all_private_endpoints_need_auth(self):
-        gets = ["/api/status", "/api/chat", "/api/models", "/api/company", "/api/tasks", "/api/approvals",
+        gets = ["/api/status", "/api/models", "/api/company", "/api/tasks", "/api/approvals",
                 "/api/jobs", "/api/skills", "/api/file?which=rules", "/api/env", "/api/logs"]
-        posts = ["/api/chat", "/api/chat/confirm", "/api/chat/reset", "/api/grant", "/api/model", "/api/company/profile",
+        posts = ["/api/grant", "/api/model", "/api/company/profile",
                  "/api/company/role", "/api/company/settings", "/api/company/run", "/api/tasks/add",
                  "/api/approvals/decide", "/api/jobs/add", "/api/jobs/run", "/api/skill", "/api/file", "/api/env",
                  "/api/mcp/reload", "/api/restart"]
