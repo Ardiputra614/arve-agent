@@ -1,5 +1,7 @@
 # Laporan bisnis: endpoint yang dibutuhkan dari ARVEPoS dan ARVEMART
 
+> **Disarankan sekarang: arah dorong.** Projek yang mengirim ringkasan ke penerima agent, tanpa membuka endpoint apa pun di projek. Lihat [REPORT_INGEST.md](REPORT_INGEST.md). Halaman ini menjelaskan arah tarik (agent membaca endpoint projek), yang tetap didukung.
+
 ARVE AGENT hanya **membaca** laporan. Sisi agent sudah siap; repo ARVEPoS dan ARVEMART belum diubah. Bagian ini adalah kontrak yang nanti perlu dibuat di kedua sistem itu.
 
 ## Menyambungkan

@@ -449,6 +449,7 @@ ARVE AGENT — perintah
   arve skill add URL    pasang skill dari GitHub (owner/repo atau link folder) · update · remove · list
   arve mcp add N URL [TOKEN]   sambungkan server MCP baru · remove · off/on · list
   arve connect github          login GitHub: buka github.com/login/device dan masukkan kode
+  arve laporan add NAMA [JUDUL] token projek pengirim laporan · rotate · revoke · remove · show · list
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
   arve hash-password    buat hash password panel untuk .env
@@ -510,6 +511,7 @@ HELP
   doctor) shift; set -- --doctor "\$@";;
   skill|skills) shift; if [ \$# -eq 0 ]; then set -- --skill list; else set -- --skill "\$@"; fi;;
   mcp) shift; if [ \$# -eq 0 ]; then set -- --mcp list; else set -- --mcp "\$@"; fi;;
+  laporan|reports) shift; if [ \$# -eq 0 ]; then set -- --reports list; else set -- --reports "\$@"; fi;;
   connect) shift; if [ "\${1:-}" = github ]; then shift; fi; set -- --connect-github;;
   backup) shift; set -- --backup "\$@";;
   restore) shift; set -- --restore "\$@";;
