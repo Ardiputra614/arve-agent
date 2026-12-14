@@ -313,6 +313,30 @@ class TestMCP(unittest.TestCase):
             A.env_write("GITHUB_TOKEN", saved[2] or "")
         self.assertNotIn("KUNCIGITHUB", (A.HOME / ".env").read_text())
 
+    def test_buffer_from_connections(self):
+        """Buffer dari menu Koneksi cukup dengan API key; alamat Buffer apa pun memakai integrasi bawaan."""
+        api = lambda m, path, body=None: A.api_v1(None, m, "/api/v1" + path, {}, body or {})
+        saved = os.environ.pop("BUFFER_API_KEY", None), A.MCP_PRESETS["buffer"][1]["url"]
+        srv = self.make_server(False)
+        A.MCP_PRESETS["buffer"][1]["url"] = srv.url + "/mcp"
+        try:
+            code, r = api("POST", "/connections", {"type": "mcp", "name": "buffer", "url": srv.url + "/mcp", "token": "SALAHKEY99"})
+            self.assertEqual(code, 400, r)
+            self.assertIn("ditolak", r["error"])
+            self.assertFalse(os.environ.get("BUFFER_API_KEY"))            # key salah tidak disimpan
+            code, r = api("POST", "/connections", {"type": "mcp", "name": "bufferku",
+                                                   "url": "https://api.buffer.com/1/", "token": "KUNCIBUFFER1"})
+            self.assertEqual(code, 201, r)
+            self.assertEqual((r["connection"]["id"], r["connection"]["status"]), ("buffer", "ok"))
+            self.assertEqual(os.environ.get("BUFFER_API_KEY"), "KUNCIBUFFER1")
+            self.assertEqual(api("DELETE", "/connections/buffer")[0], 200)
+        finally:
+            A.MCP_PRESETS["buffer"][1]["url"] = saved[1]
+            A.integration_key_command("buffer", "off")
+            if saved[0] is not None:
+                os.environ["BUFFER_API_KEY"] = saved[0]
+            srv.close()
+
     def test_connections_api(self):
         """Koneksi gaya MCP: daftar mulai kosong, tambah, matikan tool, matikan koneksi, hapus."""
         api = lambda m, path, body=None: A.api_v1(None, m, "/api/v1" + path, {}, body or {})
@@ -326,7 +350,7 @@ class TestMCP(unittest.TestCase):
             code, tpl = api("GET", "/connections/templates")
             self.assertEqual(code, 200)
             self.assertIn("github", [t["id"] for t in tpl["items"]])
-            self.assertEqual([t["id"] for t in tpl["items"]], ["github", "mcp"])
+            self.assertEqual([t["id"] for t in tpl["items"]], ["github", "buffer", "mcp"])
             code, r = api("POST", "/connections", {"type": "mcp", "name": "gh", "url": srv.url + "/mcp", "token": "KUNCIRAHASIA"})
             self.assertEqual(code, 201, r)
             self.assertEqual((r["connection"]["status"], r["connection"]["tools"]), ("ok", 2))

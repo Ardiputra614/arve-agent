@@ -1881,7 +1881,8 @@ def mcp_connect_all(verbose=True):
         try:
             cl.connect()
         except urllib.error.HTTPError as e:
-            cl.error = f"HTTP {e.code}" + (" (API key salah/kedaluwarsa?)" if e.code in (401, 403) else "")
+            cl.error = f"HTTP {e.code}" + (" (API key salah atau kedaluwarsa)" if e.code in (401, 403) else
+                                          " (alamat server MCP tidak ditemukan, cek URL-nya)" if e.code == 404 else "")
         except Exception as e:
             cl.error = f"{type(e).__name__}: {e}"
         for t in cl.tools:
@@ -1935,7 +1936,13 @@ def integration_key_command(name, arg):
     c = MCP_CLIENTS.get(name)
     if c and not c.error:
         return f"✅ {label} tersambung: {len(c.tools)} tools siap dipakai."
-    return f"⚠️ Key tersimpan, tapi {label} gagal tersambung: {c.error if c else '?'}. Cek key-nya lalu kirim ulang."
+    err = c.error if c else "?"
+    if c and c.error and re.match(r"HTTP (401|403)\b", c.error):  # key ditolak: jangan disimpan
+        env_write(var, "")
+        os.environ.pop(var, None)
+        mcp_connect_all(verbose=False)
+        return f"❌ API key {label} ditolak (salah atau kedaluwarsa). Ambil key baru di {where}. Key tidak disimpan."
+    return f"⚠️ Key tersimpan, tapi {label} gagal tersambung: {err}. Coba lagi nanti atau cek key-nya."
 
 def _mcp_file_load():
     try:
@@ -2126,6 +2133,10 @@ CONNECTION_TEMPLATES = [
      "header": "Authorization", "needs_token": True,
      "token_hint": "Personal access token GitHub (github_pat_… atau ghp_…)",
      "help": "Repo, issue dan pull request. Aksi yang mengubah sesuatu tetap minta izin."},
+    {"id": "buffer", "type": "mcp", "title": "Buffer", "url": MCP_PRESETS["buffer"][1]["url"],
+     "header": "Authorization", "needs_token": True,
+     "token_hint": "API key Buffer (publish.buffer.com/settings/api)",
+     "help": "Jadwalkan dan kirim posting media sosial lewat akun Buffer. Cukup tempel API key."},
     {"id": "mcp", "type": "mcp", "title": "Server MCP lain", "url": "", "header": "Authorization",
      "needs_token": False, "token_hint": "Token atau API key (kosongkan bila tidak perlu)",
      "help": "Alamat Streamable HTTP, misalnya https://contoh.com/mcp."},
@@ -2175,6 +2186,18 @@ def connection_add(body):
             os.environ[k] = v
         return 201, {"info": f"{BIZ.SOURCES[src]['title']} tersambung.", "connection": connection_get(src)}
     name = str(body.get("name") or "").strip().lower()
+    host = urllib.parse.urlparse(str(body.get("url") or "").strip()).hostname or ""
+    if host == "buffer.com" or host.endswith(".buffer.com") or host.endswith(".bufferapp.com"):
+        name = "buffer"                     # alamat Buffer apa pun -> integrasi Buffer bawaan
+    if name in MCP_PRESETS and name in INTEGRATION_KEYS:
+        token = str(body.get("token") or "").strip()
+        if not token:
+            return 400, {"error": f"API key {INTEGRATION_KEYS[name][1]} wajib diisi."}
+        msg = integration_key_command(name, token)
+        c = MCP_CLIENTS.get(name)
+        if not c or c.error:
+            return 400, {"error": msg}
+        return 201, {"info": msg, "connection": connection_get(name)}
     ok, msg = mcp_add(name, str(body.get("url") or ""), str(body.get("token") or ""),
                       str(body.get("header") or "Authorization"), str(body.get("title") or ""))
     if not ok:

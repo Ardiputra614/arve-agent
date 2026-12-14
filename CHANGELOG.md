@@ -9,6 +9,11 @@
 - Integrasi seperti Buffer yang diaktifkan di satu chat tidak lagi ikut terkirim di chat lain.
 - Prompt dasar dipersingkat, deskripsi tool integrasi dipotong ke 300 huruf, dan deskripsi skill di daftar ke 160 huruf.
 
+## 2.3.3
+
+- Buffer bisa ditambah dari menu Koneksi cukup dengan API key. Alamat Buffer apa pun yang diisi di Server MCP lain otomatis memakai alamat resmi https://mcp.buffer.com/mcp.
+- Pesan galat lebih jelas: HTTP 404 berarti alamat server MCP salah, HTTP 401/403 berarti API key ditolak. Key Buffer/Composio yang ditolak tidak disimpan.
+
 ## 2.3.2
 
 - Pilihan ARVEPoS dan ARVEMART dihapus dari Tambah koneksi. Yang tersisa GitHub dan server MCP lain. Koneksi laporan yang sudah ada tetap tampil dan bisa dihapus.
