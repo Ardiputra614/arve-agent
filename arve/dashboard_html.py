@@ -333,7 +333,7 @@ async rules(){
       if($("#mrl"))$("#mrl").onclick=async()=>{try{toast((await papi("/mcp/reload",{})).info)}catch(x){fail(x)}}}
     catch(x){el.innerHTML=`<div class="empty s-failed">${esc(x.message)}</div>`}})},
 async integrations(){const [c,t]=await Promise.all([api("/connections"),api("/connections/templates")]);
-  $("#content").innerHTML=`<div class="card"><h3>Tambah koneksi</h3><p class="hint">Koneksi berjalan di server. Mulai kosong; tambah sendiri server MCP (mis. GitHub) atau laporan ARVEPoS/ARVEMART. Aksi yang mengubah sesuatu tetap minta izin.</p>
+  $("#content").innerHTML=`<div class="card"><h3>Tambah koneksi</h3><p class="hint">Koneksi berjalan di server. Mulai kosong; tambah sendiri GitHub atau server MCP lain. Aksi yang mengubah sesuatu tetap minta izin.</p>
   <form id="cfm" class="tools"><select id="ct">${t.items.map(x=>`<option value="${esc(x.id)}">${esc(x.title)}</option>`).join("")}</select>
   <input id="cn" placeholder="nama (huruf kecil)" size="14"><input id="cu" placeholder="URL" style="flex:1;min-width:220px"><input id="ck" type="password" placeholder="token" size="20" autocomplete="off">
   <button class="btn pri">Tambah</button></form><p class="k" id="ch"></p></div><div class="card" id="it"></div><div class="detail" id="ir" style="margin-top:16px;position:static" hidden></div>`;

@@ -326,7 +326,7 @@ class TestMCP(unittest.TestCase):
             code, tpl = api("GET", "/connections/templates")
             self.assertEqual(code, 200)
             self.assertIn("github", [t["id"] for t in tpl["items"]])
-            self.assertIn("arvepos", [t["id"] for t in tpl["items"]])
+            self.assertEqual([t["id"] for t in tpl["items"]], ["github", "mcp"])
             code, r = api("POST", "/connections", {"type": "mcp", "name": "gh", "url": srv.url + "/mcp", "token": "KUNCIRAHASIA"})
             self.assertEqual(code, 201, r)
             self.assertEqual((r["connection"]["status"], r["connection"]["tools"]), ("ok", 2))
