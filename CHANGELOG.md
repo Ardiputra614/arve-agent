@@ -2,6 +2,13 @@
 
 ## Belum dirilis
 
+## 2.4.0
+
+- Lebih hemat token. Chat baru "halo" kini sekitar 1.400 token masuk, dari sekitar 2.300.
+- Tool yang jarang dipakai (jadwal, gambar, simpan skill, dokumen) hanya dikirim bila pesan membutuhkannya, atau setelah agent memanggil use_tools. Namanya tetap disebut di prompt.
+- Integrasi seperti Buffer yang diaktifkan di satu chat tidak lagi ikut terkirim di chat lain.
+- Prompt dasar dipersingkat, deskripsi tool integrasi dipotong ke 300 huruf, dan deskripsi skill di daftar ke 160 huruf.
+
 ## 2.3.2
 
 - Pilihan ARVEPoS dan ARVEMART dihapus dari Tambah koneksi. Yang tersisa GitHub dan server MCP lain. Koneksi laporan yang sudah ada tetap tampil dan bisa dihapus.
