@@ -247,18 +247,26 @@ else
   ok "bubblewrap (sandbox shell) tersedia"
 fi
 
-# rsvg-convert (paket librsvg2-bin): agent membuat poster/desain sebagai SVG lalu mengubahnya ke PNG. ±1 MB.
-if ! command -v rsvg-convert >/dev/null 2>&1; then
-  if command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; }; then
-    $SUDO apt-get install -y -qq --no-install-recommends librsvg2-bin >/dev/null 2>&1 \
-      && ok "rsvg-convert (desain SVG → PNG) terpasang" \
-      || warn "librsvg2-bin gagal dipasang: desain SVG tidak bisa diubah ke PNG (sudo apt install librsvg2-bin)"
+# Paket untuk skill poster-sosmed (poster SVG → PNG). Yang sudah terpasang dilewati; tiap paket ±1–3 MB.
+APT_OK=0; command -v apt-get >/dev/null 2>&1 && { [ "$IS_ROOT" = "1" ] || [ -n "$SUDO" ]; } && APT_OK=1
+APT_FRESH=0
+apt_pasang() {   # apt_pasang PAKET… : tanpa paket rekomendasi; daftar paket diperbarui sekali bila pemasangan gagal
+  $SUDO apt-get install -y -qq --no-install-recommends "$@" >/dev/null 2>&1 && return 0
+  [ "$APT_FRESH" = "1" ] && return 1
+  APT_FRESH=1; $SUDO apt-get update -qq >/dev/null 2>&1 || return 1
+  $SUDO apt-get install -y -qq --no-install-recommends "$@" >/dev/null 2>&1
+}
+butuh() {   # butuh "CEK" PAKET "KETERANGAN" : pasang PAKET bila perintah CEK gagal
+  if eval "$1" >/dev/null 2>&1; then ok "$3 tersedia"; return 0; fi
+  if [ "$APT_OK" = "1" ]; then
+    apt_pasang "$2" && ok "$3 terpasang" || warn "$2 gagal dipasang ($3). Pasang manual: sudo apt install $2"
   else
-    warn "rsvg-convert belum ada (sudo apt install librsvg2-bin): desain SVG tidak bisa diubah ke PNG"
+    warn "$3 belum ada. Pasang manual: sudo apt install $2"
   fi
-else
-  ok "rsvg-convert (desain SVG → PNG) tersedia"
-fi
+}
+butuh "command -v rsvg-convert" librsvg2-bin "rsvg-convert (desain SVG → PNG)"
+butuh "command -v fc-match" fontconfig "fontconfig (ukur teks poster)"
+butuh "fc-list : family | grep -qi '^inter'" fonts-inter "font Inter (poster)"
 
 # ---------------------------------------------------------------- 2. salin program
 step "2/6 Pasang program ke $APP_DIR"
@@ -534,6 +542,21 @@ step "3/6 Konfigurasi ($ENV_FILE)"
 as_user mkdir -p "$CONF_DIR"; as_user chmod 700 "$CONF_DIR"
 if [ ! -f "$ENV_FILE" ]; then user_write "$ENV_FILE" < "$SRC_DIR/.env.example"; ok "file konfigurasi dibuat"; else ok "file konfigurasi lama dipakai"; fi
 as_user chmod 600 "$ENV_FILE"
+# skill bawaan repo (folder skills/): dipasang bila belum ada. Skill yang sudah ada tidak ditimpa (suntinganmu aman),
+# dan skill yang pernah dipasang lalu kamu hapus tidak dipasang lagi (dicatat di skills/.dari-repo).
+if [ -d "$SRC_DIR/skills" ]; then
+  as_user mkdir -p "$CONF_DIR/skills"
+  for d in "$SRC_DIR"/skills/*/; do
+    n="$(basename "$d")"
+    [[ "$n" =~ ^[a-z0-9][a-z0-9-]{0,63}$ ]] && [ -f "$d/SKILL.md" ] || continue
+    if as_user grep -qx "$n" "$CONF_DIR/skills/.dari-repo" 2>/dev/null; then continue; fi
+    if [ ! -e "$CONF_DIR/skills/$n" ]; then
+      tar -C "$SRC_DIR/skills" --exclude=__pycache__ -cf - "$n" | as_user tar -C "$CONF_DIR/skills" -xf - \
+        && ok "skill $n dipasang" || { warn "skill $n gagal dipasang"; continue; }
+    fi
+    as_user sh -c 'echo "$1" >> "$2"' sh "$n" "$CONF_DIR/skills/.dari-repo"
+  done
+fi
 if [ "${ARVE_FULL_ACCESS:-}" = "1" ] || [ "${ARVE_FULL_ACCESS:-}" = "0" ]; then
   set_env ARVE_FULL_ACCESS "$ARVE_FULL_ACCESS"
 fi

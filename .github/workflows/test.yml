@@ -58,6 +58,17 @@ jobs:
           grep -q "MemoryMax=" /etc/systemd/system/arve-agent.service
           arve --version
           sudo arve --version
+      - name: Dependensi poster & skill repo terpasang (dan tidak dipasang ulang bila dihapus)
+        run: |
+          command -v rsvg-convert && command -v fc-match
+          fc-list : family | grep -qi '^inter'
+          test "$(sudo stat -c '%U' /home/arve/.arve/skills/poster-sosmed/SKILL.md)" = "arve"
+          sudo -u arve grep -qx poster-sosmed /home/arve/.arve/skills/.dari-repo
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh | tee /tmp/ulang.txt
+          grep -q "rsvg-convert (desain SVG → PNG) tersedia" /tmp/ulang.txt
+          sudo -u arve rm -rf /home/arve/.arve/skills/poster-sosmed
+          sudo ARVE_NONINTERACTIVE=1 bash install.sh >/dev/null
+          if sudo test -e /home/arve/.arve/skills/poster-sosmed; then echo "skill yang dihapus terpasang lagi"; exit 1; fi
       - name: Batas resource systemd sesuai
         run: |
           systemctl show arve-agent -p MemoryMax -p MemoryHigh -p TasksMax -p CPUQuotaPerSecUSec -p OOMScoreAdjust -p MemorySwapMax

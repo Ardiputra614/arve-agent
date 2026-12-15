@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+## 2.7.1
+
+**Installer memasang kebutuhan poster otomatis**
+- Installer dan `arve update` kini memasang `librsvg2-bin`, `fontconfig`, dan `fonts-inter` bila belum ada. Paket yang sudah terpasang dilewati. Bila pemasangan gagal karena daftar paket usang, daftar diperbarui sekali lalu dicoba lagi.
+- Skill dari folder `skills/` repo (sekarang `poster-sosmed`) dipasang ke `~/.arve/skills/` bila belum ada. Skill yang sudah ada tidak ditimpa, dan skill yang pernah kamu hapus tidak dipasang lagi.
+
 ## 2.7.0
 
 **Semua pekerjaan berjalan di latar belakang**
