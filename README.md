@@ -212,6 +212,20 @@ Membaca file dan perintah baca (`cat`, `ls`, `grep`, `find`, `journalctl`, …) 
 - Kirim **`stop`** (atau `/stop`, `berhenti`, `batal`) kapan saja untuk menghentikan tugas yang sedang berjalan.
 - Tidak mau ditanya terus? Aktifkan **`ARVE_AUTO=1`** (bagian 14): edit di home langsung jalan, dengan cadangan otomatis dan **`/undo`**.
 
+### Aturan izin tetap dan batas keras
+
+Di chat dashboard dan aplikasi, kartu izin punya tombol **Izinkan**, **Tolak**, dan **Selalu izinkan** (menyimpan aturan "tidak usah tanya" untuk jenis tindakan itu). Aturan juga bisa diatur di menu **Aturan izin** (dashboard dan aplikasi), lewat API `/api/v1/rules`, atau cukup bilang di chat:
+
+- "Jangan pernah hapus issue di GitHub" → `jangan pernah` untuk `github:delete_issue` (langsung ditolak, tanpa ditanya)
+- "Tanya dulu sebelum baca repo privat" → `tanya dulu` untuk `github:get_file_contents`
+- "Tidak usah tanya untuk buat branch" → `tidak usah tanya` untuk `github:create_branch` (agent minta izinmu sekali untuk menyimpan aturannya)
+
+Pola: `koneksi:tool` (boleh `github:*`), `shell:<perintah>` (mis. `shell:npm test`), atau nama tool bawaan (`write_file`). Yang paling ketat menang. "Tidak usah tanya" berlaku di chat dan tugas latar belakang, tidak untuk jadwal dan mode perusahaan.
+
+**Batas keras** selalu minta izin, apa pun aturan atau mode izinnya, dan tidak bisa dimatikan: hapus data (repo, branch, file, database, `rm -r`, `git push --force`, `git reset --hard`), uang (bayar, transfer, refund, tagihan, langganan), keamanan akun (password, 2FA, token/secret, SSH key, kolaborator, repo jadi publik), serta `git push`, sudo/systemctl, folder di luar home agent, dan `ARVE_ASK_PATHS`. Kartunya ditandai 🔒 tanpa tombol Selalu izinkan.
+
+**Mode bebas** (tombol ⚡ di chat): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
+
 ### Konfigurasi Telegram
 1. Chat **@BotFather**, kirim `/newbot`, lalu ikuti langkahnya dan salin **token** yang diberikan.
 2. Chat **@userinfobot** untuk mengetahui **ID Telegram**-mu.
@@ -349,10 +363,11 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Seja
 | Kelompok | Menu | Isi |
 |---|---|---|
 | Utama | Ringkasan | kesehatan sistem, tugas, persetujuan, token, server, aktivitas terbaru, tombol **Update sekarang** bila ada versi baru |
-| | Chat | chat dengan agent atau **CEO**, lampirkan gambar/dokumen (tombol 📎, tarik, atau tempel), tombol izin di setiap aksi |
+| | Chat | chat dengan agent atau **CEO**, lampirkan gambar/dokumen (tombol 📎, tarik, atau tempel), tombol izin di setiap aksi (Izinkan, Tolak, Selalu izinkan) |
 | | Dokumen | file tersimpan dan semua lampiran chat: unggah, unduh, simpan permanen, hapus |
 | | Tugas | papan tugas: tambah, ubah status + catatan, batalkan, hapus |
 | | Persetujuan | setujui/tolak aksi berisiko, beserta riwayatnya |
+| | Aturan izin | jangan pernah / tanya dulu / tidak usah tanya per jenis tindakan, daftar batas keras |
 | Otomasi | Jadwal | buat (dengan izin file/shell), jalankan sekarang, matikan, hapus tugas terjadwal |
 | | Perusahaan | divisi (tambah/ubah/hapus), profil perusahaan, jalankan siklus, jadwal siklus, `settings.json` (izin otomatis) |
 | Agent | Model | cari & ganti model / provider |

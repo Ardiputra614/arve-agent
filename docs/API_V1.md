@@ -92,7 +92,9 @@ POST /chat                     {"text": "...", "conversation_id": 12, "mode": "a
                                → 202 {"task_id", "conversation_id", "stream": "/api/v1/chat/stream/{task_id}"}
 GET  /chat/stream/{task_id}    Server-Sent Events sampai tugas selesai (header Last-Event-ID atau ?after= untuk menyambung)
 GET  /chat/events/{task_id}?after=N    event yang sama dalam JSON (polling)
-POST /chat/{task_id}/confirm   {"id": "<id dari approval.required>", "ok": "y"|"n"|"a"}
+POST /chat/{task_id}/confirm   {"id": "<id dari approval.required>", "ok": "y"|"n"|"a"|"r"}
+                               y izinkan sekali · n tolak · a izinkan + tulis file 10 menit (bila file_grant) ·
+                               r izinkan + simpan aturan "tidak usah tanya" untuk rule_pattern (bila ada; selain itu sama dengan y)
 GET  /conversations            daftar percakapan
 POST /conversations            {"title", "mode"}
 GET  /conversations/{id}           detail + active_task_id (tugas yang masih berjalan, untuk menyambung ulang stream)
@@ -111,7 +113,7 @@ Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
 | `assistant.delta` | `text` (teks jawaban terbaru) |
 | `tool.result` | `tool`, `role`, `args`, `result` (baris pertama) |
 | `agent.started` / `agent.completed` | `agent`, `report` (mode CEO) |
-| `approval.required` | `id`, `what`; jawab lewat `/chat/{task_id}/confirm` |
+| `approval.required` | `id`, `what`, `rule_pattern` (pola untuk tombol Selalu izinkan, `null` bila batas keras), `hard_limit` (kategori batas keras atau `null`), `reason`, `file_grant`; jawab lewat `/chat/{task_id}/confirm` |
 | `task.completed` | `text`, `conversation_id` |
 | `task.failed` | `error`, `cancelled` |
 
@@ -134,7 +136,8 @@ Pekerjaan panjang berjalan sebagai tugas latar belakang (`owner` = `background`)
 GET  /background?conversation_id=12   pekerjaan yang belum selesai (pesan chat yang berjalan dulu, lalu tugas latar belakang,
                                        lalu pesan berlampiran yang antre)
                                        → {"items": [{"id", "title", "status", "conversation_id", "kind", "running", "steps",
-                                                     "last_tool", "started_ts", "queue_position"}], "running", "enabled"}
+                                                     "last_tool", "started_ts", "queue_position", "ask"}], "running", "enabled"}
+                                       ask: null, atau permintaan izin yang menunggu (isi sama dengan event approval.required)
 POST /background                      {"conversation_id": 12, "title": "...", "instruction": "..."}
                                        → 202 {"task_id", "conversation_id", "stream"} (instruksi juga disimpan sebagai pesan pengguna)
 POST /background/{id}/note            {"text": "fokus ke harga"} → arahan dibaca agent sebelum langkah berikutnya
@@ -142,6 +145,33 @@ POST /background/{id}/cancel          hentikan (yang berjalan berhenti di langka
 ```
 
 `GET /conversations/{id}` juga berisi `background` (daftar yang sama untuk percakapan itu), `active_task_ids` (semua pesan chat yang belum selesai, untuk menyambung ulang stream-nya), dan `active_task_id` (yang terakhir; dipertahankan untuk klien lama). Aplikasi cukup memanggil `GET /conversations/{id}` tiap beberapa detik selama `background` tidak kosong, lalu mengambil pesan baru lewat `/messages?after=`.
+
+## Aturan izin tetap
+
+Aturan "jangan pernah" (`never`), "tanya dulu" (`ask`), atau "tidak usah tanya" (`allow`) per jenis tindakan. Pola glob dicocokkan dengan kunci tindakan:
+
+- tool koneksi/MCP: `koneksi:tool`, mis. `github:create_branch`, `github:*`
+- perintah shell: `shell:<perintah>`, mis. `shell:npm test` (tanpa `*` juga cocok dengan argumen di belakangnya)
+- tool bawaan: nama tool, mis. `write_file`
+
+Bila beberapa aturan cocok, yang paling ketat menang (never > ask > allow). Pola yang sama menggantikan aturan lama. Pola terlalu luas (`*`, `shell:*`) ditolak. Batas keras (hapus data, uang, keamanan akun, plus `git push`, sudo, di luar home agent, `ARVE_ASK_PATHS`) selalu ditanya walau ada aturan `allow`; `never` tetap memblokirnya.
+
+```
+GET    /rules                 → {"items": [{"id", "action", "pattern", "note", "source", "created"}], "hard_limits", "labels", "free_mode"}
+POST   /rules                 {"action": "never"|"ask"|"allow", "pattern": "github:create_branch", "note": ""}
+                              → 201 aturan (+ "warning" bila pola allow termasuk batas keras)
+PATCH  /rules/{id}            {"action", "note"}
+DELETE /rules/{id}
+POST   /rules/check           {"key": "github:delete_repository", "args": "{...}"} → {"decision", "rule", "hard_limit"}
+```
+
+**Mode bebas:** semua tindakan "ubah" dijalankan tanpa bertanya sampai waktunya habis atau dimatikan. Batas keras, `ask`, dan `never` tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan. Status juga ada di `GET /rules`, `GET /dashboard/summary`, dan `GET /conversations/{id}` sebagai `free_mode`.
+
+```
+GET    /rules/free-mode       → {"on": true|false, "until": unix|null, "since": unix}
+POST   /rules/free-mode       {"minutes": 10|60|null}   (null = sampai dimatikan, 1–1440 menit)
+DELETE /rules/free-mode       → {"on": false}
+```
 
 ## Koneksi
 

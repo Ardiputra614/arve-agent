@@ -58,6 +58,29 @@ class TestApiV1(unittest.TestCase):
     def r(self, method, path, body=None):
         return self.req(method, path, body, self.tok)
 
+    def test_rules_and_free_mode(self):
+        code, r = self.r("POST", "/api/v1/rules", {"action": "allow", "pattern": "github__create_branch"})
+        self.assertEqual((code, r["pattern"], r["warning"]), (201, "github:create_branch", None))
+        code, w = self.r("POST", "/api/v1/rules", {"action": "allow", "pattern": "github:delete_repository"})
+        self.assertIn("batas keras", w["warning"])
+        self.assertEqual(self.r("POST", "/api/v1/rules", {"action": "allow", "pattern": "*"})[0], 400)
+        self.assertEqual(self.r("POST", "/api/v1/rules", {"action": "maybe", "pattern": "x"})[0], 400)
+        code, c = self.r("POST", "/api/v1/rules/check", {"key": "github:create_branch"})
+        self.assertEqual((c["decision"], c["hard_limit"]), ("allow", None))
+        self.assertEqual(self.r("PATCH", f"/api/v1/rules/{r['id']}", {"action": "never"})[1]["action"], "never")
+        code, lst = self.r("GET", "/api/v1/rules")
+        self.assertEqual(len(lst["items"]), 2)
+        self.assertTrue(lst["hard_limits"])
+        self.assertEqual(self.r("DELETE", f"/api/v1/rules/{r['id']}")[0], 200)
+        self.assertEqual(self.r("DELETE", f"/api/v1/rules/{w['id']}")[0], 200)
+        self.assertEqual(self.r("DELETE", "/api/v1/rules/nope")[0], 404)
+        self.assertEqual(self.req("GET", "/api/v1/rules")[0], 401)
+        code, f = self.r("POST", "/api/v1/rules/free-mode", {"minutes": 60})
+        self.assertTrue(f["on"])
+        self.assertTrue(self.r("GET", "/api/v1/dashboard/summary")[1]["free_mode"]["on"])
+        self.assertEqual(self.r("POST", "/api/v1/rules/free-mode", {"minutes": 99999})[0], 400)
+        self.assertFalse(self.r("DELETE", "/api/v1/rules/free-mode")[1]["on"])
+
     def test_health_public_rest_needs_auth(self):
         self.assertEqual(self.req("GET", "/api/v1/health"), (200, {"status": "ok"}))
         for m, p in (("GET", "/api/v1/me"), ("GET", "/api/v1/tasks"), ("POST", "/api/v1/tasks"),
