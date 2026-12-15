@@ -4664,15 +4664,15 @@ class ApiUI:
     def confirm(self, what):
         c = {"id": secrets.token_hex(4), "what": what, "ev": threading.Event(), "ok": None, "task": self.s.tid}
         DB.task_update(db_path(), self.s.tid, _now_label(), status=DB.APPROVAL_REQUIRED, actor="agent", force=True)
-        CHAT_CONFIRM[c["id"]] = c
+        c.update(pattern=CONFIRM_CTX.get("pattern"), hard=CONFIRM_CTX.get("hard"), why=CONFIRM_CTX.get("why"),
+                 key=CONFIRM_CTX.get("key"),
+                 grant=(CURRENT_CALL or ("",))[0] in GRANT_TOOLS and not CONFIRM_CTX.get("force"))
         # juga dicatat di antrean Persetujuan, supaya tugas yang menunggu izin selalu terlihat dan bisa dijawab di sana
         c["aid"] = DB.approval_add(db_path(), role=CURRENT_ROLE or "agent", tool=CHAT_APPROVAL_TOOL,
                                    args={"task_id": self.s.tid, "confirm": c["id"]}, cwd="",
                                    why=f"Tugas #{self.s.tid}", preview=what[:1500], status="pending",
                                    created=_fmt(time.time()), ts=time.time())
-        c.update(pattern=CONFIRM_CTX.get("pattern"), hard=CONFIRM_CTX.get("hard"), why=CONFIRM_CTX.get("why"),
-                 key=CONFIRM_CTX.get("key"),
-                 grant=(CURRENT_CALL or ("",))[0] in GRANT_TOOLS and not CONFIRM_CTX.get("force"))
+        CHAT_CONFIRM[c["id"]] = c          # baru didaftarkan setelah lengkap: kartu di bar tidak pernah setengah jadi
         self.s.emit("approval.required", id=c["id"], what=what[:1000], approval_id=c["aid"], **ask_fields(c))
         try:
             answered = c["ev"].wait(approval_timeout())
