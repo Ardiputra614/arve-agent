@@ -5,7 +5,7 @@
 ## 2.6.1
 
 **Tool koneksi (mis. GitHub) benar-benar dipakai agent**
-- Perbaikan: koneksi GitHub tampil "Tersambung" tetapi agent menjawab tidak bisa memakai tool-nya. Sejak 2.4.0 tool koneksi baru dikirim ke model setelah agent memanggil `use_integration`, dan prompt hanya menulis "github (N tools)", jadi model sering tidak tahu harus menyalakannya.
+- Perbaikan: koneksi GitHub tampil "Tersambung" tetapi agent menjawab tidak bisa memakai tool-nya. Tool koneksi baru dikirim ke model setelah agent memanggil `use_integration`, sedangkan prompt hanya menulis "github (N tools)" dan deskripsi `use_integration` hanya menyebut Buffer dan Composio, jadi model sering tidak tahu harus menyalakannya.
 - Koneksi kini otomatis aktif bila pesan menyebut nama atau judulnya. Untuk GitHub juga kata *repo*, *issue*, *pull request*, *PR #nomor*, dan *commit*. Chat yang tidak menyinggungnya tetap hemat token.
 - Prompt sistem kini menyebut contoh tool tiap koneksi dan menyuruh agent memanggil `use_integration` dulu, bukan menolak.
 - `use_integration` dan prompt tidak lagi menyebut tool yang dimatikan di menu Koneksi.
