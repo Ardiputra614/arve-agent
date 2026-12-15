@@ -2,6 +2,18 @@
 
 ## Belum dirilis
 
+## 2.8.0
+
+**Izin seperti Claude Duet**
+- Kartu izin di chat (dashboard dan aplikasi) kini punya tombol **Selalu izinkan**: izinkan sekali dan simpan aturan "tidak usah tanya" untuk jenis tindakan itu (mis. `github:create_branch`, `shell:npm test`). Tombol ini tidak muncul untuk batas keras.
+- Tugas latar belakang yang butuh izin menampilkan kartu Izinkan/Tolak langsung di barisnya (`GET /conversations/{id}` → `background[].ask`).
+- Tombol "Izinkan + file 10 menit" di kartu chat kini benar-benar memberi izin tulis file 10 menit (sebelumnya hanya mengizinkan sekali), dan hanya muncul untuk tulis/edit file.
+- **Aturan tetap:** "jangan pernah", "tanya dulu", atau "tidak usah tanya" per jenis tindakan, disimpan di `~/.arve/rules.json` (izin 600). Pola glob untuk tool koneksi (`github:*`), perintah shell (`shell:git status`), atau tool bawaan (`write_file`). Bila beberapa aturan cocok, yang paling ketat menang. "Jangan pernah" langsung menolak tanpa bertanya, juga untuk tool baca. "Tanya dulu" juga berlaku untuk tool baca. "Tidak usah tanya" berlaku di chat dan tugas latar belakang, tidak untuk jadwal dan mode perusahaan.
+- Aturan bisa diatur dari dashboard (menu **Aturan izin**), aplikasi, API, atau chat ("tidak usah tanya untuk buat branch"). Lewat chat, aturan "jangan pernah"/"tanya dulu" langsung disimpan, sedangkan "tidak usah tanya" dan menghapus aturan selalu minta izinmu dulu. Tool chat `permission_rules` hanya dikirim ke model bila pesan menyebut izin atau aturan (hemat token), dan tidak tersedia untuk jadwal atau divisi.
+- **Batas keras:** hapus data (hapus repo/branch/file/database, `rm -r`, `git push --force`, `git reset --hard`), uang (bayar, transfer, refund, tagihan, langganan), dan keamanan akun (password, 2FA, token/secret, SSH key, kolaborator, repo jadi publik) selalu minta izin di mode apa pun, termasuk mode `all`, aturan "tidak usah tanya", dan izin otomatis tugas terjadwal/perusahaan. Batas keras lama (`git push`, sudo/systemctl, di luar home agent, `ARVE_ASK_PATHS`) tetap berlaku dan kini juga tidak bisa dilewati izin otomatis tugas terjadwal.
+- API baru: `GET/POST /api/v1/rules`, `PATCH/DELETE /api/v1/rules/{id}`, `POST /api/v1/rules/check`. Event `approval.required` berisi `rule_pattern`, `hard_limit`, `reason`, `file_grant`; `POST /chat/{task_id}/confirm` menerima `ok: "r"`.
+- Terminal: jawaban `r` di pertanyaan izin menyimpan aturan "tidak usah tanya".
+- **Mode bebas:** satu tombol di chat (dashboard dan aplikasi) membuat agent menjalankan semua tindakan "ubah" tanpa bertanya, selama 10 menit, 1 jam, atau sampai dimatikan. Batas keras, aturan "tanya dulu", dan "jangan pernah" tetap berlaku. Tidak berlaku untuk jadwal, mode perusahaan, dan sub-agent. Chat menampilkan banner selama mode ini aktif. Disimpan di `~/.arve/free_mode.json`. API: `GET/POST/DELETE /api/v1/rules/free-mode`; `free_mode` juga ada di `GET /rules`, `/dashboard/summary`, dan `GET /conversations/{id}`.
 ## 2.6.1
 
 **Tool koneksi (mis. GitHub) benar-benar dipakai agent**
