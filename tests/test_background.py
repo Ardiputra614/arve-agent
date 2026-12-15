@@ -161,6 +161,102 @@ class TestBackground(unittest.TestCase):
         self.assertEqual(A.task_note(10**9, "halo")[0], 404)
         self.assertEqual(A.task_note(tid, " ")[0], 400)
 
+    def test_every_chat_message_is_background_work(self):
+        """Pesan chat biasa juga tampil sebagai pekerjaan: chat tidak menunggu, bisa diarahkan, dan pesan
+        berlampiran antre tanpa mengunci chat."""
+        gate, seen = threading.Event(), {}
+
+        def script(kind, ms, names):
+            if kind == "side":
+                last = ms[-1]["content"]
+                if "lewati" in last and not any(m["role"] == "tool" for m in ms):
+                    tid = int(ms[0]["content"].split("- #")[1].split(" ")[0])
+                    return {"role": "assistant", "content": None,
+                            "tool_calls": [tool_call("s1", "steer_task", {"id": tid, "note": "lewati bagian A"})]}
+                seen["side"] = ms[0]["content"]
+                return {"role": "assistant", "content": "Masih dikerjakan."}
+            if not any(m["role"] == "tool" for m in ms[1:]):
+                return {"role": "assistant", "content": None,
+                        "tool_calls": [tool_call("m1", "use_tools", {"names": "x"})]}
+            gate.wait(10)
+            seen["main"] = json.dumps(ms)
+            return {"role": "assistant", "content": "Selesai."}
+
+        llm = FakeLLM(script)
+        code, r = A.chat_start(llm, "rapikan laporan bulanan", self.cid)
+        tid = r["task_id"]
+        wait_for(lambda: A.BUSY_WITH["tid"] == tid and A.BUSY_WITH["steps"] >= 1)
+        item = wait_for(lambda: [b for b in A.bg_items(self.cid) if b["id"] == tid])[0]
+        self.assertEqual((item["kind"], item["running"], item["last_tool"]), ("chat", True, "use_tools"))
+
+        # chat lagi: langsung dijawab, ringkasannya menyebut pesan yang sedang dikerjakan
+        code, r2 = A.chat_start(llm, "udah sampai mana?", self.cid)
+        wait_for(lambda: self.status(r2["task_id"]) == A.DB.COMPLETED, 5)
+        self.assertIn(f"#{tid} [pesan chat sedang dikerjakan", seen["side"])
+        code, r3 = A.chat_start(llm, "lewati bagian A ya", self.cid)
+        wait_for(lambda: self.status(r3["task_id"]) == A.DB.COMPLETED, 5)
+        self.assertEqual(A.TASK_NOTES.get(tid), ["lewati bagian A"])
+
+        # pesan berlampiran tidak bisa dijawab chat samping: antre, tampil di bilah, bisa dibatalkan langsung
+        f = A.file_store("data.txt", b"isi", origin="user")
+        code, r4 = A.chat_start(llm, "cek file ini", self.cid, files=[f["id"]])
+        wait_for(lambda: r4["task_id"] in A.CHAT_WAITING)
+        q = [b for b in A.bg_items(self.cid) if b["id"] == r4["task_id"]][0]
+        self.assertEqual((q["kind"], q["running"], q["status"]), ("chat", False, A.DB.PENDING))
+        A.task_cancel(r4["task_id"], "tes")
+        self.assertIn("Dibatalkan sebelum dikerjakan", self.msgs()[-1])
+
+        gate.set()
+        wait_for(lambda: self.status(tid) == A.DB.COMPLETED)
+        self.assertIn("lewati bagian A", seen["main"])        # arahan dibaca sebelum langkah berikutnya
+        wait_for(lambda: r4["task_id"] not in A.CHAT_WAITING)
+        time.sleep(0.3)
+        self.assertEqual(self.status(r4["task_id"]), A.DB.CANCELLED)
+        self.assertEqual(sum("Dibatalkan" in m for m in self.msgs()), 1)
+        self.assertEqual(A.bg_items(self.cid), [])
+        # tanya-jawab chat samping masuk ke riwayat giliran berikutnya
+        self.assertIn("udah sampai mana?", json.dumps(A.CONV_SIDE.get(self.cid, [])))
+
+    def test_telegram_side_chat(self):
+        sent = []
+
+        class Bot:
+            queue = []
+            def send(self, chat, text, **k): sent.append((chat, text))
+            send_md = send
+
+        def script(kind, ms, names):
+            self.assertEqual(names, {"queue_task", "steer_task", "stop_task"})
+            if not any(m["role"] == "tool" for m in ms):
+                return {"role": "assistant", "content": None, "tool_calls": [
+                    tool_call("t1", "steer_task", {"note": "pakai bahasa santai"}),
+                    tool_call("t2", "queue_task", {"instruction": "cek situs"})]}
+            return {"role": "assistant", "content": "Oke, sudah aku teruskan."}
+
+        bot = Bot()
+        ui = A.TelegramUI(bot, 77, {5})
+        A.TG_BUSY["llm"] = FakeLLM(script)
+        A.tg_busy(77, "tulis artikel")
+        try:
+            ui.tool("write_file", "{}", "ok")
+            self.assertEqual((A.TG_BUSY["steps"], A.TG_BUSY["last"]), (1, "write_file"))
+            ui.incoming({"message": {"chat": {"id": 77}, "from": {"id": 5}, "text": "santai aja ya"}})
+            wait_for(lambda: sent)
+            self.assertEqual(sent[-1], (77, "Oke, sudah aku teruskan."))
+            self.assertEqual(A.TASK_NOTES.get(("tg", 77)), ["pakai bahasa santai"])
+            self.assertEqual(bot.queue[-1]["message"]["text"], "cek situs")
+            # perintah dan file tetap antre, dengan tanda diterima
+            ui.incoming({"message": {"chat": {"id": 77}, "from": {"id": 5}, "text": "/status"}})
+            self.assertEqual(bot.queue[-1]["message"]["text"], "/status")
+            self.assertIn("Diterima", sent[-1][1])
+            # orang lain tidak dijawab
+            ui.incoming({"message": {"chat": {"id": 9}, "from": {"id": 9}, "text": "halo"}})
+            self.assertEqual(len([s for s in sent if s[0] == 9]), 0)
+        finally:
+            A.tg_busy(None)
+            A.TG_BUSY["llm"] = None
+        self.assertNotIn(("tg", 77), A.TASK_NOTES)
+
 
 if __name__ == "__main__":
     unittest.main()

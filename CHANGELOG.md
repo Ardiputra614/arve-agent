@@ -14,6 +14,18 @@
 - API baru: `GET/POST /api/v1/rules`, `PATCH/DELETE /api/v1/rules/{id}`, `POST /api/v1/rules/check`. Event `approval.required` berisi `rule_pattern`, `hard_limit`, `reason`, `file_grant`; `POST /chat/{task_id}/confirm` menerima `ok: "r"`.
 - Terminal: jawaban `r` di pertanyaan izin menyimpan aturan "tidak usah tanya".
 - **Mode bebas:** satu tombol di chat (dashboard dan aplikasi) membuat agent menjalankan semua tindakan "ubah" tanpa bertanya, selama 10 menit, 1 jam, atau sampai dimatikan. Batas keras, aturan "tanya dulu", dan "jangan pernah" tetap berlaku. Tidak berlaku untuk jadwal, mode perusahaan, dan sub-agent. Chat menampilkan banner selama mode ini aktif. Disimpan di `~/.arve/free_mode.json`. API: `GET/POST/DELETE /api/v1/rules/free-mode`; `free_mode` juga ada di `GET /rules`, `/dashboard/summary`, dan `GET /conversations/{id}`.
+
+## 2.7.0
+
+**Semua pekerjaan berjalan di latar belakang**
+- Chat tidak pernah terkunci lagi. Aplikasi dan dashboard boleh mengirim pesan berikutnya kapan saja; setiap pesan punya stream sendiri dan beberapa jawaban bisa berjalan bersamaan.
+- Pesan chat yang sedang dikerjakan agent utama kini tampil di bilah tugas (`kind` = `chat`) dengan progres langkah, dan bisa diarahkan atau dihentikan seperti tugas latar belakang.
+- Pesan berlampiran yang datang saat agent sibuk masuk antrean, terlihat di bilah, dan bisa dihentikan sebelum dikerjakan. Sebelumnya chat menunggu.
+- Arahan yang datang saat langkah terakhir tidak hilang lagi: agent melanjutkan satu giliran untuk mengikutinya.
+- Tanya-jawab chat samping masuk ke riwayat giliran agent berikutnya, jadi agent tahu apa yang sudah dibahas.
+- Telegram: pesan teks yang datang selagi agent bekerja langsung dijawab chat samping (progres, arahan, berhenti, antrekan pekerjaan baru). Perintah, foto, dan file masuk antrean dengan balasan "Diterima".
+- API: `GET /conversations/{id}` berisi `active_task_ids`; item `background` berisi `kind`.
+
 ## 2.6.1
 
 **Tool koneksi (mis. GitHub) benar-benar dipakai agent**

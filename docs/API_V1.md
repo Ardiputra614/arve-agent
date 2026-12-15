@@ -125,13 +125,17 @@ Pekerjaan panjang berjalan sebagai tugas latar belakang (`owner` = `background`)
 
 - Di chat, agent memakai tool `run_in_background` untuk pekerjaan panjang, lalu menjawab singkat. Hasil akhirnya masuk ke percakapan sebagai pesan baru dengan `meta.background = true`.
 - Pesan yang datang saat agent utama sibuk (lebih dari `ARVE_SIDE_WAIT` detik, bawaan 2) dijawab **chat samping**: satu panggilan model ringan (`ARVE_MODEL_ECONOMICAL` bila diset) yang hanya melihat ringkasan status tugas, bukan log lengkapnya. Chat samping bisa mengantrekan tugas baru, mengirim arahan ke tugas yang berjalan, dan menghentikannya bila diminta. Pesan berlampiran tetap menunggu agent utama. Event dan pesannya sama seperti chat biasa (`task.completed` berisi `side: true`).
+- Semua pekerjaan bersifat latar belakang: klien tidak perlu menunggu jawaban sebelum mengirim pesan berikutnya. Setiap `POST /chat` punya stream sendiri, dan beberapa stream boleh dibuka bersamaan.
+- Pesan chat yang sedang dikerjakan agent utama juga tampil di daftar `background` (`kind` = `chat`) dan bisa diarahkan atau dihentikan lewat endpoint di bawah. Arahan yang datang saat langkah terakhir tetap dibaca (agent melanjutkan satu giliran lagi).
+- Pesan berlampiran yang datang saat agent sibuk masuk antrean: tampil dengan `kind` = `chat`, `running` = false, stream-nya mengirim event `info` berisi "Antre…", dan bisa dihentikan sebelum dikerjakan.
 - Tugas latar belakang memakai `ARVE_MODEL_STRONG` bila diset, selain itu model utama.
 - `ARVE_BACKGROUND=0` mematikan semuanya (perilaku lama: pesan menunggu giliran).
 - Server dimulai ulang: tugas yang belum selesai ditandai gagal.
 
 ```
-GET  /background?conversation_id=12   tugas latar belakang yang belum selesai
-                                       → {"items": [{"id", "title", "status", "conversation_id", "running", "steps",
+GET  /background?conversation_id=12   pekerjaan yang belum selesai (pesan chat yang berjalan dulu, lalu tugas latar belakang,
+                                       lalu pesan berlampiran yang antre)
+                                       → {"items": [{"id", "title", "status", "conversation_id", "kind", "running", "steps",
                                                      "last_tool", "started_ts", "queue_position", "ask"}], "running", "enabled"}
                                        ask: null, atau permintaan izin yang menunggu (isi sama dengan event approval.required)
 POST /background                      {"conversation_id": 12, "title": "...", "instruction": "..."}
@@ -140,7 +144,7 @@ POST /background/{id}/note            {"text": "fokus ke harga"} → arahan diba
 POST /background/{id}/cancel          hentikan (yang berjalan berhenti di langkah berikutnya, yang antre tidak dimulai)
 ```
 
-`GET /conversations/{id}` juga berisi `background` (daftar yang sama untuk percakapan itu). `active_task_id` kini hanya menunjuk pesan chat, bukan tugas latar belakang. Aplikasi cukup memanggil `GET /conversations/{id}` tiap beberapa detik selama `background` tidak kosong, lalu mengambil pesan baru lewat `/messages?after=`.
+`GET /conversations/{id}` juga berisi `background` (daftar yang sama untuk percakapan itu), `active_task_ids` (semua pesan chat yang belum selesai, untuk menyambung ulang stream-nya), dan `active_task_id` (yang terakhir; dipertahankan untuk klien lama). Aplikasi cukup memanggil `GET /conversations/{id}` tiap beberapa detik selama `background` tidak kosong, lalu mengambil pesan baru lewat `/messages?after=`.
 
 ## Aturan izin tetap
 
