@@ -224,7 +224,7 @@ Pola: `koneksi:tool` (boleh `github:*`), `shell:<perintah>` (mis. `shell:npm tes
 
 **Batas keras** selalu minta izin, apa pun aturan atau mode izinnya, dan tidak bisa dimatikan: hapus data (repo, branch, file, database, `rm -r`, `git push --force`, `git reset --hard`), uang (bayar, transfer, refund, tagihan, langganan), keamanan akun (password, 2FA, token/secret, SSH key, kolaborator, repo jadi publik), serta `git push`, sudo/systemctl, folder di luar home agent, dan `ARVE_ASK_PATHS`. Kartunya ditandai 🔒 tanpa tombol Selalu izinkan.
 
-**Mode bebas** (tombol ⚡ di chat): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku, dan mode ini tidak berlaku untuk jadwal, mode perusahaan, dan sub-agent.
+**Mode bebas** (tombol ⚡ di chat): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
 
 ### Konfigurasi Telegram
 1. Chat **@BotFather**, kirim `/newbot`, lalu ikuti langkahnya dan salin **token** yang diberikan.
@@ -268,12 +268,26 @@ arve "jelaskan struktur proyek ini"         # sekali jalan
 Skill bawaan **sosmed-iklan** menjadikan agent pengelola media sosial & iklan: kalender konten, desain visual, caption, penjadwalan Buffer (setelah kamu setujui), rencana & copy iklan, dan laporan.
 
 **Membuat gambar — dua cara:**
-- **Desain berteks (poster promo, harga, pengumuman):** agent menulis SVG lalu mengubahnya ke PNG dengan `rsvg-convert`. Gratis dan ringan. Installer memasang `librsvg2-bin` otomatis (bila gagal: `sudo apt install -y librsvg2-bin`).
+- **Desain berteks (poster promo, harga, pengumuman):** agent menulis SVG lalu mengubahnya ke PNG dengan `rsvg-convert`. Gratis dan ringan. Installer dan `arve update` memasang `librsvg2-bin`, `fontconfig`, dan `fonts-inter` otomatis bila belum ada; yang sudah terpasang dilewati (bila gagal: `sudo apt install -y librsvg2-bin fontconfig fonts-inter`).
 - **Foto/ilustrasi AI:** tool `generate_image` (berbayar per gambar, selalu minta izin).
   - **Otomatis ikut provider chat-mu** (mis. 9Router, OpenRouter): URL & key sama, model gambar dipilih otomatis dari daftar model provider (nama berisi `image`, `imagen`, `flux`, …). ARVE mencoba jalur `images/generations`, lalu jalur chat bila model gambar provider bekerja lewat chat.
   - Pilih model tertentu: `ARVE_IMAGE_MODEL=nama-model`. Provider lain: `ARVE_IMAGE_BASE_URL` + `ARVE_IMAGE_API_KEY`. OpenAI langsung: `/imagegen sk-...`.
   - Cek yang dipakai: `/status` → baris "Generator gambar".
 Gambar disimpan di folder kerja (`gambar/…png` atau path yang kamu minta) dan langsung dikirim ke Telegram. Tidak menambah beban server: gambar dibuat di server provider.
+
+**Poster rapi tanpa browser — skill `poster-sosmed`:**
+Installer dan `arve update` memasangnya otomatis bila belum ada. Pasang manual (mis. setelah kamu menghapusnya):
+```bash
+arve skill add Ardiputra614/arve-agent/skills/poster-sosmed     # Telegram: /skills add Ardiputra614/arve-agent/skills/poster-sosmed
+```
+- Cara kerjanya: agent menulis konfigurasi JSON (brand, pill "SEGERA HADIR", judul dengan kata aksen `*...*`, sub atau poin bercentang, adegan, maskot + balon kata, CTA "Ikuti @akun"), lalu `skills/poster-sosmed/buat_poster.py` merakitnya jadi **SVG** dan `rsvg-convert` mengubahnya ke PNG 1080×1350 (feed), 1080×1920 (story), atau 1080×1080. Tulisan tidak pernah salah eja; judul otomatis dibungkus dan dikecilkan supaya muat, dan perakit memberi `PERINGATAN` bila teks kepanjangan.
+- Adegan: tiga ilustrasi 3D isometrik bawaan (`rak`, `kasir`, `grafik`) yang selalu jalan tanpa AI, atau gambar dari AI gratis **tanpa tulisan** (tepinya dipudarkan supaya menyatu).
+- Perakit hanya memakai pustaka standar Python. Agent mengunduhnya sekali ke `poster/buat_poster.py` di folder kerja (dari repo ini lewat `curl`), karena folder skill tidak terlihat dari sandbox.
+- **Server:** `librsvg2-bin`, `fontconfig`, dan `fonts-inter` dipasang otomatis oleh installer dan `arve update` (dilewati bila sudah ada). Untuk font Poppins, salin `Poppins-ExtraBold.ttf` dan `Poppins-SemiBold.ttf` ke `/usr/local/share/fonts/` lalu `sudo fc-cache -f`. Tidak perlu Chrome atau browser apa pun.
+- **AI gambar gratis (opsional):** Pollinations. Buat key di enter.pollinations.ai, lalu
+  `arve config` dan tambahkan `ARVE_IMAGE_BASE_URL=https://gen.pollinations.ai/v1`, `ARVE_IMAGE_API_KEY=sk_...`, `ARVE_IMAGE_MODEL=flux`, lalu `arve restart`. Kualitasnya di bawah model berbayar, tapi cukup untuk adegan latar. (Cloudflare Workers AI belum didukung: tidak punya endpoint gambar yang kompatibel OpenAI.)
+- Maskot dan logo: PNG di folder kerja (mis. `brand/maskot.png`, `brand/logo.png`).
+- Hasil dikirim ke chat (aplikasi, dashboard, Telegram) dan tersimpan di Dokumen. Contoh permintaan: *"buat poster feed IG: Stok barang sering nggak cocok?, kata 'cocok' kuning, pill SEGERA HADIR, CTA Ikuti @arvepos"*.
 
 **Membaca gambar:** kirim foto (atau gambar sebagai file) ke bot, boleh dengan keterangan — mis. *"cek poster ini, ada typo?"*. Foto disimpan di `telegram/` dalam folder kerja lalu dilihat AI. Agent juga bisa melihat gambar di folder kerja sendiri (tool `view_image`), mis. memeriksa poster yang baru dibuatnya. Syarat: **model yang mendukung gambar (vision)** — bila model tidak bisa, bot memberi tahu agar memilih model lain lewat `/models`. Gambar hanya dikirim ke AI pada giliran itu; di riwayat diganti catatan agar tidak boros token.
 
@@ -434,6 +448,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   arve skill                      # daftar skill
   ```
   Di Telegram: `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
+  Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
   Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.
   Hanya kamu yang bisa memasang skill (perintah), bukan agent sendiri.

@@ -237,6 +237,39 @@ class TestFreeMode(Base):
         finally:
             A.UI = saved
 
+    def test_background_tasks_and_sub_agents(self):
+        """Sejak 2.7.0 semua kerja jalan di latar belakang: Mode bebas juga berlaku di sana dan di sub-agent-nya."""
+        A.MCP_TOOLS["github__create_branch"] = (Fake(), "create_branch", {})
+        A.MCP_TOOLS["github__delete_repository"] = (Fake(), "delete_repository", {})
+        asked = []
+
+        class Rec(A.BgUI):
+            def confirm(self, what):
+                asked.append(what)
+                return True
+        R.free_set(A.HOME, None)
+        saved = A.UI
+        try:
+            for ui in (Rec(None), A.SubUI(Rec(None), "dev")):
+                A.UI = ui
+                self.call("github__create_branch")
+                self.assertEqual(asked, [])
+                self.call("github__delete_repository")       # batas keras tetap ditanya
+                self.assertEqual(len(asked), 1)
+                asked.clear()
+            A.UI = A.SubUI(A.JobUI({"id": 3, "perms": [], "prompt": "x"}), "dev")
+            self.assertTrue(A.autonomous_ui())
+        finally:
+            A.UI = saved
+
+    def test_prompt_states_real_permission_settings(self):
+        p = A.system_prompt()
+        self.assertIn("Mode bebas mati", p)
+        self.assertIn("Jangan mengarang", p)
+        R.free_set(A.HOME, None)
+        self.assertIn("Mode bebas aktif sampai dimatikan", A.system_prompt())
+        self.assertIn("tugas latar belakang", A.rules_text())
+
     def test_expiry_and_limits(self):
         st = R.free_set(A.HOME, 10)
         self.assertTrue(st["on"])

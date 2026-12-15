@@ -65,7 +65,7 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 
 - **Aturan tetap** (`~/.arve/rules.json`, izin 600): `never` menolak tanpa bertanya (juga tool baca), `ask` selalu bertanya (juga tool baca), `allow` melewati pertanyaan hanya di sesi pemilik dan tugas latar belakang, tidak untuk jadwal, perusahaan, atau sub-agent. Yang paling ketat menang. Agent hanya bisa menambah `never`/`ask` sendiri; `allow` dan menghapus aturan selalu ditanya (batas keras), dan tool aturan tidak tersedia untuk jadwal dan divisi.
 - **Batas keras** (`arve/rules.py`): hapus data, uang, dan keamanan akun (dicocokkan dari nama tool, perintah shell, dan argumen koneksi seperti `visibility: public`) selalu ditanya, termasuk di mode `all`, dengan aturan `allow`, dan dengan izin otomatis tugas terjadwal/perusahaan. Tidak ada setelan untuk mematikannya.
-- **Mode bebas** (`~/.arve/free_mode.json`, izin 600): selama aktif (10 menit, 1 jam, atau sampai dimatikan), tindakan "ubah" dijalankan tanpa bertanya dan dicatat di audit log sebagai "mode bebas". Batas keras, aturan `ask`, dan `never` tetap berlaku. Tidak berlaku untuk jadwal, mode perusahaan, dan sub-agent.
+- **Mode bebas** (`~/.arve/free_mode.json`, izin 600): selama aktif (10 menit, 1 jam, atau sampai dimatikan), tindakan "ubah" dijalankan tanpa bertanya dan dicatat di audit log sebagai "mode bebas". Batas keras, aturan `ask`, dan `never` tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
 
 ## 6. Tugas terjadwal
 - **Izin default:** baca-saja. Izin per tugas yang tersedia: `write` dan `shell` (shell butuh sandbox). Pemberian izin ditampilkan dan harus disetujui saat tugas dibuat.

@@ -165,7 +165,7 @@ DELETE /rules/{id}
 POST   /rules/check           {"key": "github:delete_repository", "args": "{...}"} → {"decision", "rule", "hard_limit"}
 ```
 
-**Mode bebas:** semua tindakan "ubah" dijalankan tanpa bertanya sampai waktunya habis atau dimatikan. Batas keras, `ask`, dan `never` tetap berlaku. Tidak berlaku untuk jadwal, mode perusahaan, dan sub-agent. Status juga ada di `GET /rules`, `GET /dashboard/summary`, dan `GET /conversations/{id}` sebagai `free_mode`.
+**Mode bebas:** semua tindakan "ubah" dijalankan tanpa bertanya sampai waktunya habis atau dimatikan. Batas keras, `ask`, dan `never` tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan. Status juga ada di `GET /rules`, `GET /dashboard/summary`, dan `GET /conversations/{id}` sebagai `free_mode`.
 
 ```
 GET    /rules/free-mode       → {"on": true|false, "until": unix|null, "since": unix}

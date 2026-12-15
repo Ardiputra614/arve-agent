@@ -13,7 +13,14 @@
 - **Batas keras:** hapus data (hapus repo/branch/file/database, `rm -r`, `git push --force`, `git reset --hard`), uang (bayar, transfer, refund, tagihan, langganan), dan keamanan akun (password, 2FA, token/secret, SSH key, kolaborator, repo jadi publik) selalu minta izin di mode apa pun, termasuk mode `all`, aturan "tidak usah tanya", dan izin otomatis tugas terjadwal/perusahaan. Batas keras lama (`git push`, sudo/systemctl, di luar home agent, `ARVE_ASK_PATHS`) tetap berlaku dan kini juga tidak bisa dilewati izin otomatis tugas terjadwal.
 - API baru: `GET/POST /api/v1/rules`, `PATCH/DELETE /api/v1/rules/{id}`, `POST /api/v1/rules/check`. Event `approval.required` berisi `rule_pattern`, `hard_limit`, `reason`, `file_grant`; `POST /chat/{task_id}/confirm` menerima `ok: "r"`.
 - Terminal: jawaban `r` di pertanyaan izin menyimpan aturan "tidak usah tanya".
-- **Mode bebas:** satu tombol di chat (dashboard dan aplikasi) membuat agent menjalankan semua tindakan "ubah" tanpa bertanya, selama 10 menit, 1 jam, atau sampai dimatikan. Batas keras, aturan "tanya dulu", dan "jangan pernah" tetap berlaku. Tidak berlaku untuk jadwal, mode perusahaan, dan sub-agent. Chat menampilkan banner selama mode ini aktif. Disimpan di `~/.arve/free_mode.json`. API: `GET/POST/DELETE /api/v1/rules/free-mode`; `free_mode` juga ada di `GET /rules`, `/dashboard/summary`, dan `GET /conversations/{id}`.
+- Agent menjelaskan izin dari status sebenarnya (mode izin, Mode bebas dan sisa waktunya, jumlah aturan, batas keras) yang kini ada di prompt sistem dan di `permission_rules`. Sebelumnya agent bisa mengarang alasan, misalnya "auto_approve tidak berlaku di latar belakang karena controller platform". Setting seperti itu tidak ada di ARVE Agent.
+- **Mode bebas:** satu tombol di chat (dashboard dan aplikasi) membuat agent menjalankan semua tindakan "ubah" tanpa bertanya, selama 10 menit, 1 jam, atau sampai dimatikan. Batas keras, aturan "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan. Chat menampilkan banner selama mode ini aktif. Disimpan di `~/.arve/free_mode.json`. API: `GET/POST/DELETE /api/v1/rules/free-mode`; `free_mode` juga ada di `GET /rules`, `/dashboard/summary`, dan `GET /conversations/{id}`.
+
+## 2.7.1
+
+**Installer memasang kebutuhan poster otomatis**
+- Installer dan `arve update` kini memasang `librsvg2-bin`, `fontconfig`, dan `fonts-inter` bila belum ada. Paket yang sudah terpasang dilewati. Bila pemasangan gagal karena daftar paket usang, daftar diperbarui sekali lalu dicoba lagi.
+- Skill dari folder `skills/` repo (sekarang `poster-sosmed`) dipasang ke `~/.arve/skills/` bila belum ada. Skill yang sudah ada tidak ditimpa, dan skill yang pernah kamu hapus tidak dipasang lagi.
 
 ## 2.7.0
 
