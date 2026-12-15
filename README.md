@@ -510,15 +510,19 @@ Sudah otomatis:
 - Hasil tool dari giliran lama dipangkas.
 - File besar dibaca per 400 baris.
 - Prompt caching aktif.
-- Chat selagi tugas berjalan (aplikasi dan dashboard): pekerjaan panjang dijalankan sebagai tugas latar belakang, dan pesan yang datang saat agent sibuk dijawab chat samping yang hanya membaca ringkasan status tugas. Satu balasan chat samping sekitar 450 token masuk, sedangkan giliran chat penuh sekitar 1.600. Detail di bawah.
+- Chat selagi agent bekerja (aplikasi, dashboard, dan Telegram): semua pekerjaan berjalan di latar belakang, dan pesan yang datang saat agent sibuk dijawab chat samping yang hanya membaca ringkasan status tugas. Satu balasan chat samping sekitar 450 token masuk, sedangkan giliran chat penuh sekitar 1.600. Detail di bawah.
 
 ### Ngobrol selagi tugas berjalan
 
-Di aplikasi dan dashboard web, chat tidak lagi terkunci selama agent bekerja:
+Semua pekerjaan agent berjalan di latar belakang, jadi chat tidak pernah terkunci, di aplikasi, dashboard web, maupun Telegram:
+- Setiap pesan langsung dikerjakan, dan kamu boleh mengirim pesan berikutnya kapan saja tanpa menunggu jawaban sebelumnya. Pekerjaan yang sedang jalan (pesan chat maupun tugas latar belakang) tampil di atas kolom chat dengan tombol **Arahkan** dan **Hentikan**.
 - Minta pekerjaan panjang (riset, coding beberapa file, laporan), dan agent menjalankannya sebagai **tugas latar belakang** lalu langsung menjawab. Hasilnya masuk ke chat yang sama saat selesai.
 - Selama tugas berjalan kamu tetap bisa bertanya ("gimana progresnya?"), menambah arahan ("fokus ke harga saja"), mengantrekan pekerjaan lain, atau menghentikannya. Bisa juga lewat tombol **Arahkan** dan **Hentikan** di atas kolom chat.
 - Balasan saat agent sibuk memakai model hemat (`ARVE_MODEL_ECONOMICAL`) bila diset, dan hanya membaca ringkasan status tugas, tidak pernah lognya. Tugas latar belakang memakai `ARVE_MODEL_STRONG` bila diset.
-- Tugas latar belakang berjalan satu per satu. Pesan berlampiran tetap menunggu agent utama. Telegram dan terminal tetap seperti biasa.
+- Agent utama mengerjakan satu pekerjaan pada satu waktu. Pesan berlampiran butuh agent utama, jadi masuk antrean (terlihat di bilah dengan tombol Hentikan) sementara chat tetap bisa dipakai.
+- Arahan yang dikirim saat langkah terakhir tetap dibaca: agent melanjutkan satu giliran lagi untuk mengikutinya.
+- Telegram: pesan teks yang datang selagi agent bekerja langsung dijawab chat samping, yang bisa memberi progres, meneruskan arahan, menghentikan pekerjaan, atau mengantrekan pekerjaan baru. Perintah (`/...`), foto, dan file masuk antrean dengan balasan "Diterima". `/stop` tetap langsung menghentikan.
+- Terminal tetap seperti biasa (satu pesan pada satu waktu).
 - Setelan `.env`: `ARVE_BACKGROUND=0` mematikan fitur ini, `ARVE_SIDE_WAIT` (detik, bawaan 2) lama menunggu agent utama sebelum dijawab chat samping.
 - API: `docs/API_V1.md`, bagian "Tugas latar belakang dan chat samping".
 
