@@ -2177,3 +2177,67 @@ class TestLeanTokens(unittest.TestCase):
         self.assertNotIn("generate_image", send(c2, "halo"))
         self.assertIn("generate_image", send(c1, "lanjut"))
         self.assertFalse(A.ENABLED_EXTRA)                          # keadaan global kembali seperti semula
+
+    def _fake_github(self):
+        cl = A.MCPClient("github", "https://api.githubcopilot.com/mcp/")
+        cl.tools = [{"name": "list_issues", "inputSchema": {"type": "object"}},
+                    {"name": "create_issue", "inputSchema": {"type": "object"}},
+                    {"name": "delete_file", "inputSchema": {"type": "object"}}]
+        cl.disabled_tools = {"delete_file"}
+        A.MCP_CLIENTS["github"] = cl
+        for t in cl.tools:
+            if t["name"] not in cl.disabled_tools:
+                A.MCP_TOOLS["github__" + t["name"]] = (cl, t["name"], t)
+        return cl
+
+    def test_connection_tools_reach_model_when_mentioned(self):
+        """Koneksi GitHub tersambung: pesan tentang repo/issue langsung membawa tool-nya ke model."""
+        self._fake_github()
+        try:
+            self.assertNotIn("github__list_issues", self.names())         # chat lain tetap hemat
+            prompt = A.system_prompt()
+            self.assertIn("use_integration('<nama>')", prompt)
+            self.assertIn("list_issues", prompt)                          # model tahu isi koneksinya
+            self.assertNotIn("delete_file", prompt)
+            self.assertEqual(A.enable_integrations_for("halo, apa kabar?"), [])
+            self.assertEqual(A.enable_integrations_for("cek issue terbaru di repo arvepos"), ["github"])
+            n = self.names()
+            self.assertTrue({"github__list_issues", "github__create_issue"} <= n)
+            self.assertNotIn("github__delete_file", n)                    # dimatikan pemilik: tidak dikirim
+            self.assertIn("AKTIF", A.system_prompt())
+            A.ENABLED_MCP.clear()
+            self.assertEqual(A.enable_integrations_for("Buka GitHub-ku"), ["github"])
+            A.ENABLED_MCP.clear()
+            out = A.t_use_integration("GitHub")
+            self.assertIn("github__create_issue", out)
+            self.assertNotIn("delete_file", out)
+            self.assertIn("github__list_issues", self.names())
+        finally:
+            A.MCP_CLIENTS.clear(); A.MCP_TOOLS.clear()
+
+    def test_connection_tools_in_api_chat(self):
+        """Lewat chat aplikasi: tool GitHub ada di panggilan model, dan tetap tidak bocor ke chat lain."""
+        self._fake_github()
+        path, seen = A.db_path(), []
+
+        class L:
+            exclude, model = set(), "x"
+
+            def chat(self, messages):
+                seen.append({t["function"]["name"] for t in A.tool_schemas()})
+                return {"role": "assistant", "content": "ok"}, {}
+
+        def send(cid, text):
+            tid = A.DB.task_add(path, text, "agent", A.DB.PENDING, text, "api", "x")
+            A.DB.task_link(path, tid, cid)
+            A.chat_run(L(), cid, tid, text, "agent", A.TaskStream.open(tid))
+            return seen[-1]
+
+        try:
+            c1, c2 = A.DB.conv_create(path, "a", "agent"), A.DB.conv_create(path, "b", "agent")
+            self.assertIn("github__list_issues", send(c1, "buatkan pull request di repo lirasa"))
+            self.assertNotIn("github__list_issues", send(c2, "halo"))
+            self.assertIn("github__list_issues", send(c1, "lanjut"))
+            self.assertFalse(A.ENABLED_MCP)
+        finally:
+            A.MCP_CLIENTS.clear(); A.MCP_TOOLS.clear()

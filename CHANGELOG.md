@@ -13,6 +13,16 @@
 - Telegram: pesan teks yang datang selagi agent bekerja langsung dijawab chat samping (progres, arahan, berhenti, antrekan pekerjaan baru). Perintah, foto, dan file masuk antrean dengan balasan "Diterima".
 - API: `GET /conversations/{id}` berisi `active_task_ids`; item `background` berisi `kind`.
 
+## 2.6.1
+
+**Tool koneksi (mis. GitHub) benar-benar dipakai agent**
+- Perbaikan: koneksi GitHub tampil "Tersambung" tetapi agent menjawab tidak bisa memakai tool-nya. Tool koneksi baru dikirim ke model setelah agent memanggil `use_integration`, sedangkan prompt hanya menulis "github (N tools)" dan deskripsi `use_integration` hanya menyebut Buffer dan Composio, jadi model sering tidak tahu harus menyalakannya.
+- Koneksi kini otomatis aktif bila pesan menyebut nama atau judulnya. Untuk GitHub juga kata *repo*, *issue*, *pull request*, *PR #nomor*, dan *commit*. Chat yang tidak menyinggungnya tetap hemat token.
+- Prompt sistem kini menyebut contoh tool tiap koneksi dan menyuruh agent memanggil `use_integration` dulu, bukan menolak.
+- `use_integration` dan prompt tidak lagi menyebut tool yang dimatikan di menu Koneksi.
+- Chat samping (saat agent sibuk) mengirim pekerjaan yang butuh koneksi ke tugas latar belakang, bukan menolak.
+- Aksi koneksi yang mengubah sesuatu tetap minta izinmu seperti sebelumnya.
+
 ## 2.6.0
 
 **Ngobrol selagi tugas berjalan**
