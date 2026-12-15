@@ -261,6 +261,23 @@ Skill bawaan **sosmed-iklan** menjadikan agent pengelola media sosial & iklan: k
   - Cek yang dipakai: `/status` → baris "Generator gambar".
 Gambar disimpan di folder kerja (`gambar/…png` atau path yang kamu minta) dan langsung dikirim ke Telegram. Tidak menambah beban server: gambar dibuat di server provider.
 
+**Poster rapi lewat HTML — skill `poster-sosmed` (pasang sekali):**
+```bash
+arve skill add Ardiputra614/arve-agent/skills/poster-sosmed     # Telegram: /skills add Ardiputra614/arve-agent/skills/poster-sosmed
+```
+- Cara kerjanya: AI gambar hanya membuat **adegan tanpa tulisan** (mis. ilustrasi 3D isometrik). Agent lalu merakit poster sebagai **HTML/CSS** (brand, pill "SEGERA HADIR", judul dengan satu kata aksen, maskot + balon kata, CTA "Ikuti @akun") dan memotretnya dengan **Chrome headless** jadi PNG 1080×1350 (feed), 1080×1920 (story), atau 1080×1080. Tulisan tidak pernah salah eja dan tata letak selalu sama.
+- Tanpa AI gambar pun jalan: template punya ilustrasi isometrik dari SVG. Ada cek otomatis: judul kepanjangan dikecilkan, teks yang tetap terpotong ditandai spanduk merah agar agent memperbaikinya.
+- **Pasang Chrome di server** (sekali):
+  ```bash
+  wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+  sudo apt install -y ./google-chrome-stable_current_amd64.deb fonts-inter fonts-noto-color-emoji
+  ```
+  Chromium versi snap di Ubuntu tidak cocok untuk sandbox agent. Chrome dijalankan di sandbox tanpa jaringan dan selalu minta izin seperti perintah lain. Bila crash karena memori: `arve config`, tambahkan `ARVE_CHILD_MEM_MB=2048`, lalu `arve restart`. Server tanpa sandbox (bubblewrap): tambahkan juga `ARVE_SHELL_ALLOW=google-chrome`.
+- **AI gambar gratis (opsional):** Pollinations. Buat key di enter.pollinations.ai, lalu
+  `arve config` dan tambahkan `ARVE_IMAGE_BASE_URL=https://gen.pollinations.ai/v1`, `ARVE_IMAGE_API_KEY=sk_...`, `ARVE_IMAGE_MODEL=flux`, lalu `arve restart`. Kualitasnya di bawah model berbayar, tapi cukup untuk adegan latar. (Cloudflare Workers AI belum didukung: tidak punya endpoint gambar yang kompatibel OpenAI.)
+- Font brand: taruh file TTF (mis. `Poppins-ExtraBold.ttf`, `Poppins-SemiBold.ttf`) di folder `fonts/` di folder kerja. Maskot: PNG transparan di `brand/`.
+- Hasil dikirim ke chat (aplikasi, dashboard, Telegram) dan tersimpan di Dokumen. Contoh permintaan: *"buat poster feed IG: Stok barang sering nggak cocok?, kata 'cocok' kuning, pill SEGERA HADIR, CTA Ikuti @arvepos"*.
+
 **Membaca gambar:** kirim foto (atau gambar sebagai file) ke bot, boleh dengan keterangan — mis. *"cek poster ini, ada typo?"*. Foto disimpan di `telegram/` dalam folder kerja lalu dilihat AI. Agent juga bisa melihat gambar di folder kerja sendiri (tool `view_image`), mis. memeriksa poster yang baru dibuatnya. Syarat: **model yang mendukung gambar (vision)** — bila model tidak bisa, bot memberi tahu agar memilih model lain lewat `/models`. Gambar hanya dikirim ke AI pada giliran itu; di riwayat diganti catatan agar tidak boros token.
 
 Contoh: *"buat 3 poster promo Lirasa ukuran IG feed, caption, lalu tunggu persetujuanku sebelum dijadwalkan di Buffer"*.
@@ -419,6 +436,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   arve skill                      # daftar skill
   ```
   Di Telegram: `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
+  Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
   Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.
   Hanya kamu yang bisa memasang skill (perintah), bukan agent sendiri.
