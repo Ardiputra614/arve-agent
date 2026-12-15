@@ -439,6 +439,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 - Key yang ditolak Buffer (HTTP 401/403) tidak disimpan. HTTP 404 berarti alamat server MCP salah.
 - Kalau key diisi lewat `arve config` atau editor `.env` di dashboard (`BUFFER_API_KEY=…`), jalankan `arve restart` agar terpakai. Key yang salah tampil sebagai `HTTP 401 (API key salah atau kedaluwarsa)` di status integrasi (`/mcp`).
 - Integrasi yang diaktifkan di satu chat hanya aktif di chat itu, jadi tidak menambah token di chat lain.
+- Koneksi otomatis aktif bila pesanmu menyebut namanya (mis. "GitHub", "Buffer"). Untuk GitHub juga kata *repo*, *issue*, *pull request*, *PR #12*, atau *commit*. Agent juga bisa menyalakannya sendiri dengan `use_integration`. Tool yang kamu matikan di menu Koneksi tidak pernah dikirim ke model.
 - Kalau belum diaktifkan, skill marketing tetap jalan dan hanya membuat draf untuk kamu posting manual.
 - **Server MCP lain — satu perintah** (Telegram/terminal, atau `arve mcp …` di server):
   ```
