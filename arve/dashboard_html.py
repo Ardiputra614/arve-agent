@@ -146,12 +146,12 @@ const GROUPS=[["Utama",[["overview","Ringkasan","Kesehatan sistem, tugas, dan ak
  ["Sistem",[["usage","Pemakaian","Token per hari dan per model"],["logs","Log","Aktivitas, log perusahaan, dan log tiap jadwal"],
  ["audit","Audit","Catatan semua aksi yang mengubah sesuatu"],["settings","Setelan","Setelan agent, .env, izin, perangkat login, restart"]]]];
 const PAGES=GROUPS.flatMap(g=>g[1]);
-let page="overview",timer=null,es=null,ST={};
+let page="overview",timer=null,ESS=new Map(),ST={};
 function nav(){$("#nav").innerHTML=`<div class="brand">${LOGO(32)}<div><b>ARVE Agent</b><small>Dashboard pemilik</small></div></div>`+
   GROUPS.map(([g,ps])=>`<div class="grp">${g}</div>`+ps.map(([k,t])=>`<button class="it ${k===page?"on":""}" data-p="${k}">${ico(k)}<span>${esc(t)}</span>${k==="approvals"&&ST.approvals?`<span class="badge">${ST.approvals}</span>`:""}</button>`).join("")).join("")+
   `<div class="foot">${ST.version?"Versi "+esc(ST.version):""}</div>`;
   $("#nav").querySelectorAll("button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p))}
-function go(p){if(!PAGES.some(x=>x[0]===p))p="overview";page=p;history.replaceState(null,"","#"+p);clearInterval(timer);if(es){es.close();es=null}nav();$("#nav").classList.remove("open");
+function go(p){if(!PAGES.some(x=>x[0]===p))p="overview";page=p;history.replaceState(null,"","#"+p);clearInterval(timer);ESS.forEach(x=>x.close());ESS.clear();nav();$("#nav").classList.remove("open");
   const pg=PAGES.find(x=>x[0]===p);$("#title").textContent=pg[1];$("#sub").textContent=pg[2];document.title=pg[1]+" · ARVE Agent";
   $("#content").innerHTML='<div class="empty">Memuat…</div>';
   (R[p]||R.overview)().catch(e=>{if(e.message!=="login")$("#content").innerHTML=`<div class="empty s-failed">${esc(e.message)}</div>`})}
@@ -218,9 +218,10 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
   const cf=$("#cf");cf.ondragover=e=>{e.preventDefault();cf.classList.add("drag")};cf.ondragleave=()=>cf.classList.remove("drag");
   cf.ondrop=e=>{e.preventDefault();cf.classList.remove("drag");pick(e.dataTransfer.files)};
   $("#txt").onpaste=e=>{const fs=[...(e.clipboardData||{}).files||[]];if(fs.length){e.preventDefault();pick(fs)}};
-  async function open(id){cid=id;box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';bgPoll()}
+  async function open(id){cid=id;box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';
+    ESS.forEach(x=>x.close());ESS.clear();try{const c1=await api(`/conversations/${id}`);(c1.active_task_ids||[]).forEach(t=>follow(t,`/api/v1/chat/stream/${t}`,true))}catch(e){}bgPoll()}
   // tugas latar belakang: chat tetap bisa dipakai; hasilnya masuk sebagai pesan baru
-  const drawBg=items=>{const el=$("#bgbar");if(!el)return;el.innerHTML=items.map(b=>`<div class="bgi">${b.running?"⏳":"🕒"}<span title="${esc(b.title)}">#${b.id} ${esc(b.title)} · ${b.running?`berjalan, langkah ${b.steps}${b.last_tool?" ("+esc(b.last_tool)+")":""}`:b.status==="approval_required"?"menunggu izin":"antre ke-"+(b.queue_position||"?")}</span><button class="btn sm" data-n="${b.id}">Arahkan</button><button class="btn sm" data-x="${b.id}">Hentikan</button></div>`).join("");
+  const drawBg=items=>{const el=$("#bgbar");if(!el)return;el.innerHTML=items.map(b=>`<div class="bgi">${b.running?"⏳":"🕒"}<span title="${esc(b.title)}">#${b.id} ${esc(b.title)} · ${b.running?`${b.kind==="chat"?"dikerjakan":"berjalan"}, langkah ${b.steps}${b.last_tool?" ("+esc(b.last_tool)+")":""}`:b.status==="approval_required"?"menunggu izin":"antre ke-"+(b.queue_position||"?")}</span><button class="btn sm" data-n="${b.id}">Arahkan</button><button class="btn sm" data-x="${b.id}">Hentikan</button></div>`).join("");
     el.querySelectorAll("[data-n]").forEach(x=>x.onclick=async()=>{const t=prompt("Arahan untuk tugas #"+x.dataset.n+":");if(!t||!t.trim())return;try{const r=await api(`/background/${x.dataset.n}/note`,"POST",{text:t});toast(r.info)}catch(e){fail(e)}});
     el.querySelectorAll("[data-x]").forEach(x=>x.onclick=async()=>{if(!confirm("Hentikan tugas #"+x.dataset.x+"?"))return;try{await api(`/background/${x.dataset.x}/cancel`,"POST",{});toast("Dihentikan");bgPoll()}catch(e){fail(e)}})};
   async function bgPoll(){if(page!=="chat"||!cid)return drawBg([]);try{const c2=await api(`/conversations/${cid}`);const items=c2.background||[];
@@ -235,19 +236,23 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
       $("#send").textContent="Kirim";
       const r=await api("/chat","POST",{text:t,conversation_id:cid,mode:$("#mode").value,...(ups.length?{files:ups.map(f=>f.id)}:{})});
       if(cid!==r.conversation_id){cid=r.conversation_id;const m0=await api(`/conversations/${cid}/messages`);lastId=m0.items.length?m0.items[m0.items.length-1].id:0}$("#txt").value="";pend=[];drawPend();add("user",t,ups);
-      let ans=null;es=new EventSource(r.stream);
-      es.addEventListener("assistant.delta",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;box.scrollTop=1e9});
-      es.addEventListener("tool.result",ev=>{const d=JSON.parse(ev.data);add("ev","🔧 "+(d.role?d.role+" › ":"")+d.tool)});
-      es.addEventListener("file",ev=>{const d=JSON.parse(ev.data);add("assistant",d.caption||"",[d.file])});
-      es.addEventListener("agent.started",ev=>add("ev","▶ "+JSON.parse(ev.data).agent+" mulai"));
-      es.addEventListener("agent.completed",ev=>add("ev","✓ "+JSON.parse(ev.data).agent+" selesai"));
-      es.addEventListener("approval.required",ev=>{const d=JSON.parse(ev.data);const a=add("ev","");a.className="ask";
-        a.innerHTML=`<b>Butuh izin</b><div style="white-space:pre-wrap;margin:6px 0 10px">${esc(d.what)}</div><div class="tools"><button class="btn pri sm" data-ok="y">Izinkan</button><button class="btn sm" data-ok="a">Izinkan + file 10 menit</button><button class="btn sm" data-ok="n">Tolak</button></div>`;
-        a.querySelectorAll("button").forEach(b=>b.onclick=async()=>{try{await api(`/chat/${d.task_id}/confirm`,"POST",{id:d.id,ok:b.dataset.ok});a.innerHTML=b.dataset.ok==="n"?"❌ ditolak":"✅ diizinkan"}catch(x){fail(x)}})});
-      es.addEventListener("task.completed",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;es.close();es=null;$("#send").disabled=false;bgPoll()});
-      es.addEventListener("task.failed",ev=>{add("assistant","⚠️ "+JSON.parse(ev.data).error);es.close();es=null;$("#send").disabled=false});
-      es.onerror=()=>{if(es&&es.readyState===2){es=null;$("#send").disabled=false}};
-    }catch(x){fail(x);$("#send").disabled=false;$("#send").textContent="Kirim"}}},
+      follow(r.task_id,r.stream,false);
+    }catch(x){fail(x)}finally{$("#send").disabled=false;$("#send").textContent="Kirim"}};
+  // setiap pesan dikerjakan di latar belakang: kolom chat tidak pernah dikunci, dan beberapa jawaban bisa berjalan bersamaan
+  function follow(tid,url,replay){if(ESS.has(tid))return;let ans=null,quiet=replay;const es=new EventSource(url);ESS.set(tid,es);
+    const end=()=>{es.close();ESS.delete(tid);bgPoll()};
+    es.addEventListener("assistant.delta",ev=>{const d=JSON.parse(ev.data);(ans=ans||add("assistant","")).textContent=d.text;box.scrollTop=1e9});
+    es.addEventListener("tool.result",ev=>{if(quiet)return;const d=JSON.parse(ev.data);add("ev","🔧 "+(d.role?d.role+" › ":"")+d.tool)});
+    es.addEventListener("info",ev=>{const d=JSON.parse(ev.data);if(/^Antre/.test(d.text||""))add("ev","🕒 "+d.text)});
+    es.addEventListener("file",ev=>{const d=JSON.parse(ev.data);add("assistant",d.caption||"",[d.file])});
+    es.addEventListener("agent.started",ev=>add("ev","▶ "+JSON.parse(ev.data).agent+" mulai"));
+    es.addEventListener("agent.completed",ev=>add("ev","✓ "+JSON.parse(ev.data).agent+" selesai"));
+    es.addEventListener("approval.required",ev=>{const d=JSON.parse(ev.data);const a=add("ev","");a.className="ask";
+      a.innerHTML=`<b>Butuh izin</b><div style="white-space:pre-wrap;margin:6px 0 10px">${esc(d.what)}</div><div class="tools"><button class="btn pri sm" data-ok="y">Izinkan</button><button class="btn sm" data-ok="a">Izinkan + file 10 menit</button><button class="btn sm" data-ok="n">Tolak</button></div>`;
+      a.querySelectorAll("button").forEach(b=>b.onclick=async()=>{try{await api(`/chat/${d.task_id||tid}/confirm`,"POST",{id:d.id,ok:b.dataset.ok});a.innerHTML=b.dataset.ok==="n"?"❌ ditolak":"✅ diizinkan"}catch(x){fail(x)}})});
+    es.addEventListener("task.completed",ev=>{const d=JSON.parse(ev.data);if(!d.background)(ans=ans||add("assistant","")).textContent=d.text;end()});
+    es.addEventListener("task.failed",ev=>{const d=JSON.parse(ev.data);if(!d.background)add("assistant","⚠️ "+d.error);end()});
+    es.onerror=()=>{if(es.readyState===2){ESS.delete(tid)}}}},
 async documents(){
   tabs($("#content"),[["saved","Dokumen tersimpan"],["all","Semua lampiran"]],async(k,el)=>{el.innerHTML='<div class="empty">Memuat…</div>';
     try{const f=await api("/files?limit=500"+(k==="saved"?"&saved=1":""));

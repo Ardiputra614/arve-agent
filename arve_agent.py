@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.6.1"
+VERSION = "2.7.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -3273,7 +3273,8 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
     for _ in range(max_steps or MAX_STEPS):
         trim_context(messages)
         _check_stop()
-        notes = TASK_NOTES.pop(CURRENT_TASK, None) if CURRENT_TASK else None
+        key = CURRENT_TASK or (("tg", CURRENT_CHAT) if CURRENT_CHAT else None)
+        notes = TASK_NOTES.pop(key, None) if key else None
         if notes:                    # arahan pengguna yang dikirim dari chat selagi tugas ini berjalan
             messages.append({"role": "user", "content": "[Catatan baru dari pengguna selagi kamu bekerja; ikuti] "
                                                         + "\n".join(notes)})
@@ -3952,6 +3953,9 @@ class TelegramUI:
         self.bot.send_md(self.chat, text.strip())
 
     def tool(self, name, args, result):
+        if TG_BUSY["chat"] == self.chat:
+            TG_BUSY["steps"] += 1
+            TG_BUSY["last"] = name.rpartition("›")[2][:40]
         if os.environ.get("ARVE_TG_STEPS") != "1":      # default: hanya jawaban akhir (langkah tidak ditampilkan)
             return
         icon, verb, detail, status = tool_step(name, args, result)
@@ -3978,7 +3982,20 @@ class TelegramUI:
                 STOP.set()
                 self.bot.send(self.chat, "⏹ Menghentikan tugas…")
             else:
-                self.bot.queue.append(u)
+                self.incoming(u)
+
+    def incoming(self, u):
+        """Pesan yang datang selagi agent bekerja. Teks biasa langsung dijawab chat samping (bisa tanya progres,
+        mengarahkan, menghentikan, atau mengantrekan pekerjaan baru). Perintah, foto, dan file masuk antrean."""
+        msg = u.get("message") or {}
+        uid, chat, text = msg.get("from", {}).get("id"), msg.get("chat", {}).get("id"), msg.get("text") or ""
+        if (msg and uid in self.allowed and chat and text.strip() and not text.startswith("/")
+                and not msg.get("photo") and not msg.get("document") and bg_on() and TG_BUSY["chat"]):
+            threading.Thread(target=tg_side_chat, args=(self.bot, chat, uid, text), daemon=True).start()
+            return
+        self.bot.queue.append(u)
+        if msg and uid in self.allowed and chat:
+            self.bot.send(chat, "⏳ Diterima. Aku kerjakan setelah tugas yang sedang berjalan selesai.")
 
     def confirm(self, what):
         tag = f"c{time.time_ns()}"
@@ -4024,7 +4041,7 @@ class TelegramUI:
                     self.bot.call("editMessageText", chat_id=self.chat, message_id=m["message_id"],
                                   text=f"{what}\n→ ⏹ tugas dihentikan")
                     return False
-                self.bot.queue.append(u)   # pesan lain diproses setelah ini
+                self.incoming(u)           # pesan lain: dijawab chat samping atau diproses setelah ini
         self.bot.send(self.chat, "⏱ Tidak ada jawaban 10 menit, dianggap ditolak.")
         return False
 
@@ -4049,6 +4066,7 @@ def run_telegram(llm):
         print(dim("  " + text[:200].replace("\n", " ")))
     global TG_DELIVER
     TG_DELIVER = deliver
+    TG_BUSY["llm"] = llm
     def approval_kb(aid):
         return {"inline_keyboard": [[{"text": "✅ Setujui", "callback_data": f"ap:{aid}:y"},
                                      {"text": "❌ Tolak", "callback_data": f"ap:{aid}:n"}]]}
@@ -4264,6 +4282,7 @@ def run_telegram(llm):
                     bot.send(chat, mode_command(arg))
                 elif ceo_main():               # CEO sebagai agent utama
                     UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
+                    tg_busy(chat, text)
                     ceo_msgs = sessions.setdefault(("ceo", chat), [{"role": "system", "content": ""}])
                     mark = len(ceo_msgs)
                     try:
@@ -4273,8 +4292,10 @@ def run_telegram(llm):
                         del ceo_msgs[mark:]
                     finally:
                         UI, CURRENT_CHAT = ConsoleUI(), None
+                        tg_busy(None)
                 else:
                     UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
+                    tg_busy(chat, text)
                     mark = len(messages)
                     try:
                         turn(llm, messages, text, images=images)
@@ -4283,6 +4304,7 @@ def run_telegram(llm):
                         del messages[mark:]
                     finally:
                         UI, CURRENT_CHAT = ConsoleUI(), None
+                        tg_busy(None)
             except Exception as e:      # satu pesan bermasalah tidak boleh mematikan bot
                 print(red(f"  error memproses update: {type(e).__name__}: {e}"))
                 try:
@@ -4489,6 +4511,9 @@ class ApiUI:
         self.s.emit("assistant.delta", text=self.text)
     def tool(self, name, args, result):
         role, _, tool = name.rpartition("›")
+        if self.s.tid == BUSY_WITH["tid"]:     # pesan chat yang sedang dikerjakan: untuk ringkasan di bilah tugas
+            BUSY_WITH["steps"] += 1
+            BUSY_WITH["last"] = tool[:40]
         self.s.emit("tool.result", tool=tool, role=role or None, args=args[:300],
                     result=(result.splitlines() or [""])[0][:300])
     def info(self, text): self.s.emit("info", text=text[:500])
@@ -4554,6 +4579,7 @@ def _now_label():
 def _conv_history(cid):
     h = CONV_MSGS.get(cid)
     if h is None:                      # setelah restart: susun ulang dari pesan tersimpan (teks saja)
+        CONV_SIDE.pop(cid, None)       # pesan chat samping sudah ikut dari database
         h = [{"role": "system", "content": ""}] + [
             {"role": m["role"], "content": m["content"]} for m in DB.msgs_recent(db_path(), cid, 20)
             if m["role"] in ("user", "assistant")][:-1]     # pesan pengguna terakhir dikirim lewat turn()
@@ -4565,13 +4591,20 @@ def _conv_history(cid):
 def chat_run(llm, cid, tid, text, mode, stream, files=None):
     """Jalankan satu pesan chat sebagai tugas. Dipanggil di thread terpisah."""
     global UI, CURRENT_TASK
-    path = db_path()
     if not AGENT_LOCK.acquire(timeout=side_wait()):
-        # agent utama sibuk (tugas latar belakang, pesan lain, jadwal): jawab lewat chat samping, kecuali
-        # pesan berlampiran yang memang butuh agent utama, atau fitur ini dimatikan
+        # agent utama sibuk (tugas latar belakang, pesan lain, jadwal): jawab lewat chat samping. Pesan berlampiran
+        # butuh agent utama, jadi masuk antrean dan tampil di bilah tugas; chat tetap bisa dipakai selama menunggu.
         if bg_on() and not files:
             return side_chat(llm, cid, tid, text, stream)
-        AGENT_LOCK.acquire()
+        w = CHAT_WAITING[tid] = {"cid": cid, "title": text.splitlines()[0][:120] if text else "", "since": time.time()}
+        stream.emit("info", text="Antre: dikerjakan setelah pekerjaan yang sedang berjalan selesai. Kamu tetap bisa chat.")
+        try:
+            AGENT_LOCK.acquire()
+        finally:
+            CHAT_WAITING.pop(tid, None)
+        if w.get("cancelled"):             # dihentikan selagi antre: pesannya sudah dikirim task_cancel
+            AGENT_LOCK.release()
+            return
     try:
         _chat_run_locked(llm, cid, tid, text, mode, stream, files)
     finally:
@@ -4587,7 +4620,8 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
     ENABLED_EXTRA.clear(); ENABLED_EXTRA.update(mine[1])
     ui = UI = ApiUI(stream, cid)
     CURRENT_TASK = tid
-    BUSY_WITH.update(tid=tid, title=text.splitlines()[0][:120] if text else "")
+    BUSY_WITH.update(tid=tid, cid=cid, title=text.splitlines()[0][:120] if text else "", steps=0, last="",
+                     started=time.time())
     try:
         if DB.task_get(path, tid)["status"] == DB.CANCELLED:     # dibatalkan selagi menunggu giliran
             raise Stopped()
@@ -4599,6 +4633,7 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
             run_ceo(llm, prompt, ui, _conv_history(cid))
         else:
             h = _conv_history(cid)
+            h.extend(CONV_SIDE.pop(cid, []))     # tanya-jawab chat samping selagi agent sibuk ikut jadi konteks
             mark = len(h)
             images = []
             for f in files:
@@ -4607,9 +4642,14 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
                         images.append((f["name"], file_image_part(f)))
                     except (ValueError, OSError) as e:
                         prompt += f"\n(gambar {f['name']} tidak bisa dibuka: {e})"
-            extra = bg_summary(cid) if bg_on() and bg_items() else ""     # ringkasan saja, bukan log tugas
+            others = bg_on() and any(b["id"] != tid for b in bg_items())
+            extra = bg_summary(cid, exclude=tid) if others else ""     # ringkasan saja, bukan log tugas
             try:
                 turn(llm, h, prompt, extra_system=extra, images=images or None)
+                for _ in range(3):    # arahan yang datang saat langkah terakhir tetap dibaca, tidak hilang
+                    if DB.task_get(path, tid)["status"] == DB.CANCELLED or not TASK_NOTES.get(tid):
+                        break
+                    turn(llm, h, "[Catatan baru dari pengguna] " + "\n".join(TASK_NOTES.pop(tid, [])), extra_system=extra)
             except Exception:
                 del h[mark:]
                 raise
@@ -4634,7 +4674,7 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
         ENABLED_MCP.clear(); ENABLED_MCP.update(saved_tools[0])
         ENABLED_EXTRA.clear(); ENABLED_EXTRA.update(saved_tools[1])
         UI, CURRENT_TASK = saved
-        BUSY_WITH.update(tid=None, title="")
+        BUSY_WITH.update(tid=None, cid=None, title="", steps=0, last="", started=0.0)
         TASK_NOTES.pop(tid, None)
         STOP.clear()
 
@@ -4718,7 +4758,9 @@ BG_QUEUE = []                          # id tugas latar belakang yang menunggu g
 BG_COND = threading.Condition()
 BG_STATE = {"running": None, "steps": 0, "last": "", "started": 0.0, "worker": None, "llm": None}
 TASK_NOTES = {}                        # id tugas → catatan pengguna yang belum dibaca agent
-BUSY_WITH = {"tid": None, "title": ""} # pekerjaan chat biasa yang sedang memegang AGENT_LOCK
+BUSY_WITH = {"tid": None, "cid": None, "title": "", "steps": 0, "last": "", "started": 0.0}  # pesan chat yang memegang AGENT_LOCK
+CHAT_WAITING = {}                      # id tugas chat → pesan (berlampiran) yang antre menunggu agent utama
+CONV_SIDE = {}                         # percakapan → tanya-jawab chat samping yang belum masuk riwayat agent utama
 SIDE_TOOLS = ("start_background_task", "steer_task", "stop_task")
 
 def bg_on():
@@ -4736,36 +4778,52 @@ def _ago(ts):
     return f"{m} mnt" if m < 60 else f"{m // 60} jam {m % 60} mnt"
 
 def bg_items(cid=None):
-    """Tugas latar belakang yang belum selesai (berjalan dulu, lalu antre)."""
+    """Semua pekerjaan agent yang belum selesai, untuk bilah tugas di chat: tugas latar belakang (berjalan dulu,
+    lalu antre), pesan chat yang sedang dikerjakan agent utama, dan pesan berlampiran yang antre. Semuanya bisa
+    diarahkan dan dihentikan, dan chat tetap bisa dipakai selama itu."""
     rows = [t for t in DB.tasks(db_path()) if t["owner"] == BG_OWNER and t["status"] not in DB.FINAL
             and (cid is None or t.get("conversation_id") == int(cid))]
     out = []
     for t in rows:
         run = t["id"] == BG_STATE["running"]
         out.append({"id": t["id"], "title": t["title"], "status": t["status"], "conversation_id": t.get("conversation_id"),
-                    "running": run, "steps": BG_STATE["steps"] if run else 0, "last_tool": BG_STATE["last"] if run else "",
-                    "started_ts": BG_STATE["started"] if run else None,
+                    "kind": "background", "running": run, "steps": BG_STATE["steps"] if run else 0,
+                    "last_tool": BG_STATE["last"] if run else "", "started_ts": BG_STATE["started"] if run else None,
                     "queue_position": BG_QUEUE.index(t["id"]) + 1 if t["id"] in BG_QUEUE else None})
-    return sorted(out, key=lambda x: (not x["running"], x["queue_position"] or 0, x["id"]))
+    chat = []
+    b = dict(BUSY_WITH)
+    if b["tid"] and b["tid"] != BG_STATE["running"] and (cid is None or b["cid"] == int(cid)):
+        t = DB.task_get(db_path(), b["tid"])
+        if t and t["status"] not in DB.FINAL:
+            chat.append({"id": t["id"], "title": t["title"], "status": t["status"], "conversation_id": b["cid"],
+                         "kind": "chat", "running": True, "steps": b["steps"], "last_tool": b["last"],
+                         "started_ts": b["started"], "queue_position": None})
+    waiting = sorted(CHAT_WAITING.items(), key=lambda kv: kv[1]["since"])
+    for i, (tid, w) in enumerate(waiting):
+        if cid is None or w["cid"] == int(cid):
+            chat.append({"id": tid, "title": w["title"], "status": DB.PENDING, "conversation_id": w["cid"],
+                         "kind": "chat", "running": False, "steps": 0, "last_tool": "", "started_ts": None,
+                         "queue_position": len(BG_QUEUE) + i + 1})
+    out = sorted(out, key=lambda x: (not x["running"], x["queue_position"] or 0, x["id"]))
+    return [x for x in chat if x["running"]] + out + [x for x in chat if not x["running"]]
 
-def bg_summary(cid=None):
-    """Ringkasan pendek (bukan log) untuk prompt chat: beberapa puluh token per tugas."""
+def bg_summary(cid=None, exclude=None):
+    """Ringkasan pendek (bukan log) untuk prompt chat: beberapa puluh token per pekerjaan."""
     lines = []
-    for b in bg_items()[:5]:
+    for b in [x for x in bg_items() if x["id"] != exclude][:5]:
         if b["running"]:
-            st = f"berjalan {_ago(b['started_ts'])}, langkah {b['steps']}" + (f", terakhir {b['last_tool']}" if b["last_tool"] else "")
+            what = "pesan chat sedang dikerjakan" if b["kind"] == "chat" else "berjalan"
+            st = f"{what} {_ago(b['started_ts'])}, langkah {b['steps']}" + (f", terakhir {b['last_tool']}" if b["last_tool"] else "")
         else:
             st = {"approval_required": "menunggu izin"}.get(b["status"], f"antre ke-{b['queue_position'] or '?'}")
         here = "" if cid is None or b["conversation_id"] == int(cid) else " (chat lain)"
         lines.append(f"- #{b['id']} [{st}]{here} {b['title'][:80]}")
-    if BUSY_WITH["tid"] and BUSY_WITH["tid"] != BG_STATE["running"]:
-        lines.append(f"- #{BUSY_WITH['tid']} [pesan chat sedang dikerjakan] {BUSY_WITH['title'][:80]}")
     if cid is not None:
         done = [t for t in DB.tasks(db_path()) if t["owner"] == BG_OWNER and t["status"] in DB.FINAL
                 and t.get("conversation_id") == int(cid) and time.time() - (t.get("updated_ts") or 0) < 3600]
         for t in done[-2:]:
             lines.append(f"- #{t['id']} [{t['status']}] {t['title'][:80]} (hasilnya sudah ada di chat)")
-    return ("Tugas latar belakang (ringkasan):\n" + "\n".join(lines)) if lines else ""
+    return ("Pekerjaan agent (ringkasan):\n" + "\n".join(lines)) if lines else ""
 
 def bg_submit(cid, title, instruction, actor="agent", llm=None):
     """Buat tugas latar belakang untuk percakapan cid dan masukkan ke antrean. Hasil: id tugas."""
@@ -4882,6 +4940,13 @@ def task_cancel(tid, actor="pemilik", reason=None):
                        note=f"{_fmt(time.time())} {actor}: dibatalkan" + (f" ({reason})" if reason else ""))
     if CURRENT_TASK == tid:                 # sedang dikerjakan: hentikan di langkah berikutnya
         STOP.set()
+    elif tid in CHAT_WAITING:               # pesan chat yang antre: langsung dibatalkan, tidak dikerjakan nanti
+        w = CHAT_WAITING[tid]
+        w["cancelled"] = True
+        DB.msg_add(path, w["cid"], "assistant", "🚫 Dibatalkan sebelum dikerjakan.", task_id=tid)
+        s = TaskStream.LIVE.get(tid)
+        if s:
+            s.emit("task.failed", error="Dibatalkan.", conversation_id=w["cid"], cancelled=True)
     elif t["owner"] == BG_OWNER and tid in BG_QUEUE:
         with BG_COND:
             if tid in BG_QUEUE:
@@ -4975,7 +5040,7 @@ SIDE_SYSTEM = ("Kamu ARVE AGENT. Agent utama sedang sibuk mengerjakan tugas, jad
 
 def side_messages(cid, text):
     """Prompt chat samping: prompt pendek + ringkasan status + 8 pesan terakhir (dipotong)."""
-    summary = bg_summary(cid) or "Tidak ada tugas latar belakang."
+    summary = bg_summary(cid) or "Tidak ada pekerjaan yang berjalan."
     sys_msg = f"{SIDE_SYSTEM}\n\n{summary}\n\nSekarang {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}."
     hist = [m for m in DB.msgs_recent(db_path(), cid, 9)[:-1] if m["role"] in ("user", "assistant")]
     return ([{"role": "system", "content": sys_msg}] +
@@ -5007,6 +5072,9 @@ def side_chat(llm, cid, tid, text, stream):
         answer = answer or "(tanpa jawaban)"
         stream.emit("assistant.delta", text=answer)
         DB.msg_add(path, cid, "assistant", answer, task_id=tid, side=True)
+        side = CONV_SIDE.setdefault(cid, [])
+        side += [{"role": "user", "content": text[:600]}, {"role": "assistant", "content": answer[:600]}]
+        del side[:-8]
         DB.task_update(path, tid, _now_label(), status=DB.COMPLETED, actor="agent", result=answer[:20000], force=True)
         stream.emit("task.completed", text=answer, conversation_id=cid, files=[], side=True)
     except Exception as e:
@@ -5015,6 +5083,88 @@ def side_chat(llm, cid, tid, text, stream):
         DB.task_update(path, tid, _now_label(), status=DB.FAILED, actor="agent", result=err[:2000], force=True)
         stream.emit("task.failed", error=err[:2000], conversation_id=cid, cancelled=False)
 
+
+# ---- chat samping di Telegram: pesan teks yang datang selagi agent bekerja langsung dijawab
+TG_BUSY = {"chat": None, "title": "", "steps": 0, "last": "", "started": 0.0, "llm": None}
+TG_SIDE_HIST = {}                      # chat Telegram → tanya-jawab chat samping terakhir
+
+def tg_busy(chat, text=""):
+    if chat is None:
+        TASK_NOTES.pop(("tg", TG_BUSY["chat"]), None)
+    TG_BUSY.update(chat=chat, title=(text or "").splitlines()[0][:120] if text else "", steps=0, last="",
+                   started=time.time() if chat else 0.0)
+
+TG_SIDE_SCHEMAS = [
+    {"type": "function", "function": {"name": "queue_task",
+     "description": "Antrekan pekerjaan baru yang butuh tool; dikerjakan setelah pekerjaan sekarang. instruction lengkap & mandiri.",
+     "parameters": {"type": "object", "properties": {"instruction": {"type": "string"}}, "required": ["instruction"]}}},
+    {"type": "function", "function": {"name": "steer_task",
+     "description": "Kirim arahan/koreksi pengguna ke pekerjaan yang sedang berjalan.",
+     "parameters": {"type": "object", "properties": {"note": {"type": "string"}}, "required": ["note"]}}},
+    {"type": "function", "function": {"name": "stop_task",
+     "description": "Hentikan pekerjaan yang sedang berjalan. Hanya bila pengguna jelas memintanya.",
+     "parameters": {"type": "object", "properties": {}}}},
+]
+
+def tg_side_tool(bot, chat, uid, name, raw):
+    try:
+        a = json.loads(raw or "{}")
+    except ValueError:
+        return "ERROR: argumen bukan JSON"
+    busy = TG_BUSY["chat"]
+    if name == "queue_task":
+        ins = str(a.get("instruction") or "").strip()[:4000]
+        if not ins:
+            return "ERROR: instruksi kosong"
+        bot.queue.append({"message": {"chat": {"id": chat}, "from": {"id": uid}, "text": ins, "date": int(time.time())}})
+        return "OK: masuk antrean; dikerjakan setelah pekerjaan sekarang selesai."
+    if not busy:
+        return "Pekerjaan sudah selesai."
+    if name == "steer_task":
+        note = str(a.get("note") or "").strip()[:2000]
+        if not note:
+            return "ERROR: catatan kosong"
+        TASK_NOTES.setdefault(("tg", busy), []).append(note)
+        return "OK: arahan dibaca agent sebelum langkah berikutnya."
+    if name == "stop_task":
+        STOP.set()
+        return "OK: dihentikan di langkah berikutnya."
+    return f"ERROR: tool '{name}' tidak ada"
+
+def tg_side_chat(bot, chat, uid, text):
+    """Balas pesan Telegram tanpa menunggu agent utama (satu panggilan model ringan, hanya ringkasan status)."""
+    llm = TG_BUSY["llm"]
+    if not llm:
+        return
+    b = dict(TG_BUSY)
+    st = (f"Sedang dikerjakan: {b['title'][:120]} ({_ago(b['started'])}, langkah {b['steps']}"
+          + (f", terakhir {b['last']}" if b["last"] else "") + ")") if b["chat"] else "Tidak ada pekerjaan yang berjalan."
+    sys_msg = (f"{SIDE_SYSTEM.replace('start_background_task', 'queue_task')}\n\n{st}\n\n"
+               f"Sekarang {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}.")
+    hist = TG_SIDE_HIST.setdefault(chat, [])
+    msgs = [{"role": "system", "content": sys_msg}] + hist[-8:] + [{"role": "user", "content": text}]
+    try:
+        small = llm.clone("hemat")
+        answer = ""
+        for _ in range(4):
+            msg, _u = small.chat(msgs, tools=TG_SIDE_SCHEMAS, stoppable=False)
+            calls = msg.get("tool_calls") or []
+            answer = (msg.get("content") or "").strip() or answer
+            if not calls:
+                break
+            msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
+            for i, tc in enumerate(calls):
+                fn = tc.get("function") or {}
+                args = fn.get("arguments")
+                res = tg_side_tool(bot, chat, uid, fn.get("name") or "?",
+                                   args if isinstance(args, str) else json.dumps(args or {}))
+                msgs.append({"role": "tool", "tool_call_id": tc.get("id") or f"side_{i}", "content": res})
+        answer = answer or "(tanpa jawaban)"
+        hist += [{"role": "user", "content": text[:600]}, {"role": "assistant", "content": answer[:600]}]
+        del hist[:-8]
+        bot.send_md(chat, answer)
+    except Exception as e:
+        bot.send(chat, f"⚠️ {type(e).__name__}: {str(e)[:300]}")
 
 def _bg(fn, *args):
     def run():
@@ -5172,6 +5322,7 @@ def api_v1(llm, method, path, q, body, actor="api"):
             chat_active = [t for t in active if t["owner"] != BG_OWNER]
             return 200, {**c, "active_task_id": chat_active[-1]["id"] if chat_active else None,
                          "active_status": chat_active[-1]["status"] if chat_active else None,
+                         "active_task_ids": [t["id"] for t in chat_active],
                          "background": [b for b in bg_items(int(rid))]}
         if sub is None and method == "DELETE":
             for fid in DB.files_unsaved(db_path(), conversation_id=rid):     # lampiran yang disimpan ke Dokumen tetap ada

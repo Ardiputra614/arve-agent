@@ -2,6 +2,17 @@
 
 ## Belum dirilis
 
+## 2.7.0
+
+**Semua pekerjaan berjalan di latar belakang**
+- Chat tidak pernah terkunci lagi. Aplikasi dan dashboard boleh mengirim pesan berikutnya kapan saja; setiap pesan punya stream sendiri dan beberapa jawaban bisa berjalan bersamaan.
+- Pesan chat yang sedang dikerjakan agent utama kini tampil di bilah tugas (`kind` = `chat`) dengan progres langkah, dan bisa diarahkan atau dihentikan seperti tugas latar belakang.
+- Pesan berlampiran yang datang saat agent sibuk masuk antrean, terlihat di bilah, dan bisa dihentikan sebelum dikerjakan. Sebelumnya chat menunggu.
+- Arahan yang datang saat langkah terakhir tidak hilang lagi: agent melanjutkan satu giliran untuk mengikutinya.
+- Tanya-jawab chat samping masuk ke riwayat giliran agent berikutnya, jadi agent tahu apa yang sudah dibahas.
+- Telegram: pesan teks yang datang selagi agent bekerja langsung dijawab chat samping (progres, arahan, berhenti, antrekan pekerjaan baru). Perintah, foto, dan file masuk antrean dengan balasan "Diterima".
+- API: `GET /conversations/{id}` berisi `active_task_ids`; item `background` berisi `kind`.
+
 ## 2.6.1
 
 **Tool koneksi (mis. GitHub) benar-benar dipakai agent**
