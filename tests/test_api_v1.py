@@ -155,6 +155,39 @@ class TestApiV1(unittest.TestCase):
         self.assertEqual(self.r("GET", "/api/v1/agents/tidakada")[0], 404)
         self.assertEqual(self.r("GET", "/api/v1/rute-ngawur")[0], 404)
 
+    def test_agent_tools_checkboxes(self):
+        code, d = self.r("GET", "/api/v1/agents/riset")
+        self.assertEqual(code, 200)
+        groups = {g["id"]: g for g in d["tool_groups"]}
+        self.assertEqual(set(groups), {"read", "write", "shell", "web", "memory", "mcp", "claude", "image"})
+        self.assertTrue(all(g["label"] and g["description"] for g in d["tool_groups"]))
+        self.assertTrue(groups["web"]["enabled"])
+        self.assertFalse(groups["shell"]["enabled"])
+        code, d = self.r("PATCH", "/api/v1/agents/riset", {"tools": ["read", "web", "image"]})
+        self.assertEqual(code, 200, d)
+        self.assertEqual(d["tools"], ["read", "web", "image"])
+        self.assertIn("tools: read, web, image", d["text"])
+        self.assertIn("agent.tools", [a["action"] for a in self.r("GET", "/api/v1/audit")[1]["items"]])
+        # nama tak dikenal dan daftar kosong ditolak, file tidak berubah
+        self.assertEqual(self.r("PATCH", "/api/v1/agents/riset", {"tools": ["read", "root"]})[0], 400)
+        self.assertEqual(self.r("PATCH", "/api/v1/agents/riset", {"tools": []})[0], 400)
+        self.assertEqual(self.r("GET", "/api/v1/agents/riset")[1]["tools"], ["read", "web", "image"])
+        # CEO tidak bisa diberi tulis/shell/Claude Code, baik lewat centang maupun lewat isi file
+        ceo = {g["id"]: g for g in self.r("GET", "/api/v1/agents/ceo")[1]["tool_groups"]}
+        self.assertTrue(ceo["write"]["locked"] and ceo["shell"]["locked"] and ceo["claude"]["locked"])
+        code, b = self.r("PATCH", "/api/v1/agents/ceo", {"tools": ["read", "write"]})
+        self.assertEqual(code, 400)
+        self.assertIn("write", b["error"])
+        text = self.r("GET", "/api/v1/agents/ceo")[1]["text"]
+        import re as _re
+        forced = _re.sub(r"(?m)^tools:.*$", "tools: read, web, write, shell", text, count=1)
+        d = self.r("PATCH", "/api/v1/agents/ceo", {"text": forced})[1]
+        self.assertEqual(d["tools"], ["read", "web"])
+        self.assertFalse({g["id"]: g for g in d["tool_groups"]}["write"]["enabled"])
+        # simpan isi lengkap (dengan frontmatter) tidak menggandakan frontmatter
+        self.assertEqual(d["text"].count("\n---"), 1)
+        self.r("PATCH", "/api/v1/agents/ceo", {"text": text})
+
     def test_cookie_session_needs_csrf_header(self):
         import http.cookiejar
         jar = http.cookiejar.CookieJar()

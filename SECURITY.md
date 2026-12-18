@@ -75,11 +75,11 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 ## 7. Mode perusahaan
 - **Default:** mati (`ARVE_COMPANY=0`).
 - **Workspace:** setiap divisi bekerja di `workspace/divisi/<nama>`. `workdir:` hanya dipakai bila berada di workspace yang diizinkan.
-- **Tool per divisi:** `tools:` berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`. Defaultnya:
+- **Tool per divisi:** `tools:` berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`, `image`. Bisa diubah dengan centang di dashboard/aplikasi atau `/role <nama> tools …`. Nama kelompok yang tidak dikenal ditolak. Defaultnya:
 
   | Divisi | Kelompok tool |
   |---|---|
-  | CEO | read, web, memory, mcp (+ delegasi, papan tugas). **Tanpa tulis/shell** |
+  | CEO | read, web, memory, mcp (+ delegasi, papan tugas). **Tanpa tulis/shell/Claude Code**, dikunci kode (`ROLE_LOCKED_GROUPS`): tidak bisa dicentang, ditolak `/role`, dan diabaikan bila ditulis manual di file |
   | Riset | read, web, write, memory |
   | Marketing | read, web, write, mcp, image, memory |
   | Sosmed & Iklan | read, web, write, mcp, image, shell, memory |
