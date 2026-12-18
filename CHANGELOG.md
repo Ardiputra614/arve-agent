@@ -2,6 +2,16 @@
 
 ## Belum dirilis
 
+## 2.10.0
+
+**Tidak lagi putus karena HTTP 524 dan batas langkah**
+- Jawaban AI kini dialirkan (`stream: true`, `stream_options.include_usage`). Byte pertama datang cepat, jadi proxy seperti Cloudflare tidak lagi memutus jawaban panjang dengan HTTP 524. Hasil, tool call, dan catatan token tetap sama.
+- Penyedia yang menolak stream (HTTP 400/404/405/415/422/501) otomatis diulang sekali tanpa stream. Bila berhasil, pasangan alamat + model itu diingat dan tidak dicoba stream lagi sampai agent dimulai ulang. Error 400 yang memang salah permintaan tidak mematikan stream. Matikan stream sepenuhnya dengan `ARVE_LLM_STREAM=0`.
+- HTTP 520–524 (galat Cloudflare) kini dicoba ulang seperti 429 dan 500–504, sebanyak `ARVE_LLM_RETRIES` (bawaan 3). Bila tetap 524, pesan error menjelaskan artinya. Koneksi yang putus di tengah stream juga dicoba ulang.
+- **Lanjut otomatis setelah batas langkah:** chat aplikasi/dashboard, tugas latar belakang, dan tugas terjadwal tidak lagi berhenti di batas `ARVE_MAX_STEPS` (bawaan 60) sambil menunggu "lanjut". Agent melanjutkan sendiri sampai `ARVE_AUTO_CONTINUE` putaran tambahan (bawaan 2, maks 10, `0` = matikan), dengan pesan singkat supaya tidak mengulang langkah yang sudah selesai. Setiap putaran tampil sebagai event `info` "↻ Batas … langkah tercapai; lanjut otomatis". Setelah semua putaran habis baru muncul "ketik 'lanjut'".
+- Terminal, Telegram, dan mode perusahaan (CEO/divisi) tetap berhenti di batas langkah dan menunggu "lanjut", karena di sana kamu bisa langsung membalas dan divisi punya `max_steps` sendiri.
+- `ARVE_MAX_STEPS`, `ARVE_AUTO_CONTINUE`, `ARVE_LLM_STREAM`, `ARVE_LLM_RETRIES`, dan `ARVE_LLM_TIMEOUT` kini tampil di editor `.env` dashboard.
+
 ## 2.9.0
 
 **Alat tiap divisi bisa diatur dengan centang**

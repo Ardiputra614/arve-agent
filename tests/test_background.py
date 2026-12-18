@@ -116,6 +116,31 @@ class TestBackground(unittest.TestCase):
         self.assertIn("kuat", llm.clones)
         self.assertIsNone(A.BG_STATE["running"])
 
+    def test_background_auto_continues_after_step_limit(self):
+        """2.10.0: tugas latar belakang tidak berhenti di batas langkah menunggu 'lanjut'; lanjut sendiri (terbatas)."""
+        n = {"bg": 0}
+
+        def script(kind, ms, names):
+            if kind == "background":
+                n["bg"] += 1
+                if n["bg"] <= 5:
+                    return {"role": "assistant", "content": None,
+                            "tool_calls": [tool_call(f"b{n['bg']}", "use_tools", {"names": "x"})]}
+                return {"role": "assistant", "content": "Laporan lengkap."}
+            return {"role": "assistant", "content": "ok"}
+
+        saved = A.MAX_STEPS
+        A.MAX_STEPS = 2
+        try:
+            llm = FakeLLM(script)
+            tid = A.bg_submit(self.cid, "panjang", "kerjakan yang panjang", llm=llm)
+            wait_for(lambda: self.status(tid) == A.DB.COMPLETED)
+        finally:
+            A.MAX_STEPS = saved
+        self.assertEqual(n["bg"], 6)                            # 2 langkah × 3 putaran, selesai di langkah ke-6
+        self.assertIn("Laporan lengkap.", self.msgs()[-1])
+        self.assertNotIn("ketik 'lanjut'", self.msgs()[-1])
+
     def test_cancel_queued_and_running(self):
         gate = threading.Event()
 
