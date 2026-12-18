@@ -184,3 +184,30 @@ class TestHardening(unittest.TestCase):
         st = A.api_v1(None, "GET", "/api/v1/system", {}, {})[1]
         for k in ("rss_mb", "threads", "db_mb", "disk_free_gb", "uptime"):
             self.assertIn(k, st)
+
+
+class TestRoleTools(unittest.TestCase):
+    def test_role_command_tools(self):
+        A.co_init()
+        self.assertIn("tidak dikenal", A.role_command("riset tools read,root"))
+        self.assertIn("tidak boleh", A.role_command("ceo tools read,web,shell"))
+        self.assertNotIn("shell", A.co_roles()["ceo"]["tools"])
+        self.assertIn("tidak ada", A.role_command("divisihantu tools read"))
+        self.assertTrue(A.role_command("riset tools web, read ,memory").startswith("✅"))
+        self.assertEqual(A.co_roles()["riset"]["tools"], ["read", "web", "memory"])    # urutan baku
+        self.assertTrue(A.role_command("riset tools read,web,write,memory").startswith("✅"))
+
+    def test_ceo_lock_applies_to_file_too(self):
+        A.co_init()
+        f = A.CO / "roles" / "ceo.md"
+        old = f.read_text()
+        try:
+            import re
+            f.write_text(re.sub(r"(?m)^tools:.*$", "tools: read, web, memory, write, shell, claude", old, count=1))
+            self.assertIn("tools: read, web, memory, write", f.read_text())
+            self.assertNotIn("write", A.co_roles()["ceo"]["tools"])
+            excl = A.role_exclude(A.co_roles()["ceo"]["tools"])
+            self.assertIn("run_shell", excl)
+            self.assertIn("write_file", excl)
+        finally:
+            f.write_text(old)

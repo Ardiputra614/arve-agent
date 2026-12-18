@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.8.1"
+VERSION = "2.9.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -3478,6 +3478,45 @@ def role_exclude(groups):
     names = set(TOOLS) | set(MCP_TOOLS)
     excl = {n for n in names if n not in allowed and not (n in MCP_TOOLS and "mcp" in groups)}
     return excl
+# Label dan keterangan kelompok tool untuk dashboard dan aplikasi (centang per divisi).
+TOOL_GROUP_INFO = {
+    "read": ("Baca file", "Membaca, mencari, dan melihat file di workspace divisi."),
+    "write": ("Tulis file", "Membuat dan mengubah file di workspace divisi."),
+    "shell": ("Jalankan perintah", "Menjalankan perintah shell. Selalu minta izin dulu."),
+    "web": ("Internet", "Mencari di web dan membuka halaman."),
+    "memory": ("Ingatan", "Menyimpan catatan agar diingat di lain waktu."),
+    "mcp": ("Koneksi", "Memakai koneksi seperti GitHub dan server MCP. Aksi yang mengubah sesuatu minta izin."),
+    "claude": ("Claude Code", "Menyerahkan pekerjaan koding ke Claude Code. Selalu minta izin dulu."),
+    "image": ("Gambar", "Membuat gambar dan mengirimnya ke kamu."),
+}
+# Kelompok yang tidak boleh dimiliki peran tertentu, apa pun isi file perannya.
+# CEO tugasnya membaca, riset, dan mendelegasikan: tanpa tulis, shell, atau Claude Code.
+ROLE_LOCKED_GROUPS = {"ceo": {"write", "shell", "claude"}}
+
+def role_tool_groups(name, groups):
+    """Daftar kelompok tool untuk satu divisi, siap ditampilkan sebagai centang."""
+    locked = ROLE_LOCKED_GROUPS.get(name, set())
+    return [{"id": g, "label": TOOL_GROUP_INFO.get(g, (g, ""))[0], "description": TOOL_GROUP_INFO.get(g, (g, ""))[1],
+             "enabled": g in groups and g not in locked, "locked": g in locked} for g in TOOL_GROUPS]
+
+def set_role_tools(name, groups):
+    """Simpan kelompok tool divisi. Kembalikan (ok, pesan)."""
+    if isinstance(groups, str):
+        groups = [x.strip() for x in groups.split(",")]
+    if not isinstance(groups, list) or not all(isinstance(x, str) for x in groups):
+        return False, "tools harus daftar kelompok, mis. read,web,memory"
+    groups = [x.strip() for x in groups if x.strip()]
+    bad = [x for x in groups if x not in TOOL_GROUPS]
+    if bad:
+        return False, f"Kelompok tidak dikenal: {', '.join(bad)}. Pilihan: {', '.join(TOOL_GROUPS)}"
+    locked = sorted(set(groups) & ROLE_LOCKED_GROUPS.get(name, set()))
+    if locked:
+        return False, f"Divisi '{name}' tidak boleh memakai: {', '.join(locked)}"
+    if not groups:
+        return False, "Pilih minimal satu kelompok tool."
+    msg = set_role_meta(name, "tools", ", ".join(g for g in TOOL_GROUPS if g in groups))
+    return msg.startswith("✅"), msg
+
 from arve.company_text import PLACEHOLDER, CO_TEMPLATES  # noqa: E402
 
 def _jload(f, default):
@@ -3540,8 +3579,10 @@ def co_roles():
                 meta[k.strip()] = v.split("#")[0].strip()
             body = m.group(2)
         tools = meta.get("tools") or ROLE_DEFAULT_TOOLS.get(f.stem, "read,web,write,memory")
+        locked = ROLE_LOCKED_GROUPS.get(f.stem, set())
         out[f.stem] = {"title": meta.get("title") or f.stem, "model": meta.get("model") or None,
-                       "tools": [x.strip() for x in tools.split(",") if x.strip() in TOOL_GROUPS],
+                       "tools": [x.strip() for x in tools.split(",") if x.strip() in TOOL_GROUPS
+                                 and x.strip() not in locked],
                        "skills": [x.strip() for x in meta.get("skills", "").split(",") if x.strip()],
                        "workdir": meta.get("workdir") or None,
                        "max_steps": int(meta["max_steps"]) if meta.get("max_steps", "").isdigit() else None,
@@ -3905,9 +3946,14 @@ def role_command(arg):
     if not name:
         return "\n".join(f"• {n}: {r['title']}" + (f" · model {r['model']}" if r["model"] else "")
                          + (" · ✏️ belum diisi" if PLACEHOLDER in r["body"] else "") for n, r in co_roles().items()) \
-            + "\n\nLihat: /role <nama> · Isi: /role <nama> <deskripsi> · Model: /role <nama> model <id>"
+            + "\n\nLihat: /role <nama> · Isi: /role <nama> <deskripsi> · Model: /role <nama> model <id> · " \
+              "Alat: /role <nama> tools read,web,memory"
     k, _, v = rest.strip().partition(" ")
-    if k in ("model", "skills", "workdir", "max_steps", "title", "tools") and (v or k == "model"):
+    if k == "tools" and v:
+        if name not in co_roles():
+            return f"Divisi '{name}' tidak ada."
+        return set_role_tools(name, v)[1]
+    if k in ("model", "skills", "workdir", "max_steps", "title") and (v or k == "model"):
         return set_role_meta(name, k, v.strip())
     if rest.strip():
         return set_role_text(name, rest)
@@ -5744,6 +5790,7 @@ def api_v1(llm, method, path, q, body, actor="api"):
             out = {"id": n, "title": r["title"], "model": r["model"], "tools": r["tools"]}
             if full:
                 out["text"] = r["file"].read_text(errors="replace")
+                out["tool_groups"] = role_tool_groups(n, r["tools"])
             return out
         if rid is None and method == "GET":
             return 200, {"items": [ag(n, r) for n, r in roles.items()], "company": company_on()}
@@ -5752,8 +5799,17 @@ def api_v1(llm, method, path, q, body, actor="api"):
         if method == "GET":
             return 200, ag(rid, roles[rid], True)
         if method == "PATCH":
+            if g("tools") is not None:
+                ok, msg = set_role_tools(rid, g("tools"))
+                if not ok:
+                    return 400, {"error": msg}
+                audit_log("agent.tools", f"{rid}: {', '.join(co_roles()[rid]['tools'])}", actor)
             if g("text") is not None:
-                set_role_text(rid, str(g("text"))[:20000])
+                text = str(g("text"))[:20000]
+                if text.lstrip().startswith("---"):      # isi file lengkap (dengan frontmatter): ganti seluruhnya
+                    roles[rid]["file"].write_text(text.rstrip() + "\n")
+                else:
+                    set_role_text(rid, text)
             return 200, ag(rid, co_roles()[rid], True)
     # ---- workflow (tugas terjadwal)
     if head == "workflows":

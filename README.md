@@ -335,8 +335,8 @@ Saat siklus otomatis berjalan, aksi yang aman langsung dikerjakan: menulis file 
 Aksi berisiko (memposting, mengirim, deploy, `git push`, atau perintah yang tidak dikenal) masuk **antrean persetujuan**. Kamu akan menerima tombol ✅/❌ di Telegram.
 Kalau disetujui, aksi dijalankan **persis** seperti yang kamu lihat.
 
-- **Tool per divisi:** baris `tools:` di file divisi, berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`.
-  - CEO secara default **tidak bisa** menulis file atau menjalankan shell. Tugasnya membaca, riset, dan mendelegasikan.
+- **Tool per divisi:** paling mudah lewat **Dashboard → Perusahaan → Divisi** (atau menu AI Agents di aplikasi): pilih divisi, centang alatnya, lalu **Simpan alat**. Di balik layar ini mengubah baris `tools:` di file divisi, berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`, `image`. Lewat chat: `/role <nama> tools read,web,memory`.
+  - CEO **tidak bisa** menulis file, menjalankan shell, atau memakai Claude Code, dan centangnya terkunci. Tugasnya membaca, riset, dan mendelegasikan.
   - CEO dan Coding secara default bisa memakai **koneksi** (kelompok `mcp`: GitHub, server MCP lain). Aksi koneksi yang mengubah sesuatu tetap minta persetujuanmu. Divisi tanpa `mcp` diberi tahu bahwa ia tidak bisa memakai koneksi. Cabut dengan `/role ceo tools read,web,memory`.
 - **Workspace per divisi:** setiap divisi bekerja di folder sendiri, `workspace/divisi/<nama>`.
 - **Aksi tanpa izin:** bisa diatur di `~/.arve/company/settings.json` (`auto_allow`).

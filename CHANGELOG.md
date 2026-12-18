@@ -2,6 +2,15 @@
 
 ## Belum dirilis
 
+## 2.9.0
+
+**Alat tiap divisi bisa diatur dengan centang**
+- Dashboard → Perusahaan → Divisi: pilih divisi, lalu centang alat yang boleh dipakainya (Baca file, Tulis file, Jalankan perintah, Internet, Ingatan, Koneksi, Claude Code, Gambar), masing-masing dengan keterangan singkat. Tekan **Simpan alat**. Aplikasi Android punya layar yang sama.
+- API: `GET /api/v1/agents/{id}` kini memuat `tool_groups` (id, label, keterangan, aktif, terkunci); `PATCH /api/v1/agents/{id}` menerima `{"tools": [...]}`. Perubahan dicatat di audit (`agent.tools`).
+- CEO **tidak bisa** diberi Tulis file, Jalankan perintah, atau Claude Code. Batas ini kini dijaga kode, termasuk bila baris `tools:` di file CEO diubah manual atau lewat `/role ceo tools`.
+- `/role <nama> tools …` kini menolak nama kelompok yang salah ketik (sebelumnya diam-diam diabaikan) dan daftar kosong.
+- Perbaikan: menyimpan isi divisi lengkap (dengan frontmatter) dari dashboard atau aplikasi tidak lagi menggandakan frontmatter, jadi perubahan `model:`/`tools:` di teks itu benar-benar terpakai.
+
 ## 2.8.1
 
 **CEO dan divisi Coding bisa memakai koneksi**
