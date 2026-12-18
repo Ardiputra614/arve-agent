@@ -13,7 +13,7 @@ Pakai:
 import contextlib
 import hashlib
 import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
-import html as htmlmod, urllib.error, urllib.parse, urllib.request
+import html as htmlmod, http.client, urllib.error, urllib.parse, urllib.request
 import socket as _socket
 
 # Utamakan IPv4. Di banyak VPS IPv6 terdaftar tapi tidak tersambung: Python mencoba alamat IPv6 dulu dan
@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.9.0"
+VERSION = "2.10.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -2627,7 +2627,7 @@ def run_job(llm, job, deliver):
     sub = llm.clone(job.get("model"))
     sub.exclude = set(JOB_EXCLUDE)
     try:
-        turn(sub, msgs, note + job["prompt"])
+        turn(sub, msgs, note + job["prompt"], auto_continue=auto_rounds())
         report = ui.text or "(tanpa laporan)"
     except Exception as e:
         report = f"⚠️ Gagal: {e}"
@@ -3024,18 +3024,24 @@ class LLM:
             # prompt caching Anthropic: tools + system dibaca ulang ±10% harga
             msgs[0] = {"role": "system", "content": [{"type": "text", "text": msgs[0]["content"],
                                                       "cache_control": {"type": "ephemeral"}}]}
-        req_body = {"model": self.model, "messages": msgs, "stream": False}
+        req_body = {"model": self.model, "messages": msgs}
         if tools:
             req_body.update(tools=tools, tool_choice="auto")
-        body = json.dumps(req_body).encode()
         headers = {"Content-Type": "application/json", "User-Agent": f"arve-agent/{VERSION}"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         note = _retry_notice if stoppable else (lambda text: None)
         tries = max(1, self.retries if self.retries is not None else _env_int("ARVE_LLM_RETRIES", 3))
         timeout = self.timeout or _env_int("ARVE_LLM_TIMEOUT", 180)
-        for attempt in range(tries):
+        # Jawaban dialirkan (SSE) supaya byte pertama datang cepat: proxy seperti Cloudflare memutus
+        # permintaan yang diam >100 detik (HTTP 524). Penyedia yang menolak stream → otomatis non-stream.
+        stream = _llm_stream_on() and (self.base, self.model) not in NO_STREAM
+        fell_back = False
+        attempt = 0
+        while attempt < tries:
             last = attempt == tries - 1
+            body = json.dumps({**req_body, "stream": True, "stream_options": {"include_usage": True}}
+                              if stream else {**req_body, "stream": False}).encode()
             req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
             try:
                 def _fetch(req=req):
@@ -3049,21 +3055,33 @@ class LLM:
                     if not last and any(w in str(msg).lower() for w in ("overloaded", "rate", "timeout", "temporar", "unavailable")):
                         note(f"⏳ {self.label}: {str(msg)[:120]} — mencoba lagi ({attempt + 2}/{tries})")
                         time.sleep(2 ** attempt)
+                        attempt += 1
                         continue
                     raise RuntimeError(f"API mengembalikan error: {str(msg)[:300]}")
                 u = data.get("usage") or {}
                 add_usage(u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0,
                           ((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
                           self.provider, self.model, task_id)
+                if fell_back:          # tanpa stream berhasil → penyedia ini memang tidak mendukung stream
+                    NO_STREAM.add((self.base, self.model))
                 return data["choices"][0]["message"], u
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]
-                if e.code in (429, 500, 502, 503, 504) and not last:
-                    note(f"⏳ {self.label}: HTTP {e.code} — mencoba lagi ({attempt + 2}/{tries})")
-                    time.sleep(2 ** attempt)
+                if stream and e.code in NO_STREAM_CODES:
+                    # penyedia tidak kenal stream/stream_options → ulangi tanpa stream (tidak dihitung percobaan)
+                    stream, fell_back = False, True
                     continue
+                if e.code in RETRY_CODES and not last:
+                    hint = " (batas waktu proxy/Cloudflare)" if e.code == 524 else ""
+                    note(f"⏳ {self.label}: HTTP {e.code}{hint} — mencoba lagi ({attempt + 2}/{tries})")
+                    time.sleep(2 ** attempt)
+                    attempt += 1
+                    continue
+                if e.code == 524:
+                    msg += ("\n💡 524 = proxy (mis. Cloudflare) memutus karena penyedia AI terlalu lama menjawab. "
+                            "Coba model yang lebih cepat atau naikkan ARVE_LLM_RETRIES.")
                 raise RuntimeError(f"HTTP {e.code}: {msg}")
-            except (urllib.error.URLError, OSError, ValueError) as e:   # termasuk koneksi putus/timeout
+            except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:   # termasuk koneksi putus/timeout
                 reason = getattr(e, "reason", e)
                 if isinstance(reason, ConnectionRefusedError) or "refused" in str(reason).lower() \
                         or "Name or service not known" in str(reason):
@@ -3073,8 +3091,18 @@ class LLM:
                 if not last:
                     note(f"⏳ {self.label}: {str(reason)[:100]} — mencoba lagi ({attempt + 2}/{tries})")
                     time.sleep(2 ** attempt)
+                    attempt += 1
                     continue
                 raise RuntimeError(f"Tidak bisa konek ke {self.base}: {reason}")
+
+# HTTP yang layak dicoba ulang: batas laju, galat server, dan galat Cloudflare 520–524 (524 = origin terlalu lama)
+RETRY_CODES = (429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
+# balasan yang berarti "stream tidak didukung": diulang sekali tanpa stream, lalu diingat per (base, model)
+NO_STREAM_CODES = (400, 404, 405, 415, 422, 501)
+NO_STREAM = set()
+
+def _llm_stream_on():
+    return os.environ.get("ARVE_LLM_STREAM", "1").strip().lower() not in ("0", "false", "no", "off")
 
 class BadResponse(RuntimeError):
     pass
@@ -3320,7 +3348,9 @@ def _wait_polling(fn):
         raise box["e"]
     return box.get("r")
 
-def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude=None, images=None):
+def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude=None, images=None, auto_continue=0):
+    """auto_continue: berapa putaran tambahan yang boleh dijalankan sendiri setelah batas langkah tercapai
+    (untuk pekerjaan tanpa pengguna yang menunggu: chat aplikasi/web, tugas latar belakang, jadwal)."""
     global CURRENT_CALL
     if allow_claude is None:
         allow_claude = "claude" in user_text.lower()       # Claude CLI hanya bila diminta
@@ -3329,7 +3359,7 @@ def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude
     STOP.clear()
     PENDING_IMAGES.clear()
     try:
-        return _turn(llm, messages, user_text, extra_system, max_steps, images)
+        return _turn(llm, messages, user_text, extra_system, max_steps, images, auto_continue)
     except RuntimeError as e:
         if any(isinstance(m.get("content"), list) for m in messages) and re.search(r"HTTP 4\d\d|image|vision|multimodal", str(e), re.I):
             raise RuntimeError(f"{e}\n\n💡 Model {llm.model} kemungkinan tidak bisa membaca gambar. "
@@ -3347,7 +3377,7 @@ def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude
         llm.exclude -= hidden
         _drop_images(messages)
 
-def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None):
+def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None, auto_continue=0):
     global CURRENT_CALL
     enable_tools_for(user_text)
     enable_integrations_for(user_text)
@@ -3359,7 +3389,20 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
         messages.append({"role": "user", "content": parts + [part for _, part in images]})
     else:
         messages.append({"role": "user", "content": text})
-    for _ in range(max_steps or MAX_STEPS):
+    steps = max_steps or MAX_STEPS
+    budget, used, rounds = steps, 0, 0
+    while True:
+        if used >= budget:
+            if rounds >= auto_continue:
+                break
+            rounds += 1
+            budget += steps
+            UI.info(f"↻ Batas {steps} langkah tercapai; lanjut otomatis (putaran {rounds}/{auto_continue}).")
+            messages.append({"role": "user", "content": (
+                f"[Sistem: batas {steps} langkah tercapai, lanjut otomatis putaran {rounds}/{auto_continue}] "
+                "Lanjutkan dari posisi terakhir tanpa mengulang langkah yang sudah selesai. Hemat langkah; "
+                "bila pekerjaan sudah cukup, akhiri dengan laporan hasil.")})
+        used += 1
         trim_context(messages)
         _check_stop()
         key = CURRENT_TASK or (("tg", CURRENT_CHAT) if CURRENT_CHAT else None)
@@ -3406,7 +3449,13 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
             parts = [{"type": "text", "text": "Gambar yang kamu minta: " + ", ".join(p for p, _ in PENDING_IMAGES)}]
             messages.append({"role": "user", "content": parts + [part for _, part in PENDING_IMAGES]})
             PENDING_IMAGES.clear()
-    UI.say("⚠️ Batas langkah tercapai; ketik 'lanjut' untuk meneruskan.")
+    UI.say(f"⚠️ Batas langkah tercapai setelah {auto_continue} putaran lanjut otomatis; ketik 'lanjut' untuk meneruskan."
+           if auto_continue else "⚠️ Batas langkah tercapai; ketik 'lanjut' untuk meneruskan.")
+    return "limit"
+
+def auto_rounds():
+    """Putaran lanjut otomatis setelah batas langkah (ARVE_AUTO_CONTINUE, default 2; 0 = matikan)."""
+    return max(0, min(_env_int("ARVE_AUTO_CONTINUE", 2), 10))
 
 # ---------------------------------------------------------------- PERUSAHAAN (CEO + divisi)
 # Semua di ~/.arve/company/ :
@@ -4884,11 +4933,12 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
             others = bg_on() and any(b["id"] != tid for b in bg_items())
             extra = bg_summary(cid, exclude=tid) if others else ""     # ringkasan saja, bukan log tugas
             try:
-                turn(llm, h, prompt, extra_system=extra, images=images or None)
+                turn(llm, h, prompt, extra_system=extra, images=images or None, auto_continue=auto_rounds())
                 for _ in range(3):    # arahan yang datang saat langkah terakhir tetap dibaca, tidak hilang
                     if DB.task_get(path, tid)["status"] == DB.CANCELLED or not TASK_NOTES.get(tid):
                         break
-                    turn(llm, h, "[Catatan baru dari pengguna] " + "\n".join(TASK_NOTES.pop(tid, [])), extra_system=extra)
+                    turn(llm, h, "[Catatan baru dari pengguna] " + "\n".join(TASK_NOTES.pop(tid, [])), extra_system=extra,
+                         auto_continue=auto_rounds())
             except Exception:
                 del h[mark:]
                 raise
@@ -5145,12 +5195,12 @@ def bg_run(tid):
             DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
             stream.emit("task.status", status=DB.RUNNING, background=True)
             h = [{"role": "system", "content": ""}]
-            turn(llm, h, t["detail"] or t["title"], extra_system=BG_SYSTEM)
+            turn(llm, h, t["detail"] or t["title"], extra_system=BG_SYSTEM, auto_continue=auto_rounds())
             for _ in range(3):        # catatan yang datang setelah langkah terakhir tetap dibaca
                 if DB.task_get(path, tid)["status"] == DB.CANCELLED or not TASK_NOTES.get(tid):
                     break
                 turn(llm, h, "[Catatan baru dari pengguna] " + "\n".join(TASK_NOTES.pop(tid, [])),
-                     extra_system=BG_SYSTEM)
+                     extra_system=BG_SYSTEM, auto_continue=auto_rounds())
             answer = ui.text or "(tanpa hasil)"
             if DB.task_get(path, tid)["status"] == DB.CANCELLED:
                 raise Stopped()
@@ -5423,7 +5473,7 @@ ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
 ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
             "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
-            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
+            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_MAX_STEPS", "ARVE_AUTO_CONTINUE", "ARVE_LLM_STREAM", "ARVE_LLM_RETRIES", "ARVE_LLM_TIMEOUT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
             "ARVEPOS_REPORT_URL", "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_URL", "ARVEMART_REPORT_TOKEN"]
 
 def env_read():

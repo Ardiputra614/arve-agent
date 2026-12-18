@@ -569,6 +569,45 @@ class TestFastFail(unittest.TestCase):
             A.UI = saved
             srv.close()
 
+    def test_cloudflare_524_retried(self):
+        """HTTP 524 (Cloudflare: penyedia terlalu lama) kini dicoba ulang, bukan langsung gagal."""
+        calls = []
+        def h(method, path, headers, body):
+            calls.append(1)
+            if len(calls) == 1:
+                return 524, {}, "<html>A timeout occurred</html>"
+            return 200, {}, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]}
+        srv = Mock(h)
+        notes = []
+        class UI:
+            def retry(self, t): notes.append(t)
+        saved, A.UI = A.UI, UI()
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "m", "custom")
+            msg, _ = llm.chat([{"role": "system", "content": "x"}, {"role": "user", "content": "y"}])
+            self.assertEqual(msg["content"], "OK")
+            self.assertEqual(len(calls), 2)
+            self.assertIn("HTTP 524", notes[0])
+            self.assertIn("Cloudflare", notes[0])
+        finally:
+            A.UI = saved
+            srv.close()
+
+    def test_524_final_error_explains(self):
+        def h(method, path, headers, body):
+            return 524, {}, "timeout"
+        srv = Mock(h)
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "m", "custom")
+            llm.retries = 1
+            with self.assertRaises(RuntimeError) as cm:
+                llm.chat([{"role": "system", "content": "x"}, {"role": "user", "content": "y"}])
+            self.assertIn("HTTP 524", str(cm.exception))
+            self.assertIn("terlalu lama", str(cm.exception))
+            self.assertEqual(len(srv.calls), 1)
+        finally:
+            srv.close()
+
     def test_doctor_quick_when_ai_down(self):
         home = TMP / "home-doctor-fast"
         (home / ".arve").mkdir(parents=True, exist_ok=True)
@@ -597,9 +636,56 @@ class TestResponseFormats(unittest.TestCase):
         finally:
             srv.close()
 
-    def test_requests_non_stream(self):
-        _, seen = self.run_with(200, {}, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]})
+    def test_requests_stream_by_default(self):
+        """2.10.0: jawaban dialirkan supaya proxy (Cloudflare) tidak memutus dengan 524; balasan JSON biasa tetap dibaca."""
+        (msg, _), seen = self.run_with(200, {}, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]})
+        self.assertIs(seen["body"]["stream"], True)
+        self.assertEqual(seen["body"]["stream_options"], {"include_usage": True})
+        self.assertEqual(msg["content"], "OK")
+
+    def test_stream_off_by_env(self):
+        os.environ["ARVE_LLM_STREAM"] = "0"
+        try:
+            _, seen = self.run_with(200, {}, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]})
+        finally:
+            os.environ.pop("ARVE_LLM_STREAM", None)
         self.assertIs(seen["body"]["stream"], False)
+        self.assertNotIn("stream_options", seen["body"])
+
+    def test_falls_back_when_stream_rejected(self):
+        """Penyedia yang menolak stream: diulang sekali tanpa stream, lalu diingat (tidak dicoba stream lagi)."""
+        bodies = []
+        def h(method, path, hdrs, b):
+            bodies.append(b)
+            if b.get("stream"):
+                return 400, {}, {"error": {"message": "stream_options not supported"}}
+            return 200, {}, {"choices": [{"message": {"role": "assistant", "content": "OK"}}]}
+        srv = Mock(h)
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "tanpa-stream", "custom")
+            msgs = [{"role": "system", "content": "x"}, {"role": "user", "content": "tes"}]
+            self.assertEqual(llm.chat(msgs)[0]["content"], "OK")
+            self.assertEqual([b["stream"] for b in bodies], [True, False])
+            llm.chat(msgs)
+            self.assertEqual([b["stream"] for b in bodies], [True, False, False])
+        finally:
+            A.NO_STREAM.discard((srv.url + "/v1", "tanpa-stream"))
+            srv.close()
+
+    def test_genuine_400_not_remembered(self):
+        """400 yang memang salah permintaan (gagal juga tanpa stream) tidak mematikan stream untuk seterusnya."""
+        def h(method, path, hdrs, b):
+            return 400, {}, {"error": {"message": "bad request"}}
+        srv = Mock(h)
+        try:
+            llm = A.LLM(srv.url + "/v1", None, "m400", "custom")
+            with self.assertRaises(RuntimeError) as cm:
+                llm.chat([{"role": "system", "content": "x"}, {"role": "user", "content": "tes"}])
+            self.assertIn("HTTP 400", str(cm.exception))
+            self.assertEqual(len(srv.calls), 2)
+            self.assertNotIn((srv.url + "/v1", "m400"), A.NO_STREAM)
+        finally:
+            srv.close()
 
     def test_sse_text(self):
         sse = ('data: {"choices":[{"delta":{"role":"assistant","content":"O"}}]}\n\n'
@@ -1471,6 +1557,63 @@ class TestInstaller(unittest.TestCase):
 def tearDownModule():
     shutil.rmtree(TMP, ignore_errors=True)
 
+
+
+class TestAutoContinue(unittest.TestCase):
+    """Batas langkah: chat terminal/Telegram berhenti dan minta 'lanjut'; pekerjaan latar belakang lanjut sendiri."""
+
+    def run_turn(self, auto, finish_after=None, steps=3):
+        n = {"calls": 0}
+        class LLM:
+            exclude, model = set(), "m"
+            def chat(s, messages, tools=None, stoppable=True, task_id=None):
+                n["calls"] += 1
+                if finish_after and n["calls"] > finish_after:
+                    return {"role": "assistant", "content": "Selesai."}, {}
+                return {"role": "assistant", "content": "",
+                        "tool_calls": [tool_call(f"c{n['calls']}", "nonexistent_tool", {})]}, {}
+        said, infos = [], []
+        class UI:
+            def say(s, t): said.append(t)
+            def tool(s, *a): pass
+            def info(s, t): infos.append(t)
+            def busy(s): pass
+        saved, A.UI = A.UI, UI()
+        try:
+            msgs = [{"role": "system", "content": ""}]
+            res = A.turn(LLM(), msgs, "kerjakan", max_steps=steps, auto_continue=auto)
+        finally:
+            A.UI = saved
+        return res, n["calls"], said, infos, msgs
+
+    def test_interactive_stops_and_asks(self):
+        res, calls, said, infos, _ = self.run_turn(0)
+        self.assertEqual((res, calls), ("limit", 3))
+        self.assertIn("ketik 'lanjut'", said[-1])
+        self.assertFalse(any("lanjut otomatis" in i for i in infos))
+
+    def test_auto_continue_bounded(self):
+        res, calls, said, infos, msgs = self.run_turn(2)
+        self.assertEqual((res, calls), ("limit", 9))           # 3 langkah × (1 + 2 putaran), lalu berhenti
+        self.assertEqual(sum("lanjut otomatis" in i for i in infos), 2)
+        self.assertIn("2 putaran lanjut otomatis", said[-1])
+        self.assertEqual(sum("[Sistem: batas 3 langkah" in str(m.get("content")) for m in msgs), 2)
+
+    def test_auto_continue_finishes(self):
+        res, calls, said, infos, _ = self.run_turn(2, finish_after=4)
+        self.assertIsNone(res)
+        self.assertEqual(calls, 5)
+        self.assertEqual(said[-1], "Selesai.")
+        self.assertEqual(len(infos), 1)
+
+    def test_auto_rounds_env(self):
+        self.assertEqual(A.auto_rounds(), 2)
+        for v, want in (("0", 0), ("5", 5), ("99", 10), ("-1", 0), ("x", 2)):
+            os.environ["ARVE_AUTO_CONTINUE"] = v
+            try:
+                self.assertEqual(A.auto_rounds(), want, v)
+            finally:
+                os.environ.pop("ARVE_AUTO_CONTINUE", None)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
