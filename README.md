@@ -557,6 +557,14 @@ Semua pekerjaan agent berjalan di latar belakang, jadi chat tidak pernah terkunc
 - Setelan `.env`: `ARVE_BACKGROUND=0` mematikan fitur ini, `ARVE_SIDE_WAIT` (detik, bawaan 2) lama menunggu agent utama sebelum dijawab chat samping.
 - API: `docs/API_V1.md`, bagian "Tugas latar belakang dan chat samping".
 
+### Batas langkah dan jawaban yang lama
+
+- Setiap giliran agent maksimal `ARVE_MAX_STEPS` langkah tool (bawaan 60). Di chat aplikasi/dashboard, tugas latar belakang, dan tugas terjadwal, agent **lanjut sendiri** setelah batas itu sampai `ARVE_AUTO_CONTINUE` putaran tambahan (bawaan 2, maks 10, `0` = matikan). Jadi pekerjaan panjang bisa sampai 180 langkah tanpa kamu mengetik "lanjut". Terminal, Telegram, dan mode perusahaan tetap berhenti dan menunggu "lanjut".
+- Setiap putaran tambahan memakai token seperti langkah biasa. Kalau ingin lebih hemat, kecilkan `ARVE_AUTO_CONTINUE`.
+- Jawaban AI dialirkan (streaming) supaya proxy seperti Cloudflare tidak memutusnya dengan HTTP 524. Penyedia yang tidak mendukung streaming otomatis dipakai tanpa stream. Matikan dengan `ARVE_LLM_STREAM=0`.
+- Galat sementara (429, 500–504, 520–524) dicoba ulang `ARVE_LLM_RETRIES` kali (bawaan 3). `ARVE_LLM_TIMEOUT` (detik, bawaan 180) adalah batas menunggu data baru dari penyedia.
+- Ubah lewat `arve config` atau editor `.env` di dashboard, lalu `arve restart`.
+
 Yang bisa kamu lakukan:
 - Pakai **model murah** untuk divisi ringan (lihat bagian 7) dan `/reset` saat ganti topik.
 - Set `ARVE_DAILY_TOKENS` di `.env`. Kalau batasnya habis, tugas otomatis hari itu dilewati.
@@ -661,6 +669,8 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `API key belum diset` | isi key di `~/.arve/.env`, lalu `sudo systemctl restart arve-agent` |
 | `HTTP 401` dari AI | key salah atau saldo habis; cek di dashboard provider |
 | `HTTP 404` / model tidak ada | nama model salah; pilih ulang dengan `/models` |
+| `HTTP 524` dari AI | proxy (Cloudflare) memutus karena penyedia terlalu lama menjawab. Sejak 2.10.0 jawaban dialirkan dan 524 dicoba ulang (`arve update`). Masih sering? Pakai model yang lebih cepat atau naikkan `ARVE_LLM_RETRIES` |
+| "Batas langkah tercapai; ketik 'lanjut'" | ketik "lanjut". Sejak 2.10.0 chat aplikasi/dashboard dan tugas latar belakang lanjut sendiri (`ARVE_AUTO_CONTINUE`, bawaan 2 putaran). Naikkan batas per putaran dengan `ARVE_MAX_STEPS=120` lalu `arve restart` |
 | Bot Telegram diam | cek log `journalctl -u arve-agent -f`; pastikan hanya **satu** proses bot yang jalan dengan token itu |
 | Bot membalas "Akses ditolak" | masukkan ID yang ditampilkan bot ke `TELEGRAM_ALLOWED_USERS`, lalu restart |
 | Integrasi Buffer/Composio ✗ `HTTP 401` | key salah/kedaluwarsa; kirim ulang `/buffer <key baru>` |

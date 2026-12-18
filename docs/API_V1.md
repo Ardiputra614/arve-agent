@@ -129,6 +129,7 @@ Pekerjaan panjang berjalan sebagai tugas latar belakang (`owner` = `background`)
 - Pesan chat yang sedang dikerjakan agent utama juga tampil di daftar `background` (`kind` = `chat`) dan bisa diarahkan atau dihentikan lewat endpoint di bawah. Arahan yang datang saat langkah terakhir tetap dibaca (agent melanjutkan satu giliran lagi).
 - Pesan berlampiran yang datang saat agent sibuk masuk antrean: tampil dengan `kind` = `chat`, `running` = false, stream-nya mengirim event `info` berisi "Antre…", dan bisa dihentikan sebelum dikerjakan.
 - Tugas latar belakang memakai `ARVE_MODEL_STRONG` bila diset, selain itu model utama.
+- Batas langkah: pesan chat dan tugas latar belakang melanjutkan sendiri setelah `ARVE_MAX_STEPS` langkah, sampai `ARVE_AUTO_CONTINUE` putaran tambahan (bawaan 2). Setiap putaran mengirim event `info` berisi "↻ Batas … langkah tercapai; lanjut otomatis (putaran n/m)". Teks "ketik 'lanjut'" baru muncul di jawaban setelah semua putaran habis.
 - `ARVE_BACKGROUND=0` mematikan semuanya (perilaku lama: pesan menunggu giliran).
 - Server dimulai ulang: tugas yang belum selesai ditandai gagal.
 
