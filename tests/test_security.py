@@ -301,6 +301,77 @@ class TestCompany(Base):
         self.assertIn("run_shell", A.role_exclude(["read", "web", "write", "mcp", "memory"]))   # marketing
         self.assertNotIn("run_shell", A.role_exclude(["read", "write", "shell"]))            # coding
 
+    def _fresh_company(self):
+        shutil.rmtree(A.CO, ignore_errors=True)
+        A.co_init()
+        return A.CO / "roles"
+
+    def _fake_github(self):
+        cl = A.MCPClient("github", "https://api.githubcopilot.com/mcp/")
+        cl.tools = [{"name": "list_issues", "inputSchema": {"type": "object"}},
+                    {"name": "create_issue", "inputSchema": {"type": "object"}}]
+        A.MCP_CLIENTS["github"] = cl
+        for t in cl.tools:
+            A.MCP_TOOLS["github__" + t["name"]] = (cl, t["name"], t)
+        self.addCleanup(lambda: (A.MCP_CLIENTS.pop("github", None), A.MCP_TOOLS.pop("github__list_issues", None),
+                                 A.MCP_TOOLS.pop("github__create_issue", None), A.ENABLED_MCP.clear()))
+
+    def test_ceo_and_coding_get_connections_by_default(self):
+        """2.8.1: CEO dan coding bawaan bisa memakai koneksi (GitHub/MCP), tetap tanpa tulis/shell untuk CEO."""
+        self._fake_github()
+        self._fresh_company()
+        roles = A.co_roles()
+        self.assertIn("mcp", roles["ceo"]["tools"])
+        self.assertIn("mcp", roles["coding"]["tools"])
+        ceo_ex = A.role_exclude(roles["ceo"]["tools"])
+        for t in ("use_integration", "github__list_issues", "github__create_issue"):
+            self.assertNotIn(t, ceo_ex)
+            self.assertNotIn(t, A.role_exclude(roles["coding"]["tools"]))
+        for t in ("write_file", "run_shell", "claude_code"):
+            self.assertIn(t, ceo_ex)                                       # CEO tetap tanpa tulis/shell
+        self.assertNotIn("Peranmu TIDAK punya akses koneksi", A.co_context("ceo"))
+        self.assertIn("coding: Divisi Engineering [koneksi]", A.co_context("ceo"))
+        self.assertIn("Peranmu TIDAK punya akses koneksi", A.co_context("riset"))
+
+    def test_ceo_connection_write_still_needs_approval(self):
+        self._fake_github()
+        self._fresh_company()
+        ui = A.CompanyUI(lambda aid: None)
+        A.CURRENT_ROLE = "ceo"
+        try:
+            A.CURRENT_CALL = ("github__create_issue", json.dumps({"title": "x"}))
+            with self.assertRaises(A.NeedsApproval):
+                ui.confirm("x")
+        finally:
+            A.CURRENT_ROLE = A.CURRENT_CALL = None
+
+    def test_old_role_tools_migrated_once(self):
+        roles = self._fresh_company()
+        ceo, coding = roles / "ceo.md", roles / "coding.md"
+        # isi sudah diubah pemilik, tapi baris tools masih bawaan lama → dapat 'mcp'
+        ceo.write_text(A.CO_TEMPLATES["roles/ceo.md"].replace("tools: read, web, memory, mcp", "tools: read, web, memory")
+                       + "\n- tambahan pemilik\n")
+        # pilihan sendiri (/role coding tools …) yang bukan bawaan lama → tidak diubah
+        coding.write_text(A.CO_TEMPLATES["roles/coding.md"].replace("tools: read, write, shell, web, claude, memory, mcp",
+                                                                    "tools: read, write, shell"))
+        (A.CO / "migrations.json").unlink()
+        A.co_init()
+        self.assertEqual(A.co_roles()["ceo"]["tools"], ["read", "web", "memory", "mcp"])
+        self.assertIn("tambahan pemilik", ceo.read_text())
+        self.assertEqual(A.co_roles()["coding"]["tools"], ["read", "write", "shell"])
+        # dihapus lagi oleh pemilik → tidak ditambahkan ulang
+        A.set_role_meta("ceo", "tools", "read, web, memory")
+        A.co_init()
+        self.assertEqual(A.co_roles()["ceo"]["tools"], ["read", "web", "memory"])
+
+    def test_untouched_old_role_file_upgraded(self):
+        roles = self._fresh_company()
+        old = A.CO_TEMPLATES["roles/coding.md"].replace(", mcp\n", "\n", 1)
+        self.assertIn(A._sha16(old), A.OLD_DEFAULT_ROLES["roles/coding.md"])
+        (roles / "coding.md").write_text(old)
+        A.co_init()
+        self.assertEqual((roles / "coding.md").read_text(), A.CO_TEMPLATES["roles/coding.md"])
+
     def test_auto_allow_cannot_grant_shell(self):
         A.CO.mkdir(parents=True, exist_ok=True)
         A._jsave(A.CO / "settings.json", {"auto_allow": ["run_shell", "claude_code", "write_file"]})
