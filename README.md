@@ -337,6 +337,7 @@ Kalau disetujui, aksi dijalankan **persis** seperti yang kamu lihat.
 
 - **Tool per divisi:** baris `tools:` di file divisi, berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`.
   - CEO secara default **tidak bisa** menulis file atau menjalankan shell. Tugasnya membaca, riset, dan mendelegasikan.
+  - CEO dan Coding secara default bisa memakai **koneksi** (kelompok `mcp`: GitHub, server MCP lain). Aksi koneksi yang mengubah sesuatu tetap minta persetujuanmu. Divisi tanpa `mcp` diberi tahu bahwa ia tidak bisa memakai koneksi. Cabut dengan `/role ceo tools read,web,memory`.
 - **Workspace per divisi:** setiap divisi bekerja di folder sendiri, `workspace/divisi/<nama>`.
 - **Aksi tanpa izin:** bisa diatur di `~/.arve/company/settings.json` (`auto_allow`).
   - Shell, Claude CLI, jadwal, dan skill **tidak bisa** dimasukkan ke `auto_allow`.

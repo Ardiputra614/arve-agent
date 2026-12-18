@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.8.0"
+VERSION = "2.8.1"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -2418,7 +2418,7 @@ from arve.skills_text import DEFAULT_SKILLS  # noqa: E402
 # sidik (sha256, 16 karakter) isi bawaan versi lama: file yang masih persis sama = belum pernah diubah pengguna,
 # jadi aman diperbarui ke versi baru. File yang sudah kamu ubah tidak pernah ditimpa.
 OLD_DEFAULT_SKILLS = {'riset': ['98c13cb98483508f'], 'coding': ['69fa82d0fe91993c'], 'marketing': ['c04853d4d3854b32'], 'sosmed-iklan': ['0b7c414b9fe935ae']}
-OLD_DEFAULT_ROLES = {'roles/ceo.md': ['5739122584596c25', '7dfd4ab354c84905'], 'roles/riset.md': ['864c985e4c009fbc', 'f10ebeeea31b48f4'], 'roles/coding.md': ['1ae918a6c36da636', 'c0f5582da27bd4b1'], 'roles/marketing.md': ['1a92fc3a28ee8813', '9c224c37463b339c', 'cd1fd3d8de5e758b'], 'roles/sosmed-iklan.md': ['e8c9c25fad21beff']}
+OLD_DEFAULT_ROLES = {'roles/ceo.md': ['5739122584596c25', '7dfd4ab354c84905', 'ac69181262c2b8a5'], 'roles/riset.md': ['864c985e4c009fbc', 'f10ebeeea31b48f4'], 'roles/coding.md': ['1ae918a6c36da636', 'c0f5582da27bd4b1', '98fb6b1b3414f4e1'], 'roles/marketing.md': ['1a92fc3a28ee8813', '9c224c37463b339c', 'cd1fd3d8de5e758b'], 'roles/sosmed-iklan.md': ['e8c9c25fad21beff']}
 
 def _sha16(text):
     import hashlib
@@ -3462,10 +3462,13 @@ TOOL_GROUPS = {
 }
 ALWAYS_TOOLS = {"load_skill", "use_tools", "task_add", "task_update", "task_list", "list_tasks", "business_report",
                 "project_reports"}
-ROLE_DEFAULT_TOOLS = {"ceo": "read,web,memory", "riset": "read,web,write,memory",
+ROLE_DEFAULT_TOOLS = {"ceo": "read,web,memory,mcp", "riset": "read,web,write,memory",
                       "marketing": "read,web,write,mcp,image,shell,memory",
                       "sosmed-iklan": "read,web,write,mcp,image,shell,memory",
-                      "coding": "read,write,shell,web,claude,memory"}
+                      "coding": "read,write,shell,web,claude,memory,mcp"}
+# Sebelum 2.8.1 CEO dan coding tidak punya kelompok 'mcp' (koneksi GitHub/MCP). Baris tools: yang masih persis
+# bawaan lama ditambah 'mcp' sekali saja; pilihan /role <nama> tools milikmu yang lain tidak diubah.
+OLD_ROLE_TOOLS = {"ceo": {"read", "web", "memory"}, "coding": {"read", "write", "shell", "web", "claude", "memory"}}
 
 def role_exclude(groups):
     """Nama tool yang TIDAK boleh dipakai peran dengan kelompok izin ini."""
@@ -3497,6 +3500,30 @@ def co_init():
         _install_or_upgrade(CO / rel, text, OLD_DEFAULT_ROLES.get(rel, []))
     if not (CO / "settings.json").exists():
         _jsave(CO / "settings.json", CO_DEFAULT_SETTINGS)
+    _migrate_role_tools_mcp()
+
+def _migrate_role_tools_mcp():
+    """Sekali saja: CEO & coding yang tools-nya masih bawaan lama mendapat kelompok 'mcp'."""
+    mf = CO / "migrations.json"
+    done = _jload(mf, [])
+    if not isinstance(done, list):
+        done = []
+    if "role_tools_mcp" in done:
+        return
+    for name, old in OLD_ROLE_TOOLS.items():
+        f = CO / "roles" / f"{name}.md"
+        try:
+            text = f.read_text()
+        except OSError:
+            continue
+        m = re.match(r"^---\s*\n(.*?)\n---", text, re.S)
+        line = re.search(r"(?m)^tools:(.*)$", m.group(1)) if m else None
+        if not line:
+            continue
+        val = line.group(1).split("#")[0]
+        if {x.strip() for x in val.split(",") if x.strip()} == old:
+            set_role_meta(name, "tools", ", ".join([x.strip() for x in val.split(",") if x.strip()] + ["mcp"]))
+    _jsave(mf, done + ["role_tools_mcp"])
 
 def co_settings():
     return {**CO_DEFAULT_SETTINGS, **_jload(CO / "settings.json", {})}
@@ -3691,9 +3718,15 @@ def co_context(role):
         parts.append(f"Catatan: sebagian deskripsi peranmu masih '{PLACEHOLDER}'. Jangan mengarang tugas untuk bagian itu.")
     for sk in r.get("skills", []):
         parts.append(f"Skill '{sk}' (sudah dimuat):\n{t_load_skill(sk)[:3000]}")
+    if MCP_CLIENTS and "mcp" not in r.get("tools", []):
+        can = [n for n, x in roles.items() if n != role and "mcp" in x["tools"]]
+        parts.append("Peranmu TIDAK punya akses koneksi (kelompok tools 'mcp'), jadi daftar Integrasi di atas tidak bisa "
+                     "kamu pakai. " + (f"Divisi yang bisa memakainya: {', '.join(can)}. " if can else "")
+                     + f"Pemilik bisa menambahkannya: /role {role} tools <daftar>,mcp")
     if role == "ceo":
         parts.append("Divisi yang bisa kamu delegasikan (tool delegate):\n" + "\n".join(
-            f"- {n}: {x['title']} — {x['body'].splitlines()[0][:150] if x['body'] else ''}"
+            f"- {n}: {x['title']}{' [koneksi]' if 'mcp' in x['tools'] else ''} — "
+            f"{x['body'].splitlines()[0][:150] if x['body'] else ''}"
             for n, x in roles.items() if n != "ceo"))
     parts.append("Papan tugas (belum selesai):\n" + t_task_list())
     pend = [a for a in _approvals() if a["status"] == "pending"]
@@ -3749,7 +3782,7 @@ def run_ceo(llm, text, ui, messages=None):
     co_init()
     r = co_roles().get("ceo", {})
     ceo = llm.clone(r.get("model") or "kuat")          # perencanaan: model kuat bila diset
-    ceo.exclude = role_exclude(r.get("tools") or ["read", "web", "memory"]) - {"delegate"}   # CEO: tanpa tulis/shell
+    ceo.exclude = role_exclude(r.get("tools") or ROLE_DEFAULT_TOOLS["ceo"].split(",")) - {"delegate"}   # CEO: tanpa tulis/shell
     saved = (UI, CURRENT_ROLE, ACTIVE_LLM)
     UI, CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS = ui, "ceo", llm, 0
     msgs = messages if messages is not None else [{"role": "system", "content": ""}]

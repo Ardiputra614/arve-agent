@@ -25,7 +25,7 @@ Status saat ini: ({PLACEHOLDER})
 title: CEO
 model:
 skills:
-tools: read, web, memory
+tools: read, web, memory, mcp
 ---
 ## Tanggung jawab
 - Menjaga perusahaan bergerak ke tujuan di company.md: memilih prioritas, membagi tugas, mengawasi hasil.
@@ -68,7 +68,7 @@ max_steps: 80
 title: Divisi Engineering
 model:
 skills: coding
-tools: read, write, shell, web, claude, memory
+tools: read, write, shell, web, claude, memory, mcp
 workdir:
 max_steps: 80
 ---

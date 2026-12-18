@@ -79,10 +79,13 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 
   | Divisi | Kelompok tool |
   |---|---|
-  | CEO | read, web, memory (+ delegasi, papan tugas). **Tanpa tulis/shell** |
+  | CEO | read, web, memory, mcp (+ delegasi, papan tugas). **Tanpa tulis/shell** |
   | Riset | read, web, write, memory |
-  | Marketing | read, web, write, mcp, memory |
-  | Coding | read, write, shell, web, claude, memory |
+  | Marketing | read, web, write, mcp, image, memory |
+  | Sosmed & Iklan | read, web, write, mcp, image, shell, memory |
+  | Coding | read, write, shell, web, claude, memory, mcp |
+
+  `mcp` = koneksi (GitHub, Buffer, server MCP lain). Aksi koneksi yang mengubah sesuatu tetap masuk antrean persetujuan; batas keras tidak berubah.
 
 - **`auto_allow`:** tidak bisa berisi `run_shell`, `claude_code`, `schedule_task`, `delete_task`, `save_skill`, atau `delegate`. Kalau dicantumkan, akan diabaikan.
 

@@ -2,6 +2,14 @@
 
 ## Belum dirilis
 
+## 2.8.1
+
+**CEO dan divisi Coding bisa memakai koneksi**
+- Di mode perusahaan, CEO dan divisi Coding kini punya kelompok tool `mcp` secara default, jadi mereka mengenali dan memakai koneksi GitHub/MCP seperti agent biasa. Sebelumnya CEO bilang "tidak ketemu" saat diminta mengecek GitHub.
+- Instalasi lama: baris `tools:` CEO/Coding yang masih persis bawaan lama otomatis ditambah `mcp`, sekali saja (dicatat di `~/.arve/company/migrations.json`). Pilihan `/role <nama> tools …` milikmu yang berbeda tidak diubah, dan bila kamu mencabut `mcp` lagi, tidak ditambahkan ulang.
+- Peran tanpa `mcp` kini diberi tahu di prompt bahwa ia tidak bisa memakai koneksi dan divisi mana yang bisa. Daftar divisi untuk CEO menandai divisi yang punya koneksi.
+- Izin tidak berubah: aksi koneksi yang mengubah sesuatu tetap masuk antrean persetujuan, CEO tetap tanpa tulis/shell, dan batas keras tetap berlaku.
+
 ## 2.8.0
 
 **Izin seperti Claude Duet**
