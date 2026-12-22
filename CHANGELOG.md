@@ -2,6 +2,16 @@
 
 ## Belum dirilis
 
+## 2.16.0
+
+**Mode hemat otomatis (bawaan aktif)**
+- Per pesan, aturan di server (tanpa panggilan AI tambahan) memilih panjang jawaban dan model. Berlaku di chat aplikasi, dashboard, Telegram, terminal, dan mode CEO. Kalau ragu, jawaban tetap lengkap dengan model utama.
+- **Jawaban:** pertanyaan ringan ("apa itu QRIS?") dijawab 1–3 kalimat. Kode, laporan, "jelaskan", "cara", "kenapa", dan permintaan kerja tetap lengkap. Petunjuknya (±17 token) ditaruh di pesan, bukan di prompt sistem, jadi cache awal prompt tetap kena.
+- **Model:** obrolan dan pertanyaan ringan ke `ARVE_MODEL_ECONOMICAL`, coding/analisa/perencanaan ke `ARVE_MODEL_STRONG`. Yang tidak diset memakai model utama seperti sebelumnya. Model cepat yang ternyata butuh tool, tidak menjawab, atau gagal langsung digantikan model utama.
+- **Memori:** begitu lebih dari 2.000 huruf (batas yang dikirim ke model), dipadatkan di belakang layar setelah jawaban terkirim, paling sering sekali sehari, dengan cadangan dan pemeriksaan yang sama seperti `/padatkan`. `AGENTS.md` tidak disentuh otomatis.
+- Perintah baru `/hemat [on|off]` dan setelan `ARVE_AUTO_HEMAT`. `/hemat`, `/ringkas`, dan `/padatkan` kini juga bekerja di chat aplikasi dan dashboard.
+- Diperbaiki: catatan baru yang masuk selagi `/padatkan` berjalan tidak lagi tertimpa.
+
 ## 2.15.0
 
 **Pencari skill tanpa token AI**
