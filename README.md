@@ -437,6 +437,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 | `0 9 * * 1` | cron (Senin 09:00) |
 
 - Laporan dikirim ke Telegram dan disimpan di `~/.arve/logs/`.
+- Hasilnya juga masuk ke percakapan **⏰ Hasil jadwal** di aplikasi dan dashboard: laporan, isi aksi yang menunggu persetujuan, dan file yang dikirim atau ditulis tugas itu (maksimal 5 file tulisan, masing-masing ≤ 1 MB). Siklus perusahaan memakai percakapan yang sama. Kalau percakapan itu kamu hapus, dibuat lagi pada hasil berikutnya.
 - Secara default tugas **baca-saja**. Izin yang bisa diberikan per tugas: **tulis file** di workspace, dan **shell** (hanya bila sandbox aktif). Izin ini disetujui saat tugas dibuat.
 - Aksi lain, misalnya memposting ke Buffer atau mengirim email, **masuk antrean persetujuan** (`/approvals`). Agent tidak langsung menjalankannya.
 - Tugas tidak bisa membuat, menghapus, atau mengubah tugas lain. Maksimal 20 tugas aktif.
