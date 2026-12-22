@@ -2317,7 +2317,7 @@ class TestLeanTokens(unittest.TestCase):
 
         c1, c2 = A.DB.conv_create(path, "a", "agent"), A.DB.conv_create(path, "b", "agent")
         self.assertIn("generate_image", send(c1, "buat poster promo"))
-        self.assertNotIn("generate_image", send(c2, "halo"))
+        self.assertNotIn("generate_image", send(c2, "apa itu git?"))
         self.assertIn("generate_image", send(c1, "lanjut"))
         self.assertFalse(A.ENABLED_EXTRA)                          # keadaan global kembali seperti semula
 
@@ -2379,7 +2379,7 @@ class TestLeanTokens(unittest.TestCase):
         try:
             c1, c2 = A.DB.conv_create(path, "a", "agent"), A.DB.conv_create(path, "b", "agent")
             self.assertIn("github__list_issues", send(c1, "buatkan pull request di repo lirasa"))
-            self.assertNotIn("github__list_issues", send(c2, "halo"))
+            self.assertNotIn("github__list_issues", send(c2, "apa itu git?"))
             self.assertIn("github__list_issues", send(c1, "lanjut"))
             self.assertFalse(A.ENABLED_MCP)
         finally:
@@ -2418,7 +2418,8 @@ class TestPromptBudget(unittest.TestCase):
                 return L()
 
             def chat(self, messages, tools=None, **kw):
-                tools = [t for t in A.tool_schemas() if t["function"]["name"] not in self.exclude]
+                if tools is None:
+                    tools = [t for t in A.tool_schemas() if t["function"]["name"] not in self.exclude]
                 msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h")} for m in messages]
                 seen.append((msgs, tools))
                 return {"role": "assistant", "content": "ok"}, {}
@@ -2434,6 +2435,8 @@ class TestPromptBudget(unittest.TestCase):
         return len(json.dumps(payload[0], ensure_ascii=False)) + len(json.dumps(payload[1], ensure_ascii=False))
 
     def test_new_chat_short_message_is_small(self):
+        os.environ["ARVE_LIGHT_CHAT"] = "0"                       # ukur jalur penuh (pesan yang butuh tool)
+        self.addCleanup(os.environ.pop, "ARVE_LIGHT_CHAT", None)
         p = self.payload("bro")
         self.assertLessEqual(self.size(p), self.AGENT_MAX)
         names = {t["function"]["name"] for t in p[1]}
@@ -2443,6 +2446,101 @@ class TestPromptBudget(unittest.TestCase):
         self.assertIn("multi_edit", system)                       # tetap disebut sebagai tool cadangan
         self.assertIn("Mode bebas", system)                       # status izin sebenarnya tetap ada
         self.assertNotIn("Jangan mengarang", system)              # penjelasan panjang hanya saat membahas izin
+
+    def test_light_path_for_smalltalk(self):
+        """2.12.0: obrolan santai dijawab tanpa daftar tool dengan prompt pendek; riwayat tetap utuh."""
+        p = self.payload("bro")
+        self.assertEqual(p[1], [])                                 # tanpa definisi tool
+        self.assertLessEqual(self.size(p), 800)                    # ±200 token (jalur penuh ±1.200)
+        self.assertIn("obrolan ringan", p[0][0]["content"])
+
+    def test_smalltalk_detection(self):
+        for t in ("bro", "Brooo", "pagi bos", "makasih", "terima kasih", "thanks bro!", "wkwkwk", "🙏", "apa kabar?"):
+            self.assertTrue(A.is_smalltalk(t), t)
+        for t in ("ok", "iya", "gas", "lanjut", "boleh", "cek server", "halo, tolong cek repo", "hapus semua",
+                  "gimana progresnya", "/status", "makasih, sekarang deploy ya", "x" * 70):
+            self.assertFalse(A.is_smalltalk(t), t)
+
+    def test_light_path_not_after_question_and_falls_back(self):
+        path = A.db_path()
+        cid = A.DB.conv_create(path, "x", "agent")
+        A.CONV_MSGS[cid] = [{"role": "system", "content": ""}, {"role": "user", "content": "hapus folder build"},
+                            {"role": "assistant", "content": "Mau aku hapus folder build sekarang?"}]
+        p = self.payload("sip", cid=cid)                          # "sip" menjawab pertanyaan: jalur penuh
+        self.assertTrue(p[1])
+        msgs = [{"role": "system", "content": ""}]
+        calls = []
+
+        class Empty:
+            exclude, model, provider = set(), "x", "openai"
+
+            def chat(self, messages, tools=None, **kw):
+                calls.append(tools)
+                return ({"role": "assistant", "content": ""} if tools == [] else
+                        {"role": "assistant", "content": "halo juga"}), {}
+
+        saved = A.UI
+        A.UI = A.ConsoleUI()
+        try:
+            A.turn(Empty(), msgs, "bro")
+        finally:
+            A.UI = saved
+        self.assertEqual(calls[0], [])                             # coba jalur ringan dulu
+        self.assertIsNone(calls[1])                                # jawaban kosong → jalur penuh dengan tool
+        self.assertEqual([m["role"] for m in msgs[1:]], ["user", "assistant"])
+        self.assertEqual(msgs[-1]["content"], "halo juga")
+
+    def test_light_path_can_be_disabled_and_skips_company(self):
+        os.environ["ARVE_LIGHT_CHAT"] = "0"
+        self.addCleanup(os.environ.pop, "ARVE_LIGHT_CHAT", None)
+        self.assertFalse(A.light_chat_ok([{"role": "system"}, {"role": "user", "content": "bro"}], "bro"))
+        os.environ["ARVE_LIGHT_CHAT"] = "1"
+        with mock.patch.object(A, "CURRENT_ROLE", "ceo"):
+            self.assertFalse(A.light_chat_ok([{"role": "system"}, {"role": "user", "content": "bro"}], "bro"))
+
+    def test_concise_mode(self):
+        self.addCleanup(os.environ.pop, "ARVE_CONCISE", None)
+        os.environ.pop("ARVE_CONCISE", None)
+        self.assertNotIn("MODE RINGKAS", A.system_prompt())        # bawaan mati
+        self.assertIn("aktif", A.concise_command("on"))
+        self.assertTrue(A.concise_on())
+        self.assertIn("MODE RINGKAS", A.system_prompt())
+        self.assertIn("ARVE_CONCISE=1", (A.HOME / ".env").read_text())
+        self.assertIn("dimatikan", A.concise_command("off"))
+        self.assertNotIn("MODE RINGKAS", A.system_prompt())
+        code, out = A.api_v1(None, "PATCH", "/api/v1/settings", {}, {"ARVE_CONCISE": "1"})
+        self.assertEqual(code, 200)
+        self.assertTrue(A.concise_on())
+
+    def test_compact_memory_keeps_facts_and_backs_up(self):
+        d = pathlib.Path(tempfile.mkdtemp(prefix="compact-"))
+        self.addCleanup(shutil.rmtree, d, True)
+        f = d / "memory.md"
+        f.write_text("- Pengguna suka sekali kopi hitam di pagi hari, sangat suka sekali.\n"
+                     "- Pengguna suka sekali kopi hitam di pagi hari, sangat suka sekali.\n"
+                     "- Server di https://agent.example.com/api jalan di port 8080, config ~/.arve/.env "
+                     "dengan ARVE_MAX_STEPS 60, perintah `sudo arve update` kalau mau update versi baru ya.\n")
+
+        class Good:
+            def chat(self, messages, tools=None, **kw):
+                return {"role": "assistant", "content": "- Suka kopi hitam pagi.\n- Server https://agent.example."
+                        "com/api port 8080; config ~/.arve/.env; ARVE_MAX_STEPS 60; update: `sudo arve update`."}, {}
+
+        class Lossy:
+            def chat(self, messages, tools=None, **kw):
+                return {"role": "assistant", "content": "- Suka kopi.\n- Server jalan."}, {}
+
+        before = f.read_text()
+        self.assertIn("DIBATALKAN", A.compact_file(Lossy(), "memori", f))
+        self.assertEqual(f.read_text(), before)                     # hasil yang membuang URL/angka ditolak
+        out = A.compact_file(Good(), "memori", f)
+        self.assertIn("✅", out)
+        self.assertLess(len(f.read_text()), len(before))
+        baks = list(d.glob("memory.md.bak-*"))
+        self.assertEqual(len(baks), 1)
+        self.assertEqual(baks[0].read_text(), before)               # cadangan = isi asli
+        self.assertIsNone(A.compact_targets("ngawur"))
+        self.assertIn("kosong", A.compact_file(Good(), "x", d / "tidak-ada.md"))
 
     def test_company_mode_short_message_is_small(self):
         shutil.rmtree(A.CO, ignore_errors=True)
@@ -2504,3 +2602,51 @@ class TestPromptBudget(unittest.TestCase):
         code, out = A.api_v1(None, "GET", "/api/v1/usage/summary", {}, {})
         self.assertEqual(code, 200)
         self.assertEqual(out["new_chat_prompt"]["tokens_estimate"], total)
+
+
+class TestPromptCache(unittest.TestCase):
+    """2.12.0: prompt caching. Penanda cache untuk Claude/Gemini lewat OpenRouter, awal prompt tetap sama
+    antar-giliran (penyedia lain menyimpan cache otomatis), dan token dari cache tercatat untuk semua format."""
+    def setUp(self):
+        A.ENABLED_EXTRA.clear()
+        self.addCleanup(A.ENABLED_EXTRA.clear)
+        os.environ["ARVE_LLM_STREAM"] = "0"
+        self.addCleanup(os.environ.pop, "ARVE_LLM_STREAM", None)
+
+    def _send(self, provider, model, usage):
+        srv = Mock(lambda *a: chat_reply({"role": "assistant", "content": "ok"}, usage))
+        self.addCleanup(srv.close)
+        llm = A.LLM(srv.url + "/v1", "k", model, provider)
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "satu"},
+                {"role": "assistant", "content": "a"}, {"role": "user", "content": "dua"}]
+        before = A.USAGE["cached"]
+        llm.chat(msgs, tools=[])
+        return srv.calls[-1][3]["messages"], A.USAGE["cached"] - before
+
+    def test_breakpoints_for_claude_and_gemini_on_openrouter(self):
+        for provider, model in (("openrouter", "anthropic/claude-sonnet-4.5"), ("openrouter", "google/gemini-2.5-pro"),
+                                ("anthropic", "claude-sonnet-4-5")):
+            sent, _ = self._send(provider, model, None)
+            self.assertEqual(sent[0]["content"][0]["cache_control"], {"type": "ephemeral"}, model)
+            self.assertEqual(sent[-1]["content"][0]["cache_control"], {"type": "ephemeral"}, model)
+            self.assertEqual(sent[1]["content"], "satu")                   # hanya pesan pengguna terakhir
+        sent, _ = self._send("openai", "gpt-4o-mini", None)
+        self.assertIsInstance(sent[0]["content"], str)                    # OpenAI: cache otomatis, tanpa penanda
+
+    def test_cached_tokens_counted_for_each_format(self):
+        for usage, want in (({"prompt_tokens": 100, "completion_tokens": 1,
+                              "prompt_tokens_details": {"cached_tokens": 80}}, 80),
+                            ({"prompt_tokens": 100, "completion_tokens": 1, "prompt_cache_hit_tokens": 64}, 64)):
+            _, got = self._send("deepseek", "deepseek-chat", usage)
+            self.assertEqual(got, want)
+
+    def test_prompt_prefix_stable_when_tools_enabled(self):
+        names = lambda: [t["function"]["name"] for t in A.tool_schemas()]
+        before, p1 = names(), A.system_prompt()
+        A.enable_tools_for("jadwalkan laporan tiap pagi dan kirim posternya")
+        after, p2 = names(), A.system_prompt()
+        self.assertEqual(after[:len(before)], before)                     # tool baru ditambah di belakang
+        self.assertGreater(len(after), len(before))
+        cut = p1.index("Tool cadangan")
+        self.assertEqual(p2[:cut], p1[:cut])                              # bagian tetap ada di depan
+        self.assertTrue(p1.startswith("Kamu ARVE AGENT") and cut > 0)

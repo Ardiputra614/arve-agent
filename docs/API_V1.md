@@ -48,7 +48,8 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | DELETE | `/usage` | kosongkan riwayat pemakaian token |
 | GET | `/emergency` | `{active, state}` |
 | POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
-| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS` |
+| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan) |
+| POST | `/memory/compact` | `{"target": "memori"\|"agents"\|"semua"}` → padatkan memori/`AGENTS.md` lewat AI. Hasil `{"items": [{label, result}]}`. File asli dicadangkan (`*.bak-<tanggal-jam>`); hasil yang membuang URL/path/kode/angka ditolak dan file tidak diubah. Dicatat di audit (`memory.compact`) |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
 | DELETE | `/audit` | kosongkan log audit; tersisa satu catatan `audit.cleared` beserta waktunya |
 | GET | `/integrations` | sumber laporan bisnis yang sudah disambungkan saja |
