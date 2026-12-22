@@ -540,6 +540,10 @@ Sudah otomatis:
 - Prompt dasar dibuat pendek. Penjelasan panjang soal izin hanya ikut bila kamu membahas izin; status izinnya (mode, Mode bebas, jumlah aturan) selalu ada. Memori dikirim maksimal 2.000 huruf terakhir, catatan yang sama persis cukup sekali.
 - Mode perusahaan: baris template yang masih "(TULIS DI SINI)" tidak dikirim, pesan yang sedang dijawab tidak ikut di papan tugas, dan papan tugas maksimal 20 baris.
 - Perkiraan pesan pendek seperti "bro" di chat baru (instalasi baru dengan skill bawaan): sekitar 1.200 token masuk di mode agent dan 1.700 di mode CEO (2.10.0: sekitar 1.700 dan 2.000). Memori, koneksi, `AGENTS.md`, dan riwayat chat menambah angkanya. Tes otomatis menjaga ukuran ini tidak naik diam-diam.
+- **Jalur ringan:** obrolan santai seperti "bro", "pagi", "makasih", "wkwk", atau emoji saja dijawab dengan prompt pendek **tanpa daftar tool** (sekitar 100 token masuk ditambah maksimal 6 pesan terakhir, dibanding sekitar 1.200 di jalur penuh). Kata persetujuan seperti "ok", "ya", "gas", "lanjut" selalu lewat jalur penuh karena bisa berarti "kerjakan". Bila agent baru saja bertanya, "sip" juga lewat jalur penuh. Kalau model tidak memberi jawaban, giliran itu diulang lewat jalur penuh. Mode perusahaan, jadwal, dan sub-agent tidak memakai jalur ringan. Matikan dengan `ARVE_LIGHT_CHAT=0`.
+- **Prompt caching:** bagian prompt yang tetap (instruksi dasar, `AGENTS.md`, daftar skill, memori, tool utama) selalu di depan, dan bagian yang berubah (tool cadangan yang aktif, status koneksi dan izin, tanggal) di belakang, jadi cache penyedia kena. OpenAI, DeepSeek, Gemini, dan Groq menyimpan cache otomatis. Untuk Claude (Anthropic/OpenRouter) dan Gemini lewat OpenRouter, agent memberi penanda cache di prompt sistem dan pesan pengguna terakhir, jadi langkah tool berikutnya dalam satu giliran membaca riwayat dari cache. Token dari cache tampil di `/usage` ("k cache"), termasuk format DeepSeek.
+- **Mode ringkas (opsional):** `/ringkas on` membuat jawaban jauh lebih padat (tanpa basa-basi, boleh poin pendek), sementara kode, perintah, path, URL, angka, dan istilah teknis tetap ditulis persis. Peringatan keamanan dan pertanyaan yang perlu jawabanmu tetap jelas. Bawaan mati. Bisa juga lewat `ARVE_CONCISE=1` di editor `.env` dashboard atau `PATCH /api/v1/settings`. Yang dihemat token jawaban, bukan token prompt.
+- **Padatkan memori dan aturan:** `/padatkan` (atau `/padatkan memori`, `/padatkan agents`) meminta AI menulis ulang memori dan `AGENTS.md` lebih ringkas. Hasil ditolak dan file tidak diubah bila ada URL, path, kode, nama env, email, atau angka yang hilang. File asli disimpan sebagai `<nama>.bak-<tanggal-jam>`. API: `POST /api/v1/memory/compact` dengan `{"target": "memori"|"agents"|"semua"}`.
 - **Lihat rinciannya sendiri:** `/usage` (Telegram/terminal) dan `GET /api/v1/usage/summary` (`new_chat_prompt`) menampilkan perkiraan token chat baru per bagian: instruksi dasar, daftar skill, memori, `AGENTS.md`, koneksi, status izin, dan definisi tool. Bagian terbesar biasanya memori atau `AGENTS.md`; rapikan di sana bila angkanya besar.
 - Hasil tool dari giliran lama dipangkas, dan pesan chat lama yang panjang (di luar 6 pesan terakhir) dipotong ke 1.500 huruf.
 - File besar dibaca per 400 baris.
@@ -595,7 +599,9 @@ Yang bisa kamu lakukan:
 | `/role [nama] [deskripsi\|model X\|workdir X]` | atur divisi |
 | `/tasks [all]` | papan tugas |
 | `/approvals`, `/approve N`, `/reject N` | persetujuan |
-| `/usage` | pemakaian token |
+| `/usage` | pemakaian token + rincian perkiraan token chat baru |
+| `/ringkas [on\|off]` | mode ringkas: jawaban jauh lebih padat (bawaan mati) |
+| `/padatkan [memori\|agents]` | padatkan memori dan `AGENTS.md` lewat AI; file asli dicadangkan |
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |
 | `/skills [add\|update\|remove …]` | daftar skill, pasang dari GitHub, perbarui, hapus |
 | `/mcp [add\|remove\|off\|on\|reload …]` | sambungkan & kelola server MCP lain |
