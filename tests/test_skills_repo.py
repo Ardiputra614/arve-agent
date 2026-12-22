@@ -64,6 +64,35 @@ class RepoSkills(unittest.TestCase):
                 self.assertNotIn("https://", svg)                       # tanpa sumber luar
                 self.assertIn("cocok?", svg)
 
+    def test_poster_tata_letak(self):
+        mod = perakit()
+        tmp = tempfile.mkdtemp(prefix="poster-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        umum = {"brand": "ARVEPoS", "pill": "Tips", "judul": "Stok *aman* tiap hari", "sub": "Cek stok otomatis.",
+                "cta": "Ikuti @arvepos"}
+        khusus = {"klasik": {"adegan": "grafik"},
+                  "promo": {"angka": "50%", "angka_label": "Diskon", "coret": "Rp198rb", "cta": "Daftar sekarang"},
+                  "kutipan": {"kutipan": "Tutup toko kini *5 menit*, kas selalu cocok.", "nama": "Bu Rina",
+                              "peran": "Pemilik warung", "bintang": 4},
+                  "langkah": {"poin": [{"judul": "Catat", "teks": "Scan barcode."}, "Jual lewat kasir", {"judul": "Cek"}]},
+                  "statistik": {"statistik": [{"angka": "3x", "teks": "lebih cepat"}, {"angka": "0", "teks": "selisih kas"}]},
+                  "belah": {"adegan": "kasir"},
+                  "minimal": {}}
+        self.assertEqual(set(khusus), set(mod.TATA))
+        for tata, extra in khusus.items():
+            for uk in mod.UKURAN:
+                mod.PERINGATAN.clear()
+                svg, _ = mod.rakit(dict(umum, tata=tata, ukuran=uk, **extra), tmp)
+                ET.fromstring(svg)
+                self.assertNotIn("https://", svg)
+                self.assertFalse([p for p in mod.PERINGATAN if p.split(":")[0].isupper()], (tata, uk, mod.PERINGATAN))
+        with self.assertRaises(SystemExit) as e:
+            mod.rakit({"tata": "kutipan", "judul": "Halo"}, tmp)
+        self.assertIn("kutipan", str(e.exception))
+        with self.assertRaises(SystemExit):
+            mod.rakit({"tata": "tidak-ada", "judul": "Halo"}, tmp)
+        self.assertIn(">,", mod.teks_svg([[("beres", True), (",", False)]], 0, 0, 10, 10, "x", 800, "#fff", "#000"))
+
     def test_poster_cli_and_render(self):
         tmp = tempfile.mkdtemp(prefix="poster-")
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -73,6 +102,7 @@ class RepoSkills(unittest.TestCase):
         r = subprocess.run([sys.executable, str(POSTER / "buat_poster.py"), cfg], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("rsvg-convert -w 1080 -h 1350", r.stdout)
+        self.assertIn("tata=klasik", r.stdout)                         # SKILL.md memakai ini untuk mengenali perakit lama
         svg = os.path.join(tmp, "poster.svg")
         self.assertTrue(os.path.exists(svg))
         if shutil.which("rsvg-convert"):

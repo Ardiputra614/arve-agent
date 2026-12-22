@@ -2,6 +2,13 @@
 
 ## Belum dirilis
 
+**Skill `poster-sosmed`: 6 tata letak baru**
+- Kunci baru `tata` di konfigurasi poster: `promo` (lencana diskon/harga), `kutipan` (testimoni), `langkah` (tips bernomor), `statistik` (angka besar), `belah` (adegan atas, teks di panel putih), dan `minimal` (tipografi saja). Tanpa `tata`, poster tetap `klasik` seperti sebelumnya.
+- CTA tanpa `@akun` kini memakai ikon panah, bukan ikon Instagram.
+- Tanda baca setelah kata beraksen tidak lagi diberi spasi (`beres ,` → `beres,`).
+- Perakit menulis `tata=` di baris `OK:`; SKILL.md memakai itu untuk mengunduh ulang perakit lama.
+- Skill yang sudah terpasang: `arve skill update Ardiputra614/arve-agent/skills/poster-sosmed`.
+
 ## 2.12.0
 
 **Jalur ringan, prompt caching, mode ringkas, dan padatkan memori**
