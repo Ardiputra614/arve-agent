@@ -102,6 +102,7 @@ class TestCards(unittest.TestCase):
         class UI:
             cid = self.cid
 
+        A.AGENT_LOCK.acquire()     # seperti giliran chat sungguhan: tugas lanjutan menunggu giliran ini selesai
         saved, A.UI = A.UI, UI()
         try:
             names = {t["function"]["name"] for t in A.tool_schemas()}
@@ -111,6 +112,7 @@ class TestCards(unittest.TestCase):
             self.assertIn("diterima", A.t_answer_task(tid, "Gelap"))
         finally:
             A.UI = saved
+            A.AGENT_LOCK.release()
         wait_for(lambda: self.status(tid) == A.DB.COMPLETED and A.BG_STATE["running"] is None)
 
         other = self.start(llm)
