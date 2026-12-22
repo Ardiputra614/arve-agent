@@ -454,6 +454,7 @@ ARVE AGENT — perintah
   arve update           tarik versi terbaru dari GitHub & pasang ulang (konfigurasi tetap)
   arve rollback         kembali ke versi sebelum update terakhir
   arve access           atur akses (full / normal / auto / add / remove) dalam satu perintah
+  arve skill cari KATA  cari skill di katalog GitHub, tanpa token AI
   arve skill add URL    pasang skill dari GitHub (owner/repo atau link folder) · update · remove · list
   arve mcp add N URL [TOKEN]   sambungkan server MCP baru · remove · off/on · list
   arve connect github          login GitHub: buka github.com/login/device dan masukkan kode

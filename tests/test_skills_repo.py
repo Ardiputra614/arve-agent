@@ -1,13 +1,16 @@
 """Skill tambahan di folder skills/ repo ini (dipasang pengguna dengan `arve skill add …/skills/<nama>`)."""
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 
 os.environ.setdefault("ARVE_UPDATE_CHECK", "0")
@@ -17,6 +20,7 @@ if "arve_agent" not in sys.modules:             # dijalankan sendiri: jangan sen
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import arve_agent as A  # noqa: E402
+from arve import skill_search as S  # noqa: E402
 
 POSTER = ROOT / "skills" / "poster-sosmed"
 
@@ -170,6 +174,118 @@ class SkillUpdate(unittest.TestCase):
         self.assertEqual(code, 424, obj)
         self.assertIn("lama", (d / "SKILL.md").read_text())
         self.assertFalse((self.skills / "poster-sosmed").exists())
+
+
+def arsip(files):
+    """Arsip .tar.gz seperti dari codeload.github.com (satu folder teratas)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for path, data in files.items():
+            m = tarfile.TarInfo("repo-HEAD/" + path)
+            m.size = len(data)
+            t.addfile(m, io.BytesIO(data))
+    return io.BytesIO(buf.getvalue())
+
+
+def skill_md(name, desc):
+    return f"---\nname: {name}\ndescription: {desc}\n---\nisi".encode()
+
+
+class SkillSearch(unittest.TestCase):
+    """Pencari skill: katalog dari arsip repo, tanpa AI, dan yang dipasang harus sama dengan yang dilihat."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="skill-cari-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.files = {"SKILL.md": skill_md("Faktur PDF", "Create invoices"), "scripts/buat.py": b"print(1)"}
+        self.repos, self.asked = {}, []
+        for obj, k, v in ((A, "HOME", self.tmp), (A, "_gh_list", self.gh_list), (A, "_gh_get", lambda u, raw=False: self.files[u]),
+                          (A, "audit_log", lambda *a, **k: self.asked.append(a)), (S, "REPOS", ("o/satu", "o/dua")),
+                          (S, "fetch_repo", self.fetch),
+                          (S, "_state", {"file": None, "repos": {}, "updated": 0, "tried": 0, "error": ""})):
+            self.addCleanup(setattr, obj, k, getattr(obj, k))
+            setattr(obj, k, v)
+
+    def gh_list(self, owner, repo, ref, path):
+        if path.endswith("scripts"):
+            return [{"name": "buat.py", "path": f"{path}/buat.py", "type": "file", "size": 8, "download_url": "scripts/buat.py"}]
+        if path.endswith(".md"):
+            return {"type": "file"}
+        return [{"name": "SKILL.md", "path": f"{path}/SKILL.md", "type": "file", "size": 50, "download_url": "SKILL.md"},
+                {"name": "scripts", "path": f"{path}/scripts", "type": "dir"}]
+
+    def fetch(self, repo, ref="HEAD", prefix=""):
+        if repo not in self.repos:
+            raise OSError("tidak terjangkau")
+        return S.read_archive(arsip(self.repos[repo]), repo, prefix)
+
+    def test_deskripsi_yaml_berlipat(self):
+        meta, body = S.frontmatter("---\nname: x\ndescription: >-\n  baris satu\n  baris: dua\nmetadata:\n  name: lain\n---\nisi")
+        self.assertEqual((meta["name"], meta["description"], body), ("x", "baris satu baris: dua", "isi"))
+        self.assertEqual(S.frontmatter("tanpa meta"), ({}, "tanpa meta"))
+
+    def test_arsip_dibaca_dan_dibatasi(self):
+        banyak = {f"besar/{i}.txt": b"x" for i in range(61)}
+        got = S.read_archive(arsip({"skills/a/SKILL.md": skill_md("a", "satu"), "salinan/lagi/a/SKILL.md": skill_md("a", "satu"),
+                                    "skills/a/x.py": b"1", "besar/SKILL.md": skill_md("besar", "b"), **banyak,
+                                    "kosong/SKILL.md": b"tanpa deskripsi"}), "o/r")
+        self.assertEqual(got, [{"name": "a", "description": "satu", "source": "o/r/skills/a", "files": 2}])
+        self.assertEqual(S.read_archive(arsip({"SKILL.md": skill_md("r", "akar")}), "o/r")[0]["source"], "o/r")
+        with unittest.mock.patch.object(S, "MAX_UNPACKED", 10), self.assertRaises(ValueError):
+            S.read_archive(arsip({"a/SKILL.md": skill_md("a", "satu")}), "o/r")
+
+    def test_cari_dan_katalog_tersimpan(self):
+        self.repos = {"o/satu": {"s/invoice-maker/SKILL.md": skill_md("invoice-maker", "Create an invoice"),
+                                 "s/seo/SKILL.md": skill_md("seo-audit", "Audit a website")}}
+        code, r = A.skill_search("buatkan faktur")                  # kata Indonesia, padanan Inggris
+        self.assertEqual((code, [x["name"] for x in r["items"]]), (200, ["invoice-maker"]))
+        self.assertEqual((r["catalog"]["repos"], r["catalog"]["building"]), (1, False))
+        self.assertIn("o/dua", r["catalog"]["error"])               # satu repo gagal tidak menggagalkan yang lain
+        self.assertEqual(A.skill_search("zzz")[1]["items"], [])
+        self.repos = {}
+        S._state["file"] = None                                     # seperti server dinyalakan ulang
+        self.assertEqual(A.skill_search("seo")[1]["items"][0]["source"], "o/satu/s/seo")
+        self.assertIn("/skills add o/satu/s/seo", A.skill_command("cari seo"))
+
+    def test_katalog_tidak_terjangkau(self):
+        self.assertEqual(A.skill_search("seo")[0], 424)
+
+    def test_alamat_repo_langsung(self):
+        self.repos = {"x/y": {"k/a/SKILL.md": skill_md("a", "satu"), "b/SKILL.md": skill_md("b", "dua")}}
+        self.assertEqual([s["name"] for s in A.skill_search("x/y")[1]["items"]], ["b", "a"])
+        r = A.skill_search("https://github.com/x/y/tree/dev/k")[1]["items"]
+        self.assertEqual([s["source"] for s in r], ["https://github.com/x/y/tree/dev/k/a"])
+
+    def test_pratinjau_lalu_pasang(self):
+        code, p = A.skill_preview("o/r/s/faktur")
+        self.assertEqual((code, p["name"], p["source"]), (200, "faktur-pdf", "https://github.com/o/r/s/faktur"))
+        self.assertEqual(p["web_url"], "https://github.com/o/r/tree/HEAD/s/faktur")
+        self.assertEqual([f["path"] for f in p["files"] if f["script"]], ["scripts/buat.py"])
+        self.assertEqual(len(p["warnings"]), 1)
+        self.assertFalse((self.tmp / "skills").exists())             # melihat tidak memasang apa pun
+        self.assertEqual(A.skill_add("o/r/s/faktur", "")[0], 400)
+        code, r = A.skill_add("o/r/s/faktur", p["digest"], "tes")
+        self.assertEqual(code, 200, r)
+        d = self.tmp / "skills" / "faktur-pdf"
+        self.assertEqual((d / "scripts" / "buat.py").stat().st_mode & 0o111, 0)
+        self.assertEqual(self.asked[0][:3], ("skill.install", "faktur-pdf", "tes"))
+        self.assertTrue(next(x for x in A.skill_list() if x["name"] == "faktur-pdf")["updatable"])
+        self.assertEqual(A.skill_add("o/r/s/faktur", p["digest"])[0], 409)      # tidak menimpa
+        self.assertEqual([x.name for x in (self.tmp / "skills").iterdir()], ["faktur-pdf"])
+
+    def test_isi_berubah_setelah_dilihat_ditolak(self):
+        digest = A.skill_preview("o/r/s/faktur")[1]["digest"]
+        self.files["scripts/buat.py"] = b"print(2)"
+        self.assertEqual(A.skill_add("o/r/s/faktur", digest)[0], 409)
+        self.assertFalse((self.tmp / "skills").exists())
+
+    def test_karakter_tersembunyi_dan_file_biasa(self):
+        self.files["SKILL.md"] = skill_md("x", "y") + "\u200b".encode()
+        self.assertTrue(any("tak terlihat" in w for w in A.skill_preview("o/r/x")[1]["warnings"]))
+        self.assertEqual(A.skill_preview("o/r/README.md")[0], 424)
+
+    def test_tidak_ada_tool_agent(self):
+        self.assertFalse([t for t in A.TOOLS if "skill" in t and t not in ("load_skill", "save_skill")])
 
 
 if __name__ == "__main__":
