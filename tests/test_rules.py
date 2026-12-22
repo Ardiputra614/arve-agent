@@ -265,7 +265,10 @@ class TestFreeMode(Base):
     def test_prompt_states_real_permission_settings(self):
         p = A.system_prompt()
         self.assertIn("Mode bebas mati", p)
-        self.assertIn("Jangan mengarang", p)
+        self.assertNotIn("Jangan mengarang", p)            # hemat token: penjelasan panjang hanya saat membahas izin
+        A.enable_tools_for("kenapa harus minta izin terus?")
+        self.addCleanup(A.ENABLED_EXTRA.clear)
+        self.assertIn("Jangan mengarang", A.system_prompt())
         R.free_set(A.HOME, None)
         self.assertIn("Mode bebas aktif sampai dimatikan", A.system_prompt())
         self.assertIn("tugas latar belakang", A.rules_text())
