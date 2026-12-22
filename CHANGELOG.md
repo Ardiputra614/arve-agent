@@ -2,6 +2,17 @@
 
 ## Belum dirilis
 
+## 2.12.0
+
+**Jalur ringan, prompt caching, mode ringkas, dan padatkan memori**
+- **Jalur ringan:** obrolan santai ("bro", "pagi bos", "makasih", "wkwk", emoji) dijawab dengan prompt pendek tanpa daftar tool: sekitar 100 token masuk plus maksimal 6 pesan terakhir, dibanding sekitar 1.200 di jalur penuh. Kata persetujuan ("ok", "ya", "gas", "lanjut", "boleh") dan pesan apa pun yang berisi permintaan selalu lewat jalur penuh, begitu juga reaksi seperti "sip" bila agent baru saja bertanya. Jawaban kosong dari model diulang lewat jalur penuh. Tidak berlaku untuk mode perusahaan, jadwal, dan sub-agent. Riwayat tetap utuh. Matikan dengan `ARVE_LIGHT_CHAT=0`.
+- **Prompt caching:** urutan prompt sistem disusun agar bagian tetap di depan (instruksi, `AGENTS.md`, skill, memori) dan bagian yang berubah di belakang (tool cadangan aktif, koneksi, izin, tanggal). Tool cadangan yang aktif ditambahkan di akhir daftar tool. Dengan begitu cache otomatis OpenAI, DeepSeek, Gemini, dan Groq tetap kena antar-giliran.
+- Claude (Anthropic dan OpenRouter) dan Gemini lewat OpenRouter kini diberi penanda cache di prompt sistem **dan** pesan pengguna terakhir, jadi langkah tool berikutnya dalam satu giliran membaca riwayat dari cache.
+- Token dari cache kini juga tercatat untuk format DeepSeek (`prompt_cache_hit_tokens`) dan Anthropic (`cache_read_input_tokens`).
+- **Mode ringkas (opsional, bawaan mati):** `/ringkas on|off` (Telegram/terminal), `ARVE_CONCISE` di editor `.env` dashboard, atau `PATCH /api/v1/settings`. Jawaban jauh lebih padat; kode, perintah, path, URL, angka, dan istilah teknis tetap persis; peringatan keamanan tetap jelas.
+- **Padatkan memori dan aturan:** `/padatkan [memori|agents]` dan `POST /api/v1/memory/compact` menulis ulang memori dan `AGENTS.md` lebih ringkas lewat AI. File asli dicadangkan, dan hasil ditolak bila ada URL, path, kode, nama env, email, atau angka yang hilang.
+- `ARVE_CONCISE` dan `ARVE_LIGHT_CHAT` tampil di editor `.env` dashboard.
+
 ## 2.11.0
 
 **Chat baru lebih hemat token lagi**
