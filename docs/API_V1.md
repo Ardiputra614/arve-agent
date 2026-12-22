@@ -138,7 +138,7 @@ Pekerjaan panjang berjalan sebagai tugas latar belakang (`owner` = `background`)
 - `ARVE_BACKGROUND=0` mematikan semuanya (perilaku lama: pesan menunggu giliran).
 - Server dimulai ulang: tugas yang belum selesai ditandai gagal, kecuali tugas yang menunggu jawabanmu.
 
-### Kartu tugas (2.15.0+)
+### Kartu tugas (2.17.0+)
 
 - `GET /conversations/{id}` memuat `tasks`: kartu semua tugas latar belakang percakapan itu. `GET /background` memuat `waiting` (jumlah tugas yang menunggu jawaban atau izin).
 - Isi kartu: `id`, `title`, `state` (`running`, `queued`, `waiting`, `approval`, `done`, `failed`, `cancelled`), `steps` (`[{text, state: done|now|todo}]`), `steps_done`, `steps_total`, `current`, `question` (`{text, options}`), `ask` (permintaan izin, dijawab lewat `POST /chat/{id}/confirm`), dan `summary`.

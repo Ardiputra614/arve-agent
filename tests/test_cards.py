@@ -1,4 +1,4 @@
-"""Kartu tugas: langkah, pertanyaan ke pemilik, obrolan per tugas, dan API-nya (2.15.0)."""
+"""Kartu tugas: langkah, pertanyaan ke pemilik, obrolan per tugas, dan API-nya (2.17.0)."""
 import os
 import pathlib
 import sys

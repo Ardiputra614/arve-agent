@@ -2,7 +2,7 @@
 
 ## Belum dirilis
 
-## 2.15.0
+## 2.17.0
 
 **Kartu tugas: progres, pertanyaan, dan obrolan per tugas**
 - Tugas latar belakang menulis daftar langkahnya, jadi aplikasi bisa menampilkan progres ("2 dari 5 langkah").
@@ -10,7 +10,7 @@
 - Setiap tugas punya obrolan sendiri: jawab pertanyaan, tambahkan arahan, atau minta lanjutan setelah selesai.
 - Di aplikasi dan dashboard lama, pertanyaan tugas muncul sebagai pesan di chat dan bisa dijawab dengan membalas di chat.
 - Agent kini diarahkan memakai tugas latar belakang untuk pekerjaan bertahap (membuat sesuatu, riset, coding). Mode CEO belum membuat kartu tugas.
-- Tampilan kartunya butuh aplikasi Android 1.0.9 atau lebih baru.
+- Tampilan kartunya butuh aplikasi Android 1.0.10 atau lebih baru.
 
 ## 2.14.0
 
