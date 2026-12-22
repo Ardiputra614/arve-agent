@@ -27,11 +27,12 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.14.0"
+VERSION = "2.15.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
 from arve import business as BIZ  # noqa: E402
+from arve import cards as CARDS  # noqa: E402
 from arve import files as FILES  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
 from arve import rules as RULES  # noqa: E402
@@ -2897,8 +2898,17 @@ TOOLS = {
     "use_tools": (t_use_tools, "Aktifkan tool cadangan (daftar di prompt) untuk chat ini; names dipisah koma.",
         {"names": "string"}),
     "run_in_background": (lambda title, instruction: t_run_in_background(title, instruction),
-        "Jalankan pekerjaan panjang di latar belakang, lalu jawab singkat; hasil masuk ke chat. instruction mandiri.",
+        "Kerjakan pekerjaan bertahap (membuat sesuatu, riset, coding) sebagai kartu tugas latar belakang, lalu jawab singkat. instruction mandiri.",
         {"title": "string", "instruction": "string"}),
+    "update_steps": (lambda steps: t_update_steps(steps),
+        "Tulis/perbarui daftar langkah kartu tugas (kirim semuanya, satu per baris): '[x] selesai', '[>] sedang', '[ ] belum'.",
+        {"steps": "string"}),
+    "ask_owner": (lambda question, options="": t_ask_owner(question, options),
+        "Tanya keputusan pengguna lewat kartu tugas, lalu akhiri giliran. options: pilihan jawaban singkat dipisah '|'.",
+        {"question": "string", "options": "string?"}),
+    "answer_task": (lambda id, text: t_answer_task(id, text),
+        "Teruskan jawaban pengguna ke tugas latar belakang yang sedang menunggu jawabannya.",
+        {"id": "integer", "text": "string"}),
     "load_skill": (t_load_skill, "Muat instruksi lengkap skill; panggil SEBELUM mengerjakan tugas yang cocok.",
         {"name": "string"}),
     "save_skill": (t_save_skill, "Simpan alur kerja yang berulang sebagai skill baru (scope: 'global' atau 'project'). Pakai bila pengguna minta, atau setelah menyelesaikan tugas rumit yang kemungkinan terulang (tawarkan dulu).",
@@ -2927,6 +2937,11 @@ def tool_schemas(exclude=()):
     if not (bg_on() and getattr(UI, "cid", None) and not CURRENT_ROLE
             and not (CURRENT_TASK and CURRENT_TASK == BG_STATE["running"])):
         out = [t for t in out if t["function"]["name"] != "run_in_background"]   # hanya di chat aplikasi/dashboard
+    in_card = bool(CURRENT_TASK and CURRENT_TASK == BG_STATE["running"] and not CURRENT_ROLE)
+    if not in_card:                             # tool kartu tugas hanya di dalam tugas latar belakang
+        out = [t for t in out if t["function"]["name"] not in ("update_steps", "ask_owner")]
+    if in_card or CURRENT_ROLE or not waiting_tasks(getattr(UI, "cid", None)):
+        out = [t for t in out if t["function"]["name"] != "answer_task"]
     if not BIZ.configured(os.environ):          # hemat token: tool laporan hanya dikirim bila ada sumbernya
         out = [t for t in out if t["function"]["name"] != "business_report"]
     try:
@@ -5277,7 +5292,8 @@ def chat_recover():
     except Exception as e:
         print(dim(f"  pembersihan lampiran gagal: {e}"), file=sys.stderr)
     for t in DB.tasks(path):
-        if t.get("conversation_id") and t["status"] not in DB.FINAL and t["id"] not in TaskStream.LIVE:
+        if (t.get("conversation_id") and t["status"] not in DB.FINAL and t["id"] not in TaskStream.LIVE
+                and not (t["owner"] == BG_OWNER and t["status"] == DB.REVIEW)):     # menunggu jawaban: dibiarkan
             DB.task_update(path, t["id"], _now_label(), status=DB.FAILED, actor="sistem", force=True,
                            result="Terhenti karena server dimulai ulang. Kirim ulang pesannya.")
     for a in DB.approvals(path):
@@ -5486,6 +5502,9 @@ TASK_NOTES = {}                        # id tugas → catatan pengguna yang belu
 BUSY_WITH = {"tid": None, "cid": None, "title": "", "steps": 0, "last": "", "started": 0.0}  # pesan chat yang memegang AGENT_LOCK
 CHAT_WAITING = {}                      # id tugas chat → pesan (berlampiran) yang antre menunggu agent utama
 CONV_SIDE = {}                         # percakapan → tanya-jawab chat samping yang belum masuk riwayat agent utama
+BG_HISTORY = {}                        # id tugas → riwayat model, supaya obrolan tugas bisa dilanjutkan
+BG_INBOX = {}                          # id tugas → balasan pengguna yang menjadi giliran berikutnya
+CARD_LOCK = threading.RLock()          # jawaban pengguna vs tugas yang baru selesai giliran
 SIDE_TOOLS = ("start_background_task", "steer_task", "stop_task")
 
 def bg_on():
@@ -5510,11 +5529,12 @@ def bg_items(cid=None):
             and (cid is None or t.get("conversation_id") == int(cid))]
     out = []
     for t in rows:
-        run = t["id"] == BG_STATE["running"]
+        run = t["id"] == BG_STATE["running"] and t["status"] != DB.REVIEW
         out.append({"id": t["id"], "title": t["title"], "status": t["status"], "conversation_id": t.get("conversation_id"),
                     "kind": "background", "running": run, "steps": BG_STATE["steps"] if run else 0,
                     "last_tool": BG_STATE["last"] if run else "", "started_ts": BG_STATE["started"] if run else None,
-                    "queue_position": BG_QUEUE.index(t["id"]) + 1 if t["id"] in BG_QUEUE else None,
+                    "queue_position": BG_QUEUE.index(t["id"]) + 1
+                    if t["id"] in BG_QUEUE and t["status"] != DB.REVIEW else None,
                     "ask": pending_ask(t["id"])})
     chat = []
     b = dict(BUSY_WITH)
@@ -5540,6 +5560,9 @@ def bg_summary(cid=None, exclude=None):
         if b["running"]:
             what = "pesan chat sedang dikerjakan" if b["kind"] == "chat" else "berjalan"
             st = f"{what} {_ago(b['started_ts'])}, langkah {b['steps']}" + (f", terakhir {b['last_tool']}" if b["last_tool"] else "")
+        elif b["status"] == DB.REVIEW:
+            q = (CARDS.get(db_path(), b["id"])["question"] or {}).get("text", "")
+            st = "menunggu jawaban pengguna" + (f": {q[:160]}" if q else "")
         else:
             st = {"approval_required": "menunggu izin"}.get(b["status"], f"antre ke-{b['queue_position'] or '?'}")
         here = "" if cid is None or b["conversation_id"] == int(cid) else " (chat lain)"
@@ -5562,14 +5585,20 @@ def bg_submit(cid, title, instruction, actor="agent", llm=None):
     title = ((title or "").strip() or instruction.splitlines()[0])[:120]
     tid = DB.task_add(path, title, BG_OWNER, DB.PENDING, instruction[:8000], actor, _now_label())
     DB.task_link(path, tid, cid)
+    CARDS.reset(path, tid)
+    BG_HISTORY.pop(tid, None)
+    BG_INBOX.pop(tid, None)
     TaskStream.open(tid).emit("task.status", status=DB.PENDING, background=True)
+    _bg_enqueue(tid)
+    activity(f"🧵 latar belakang #{tid}: {title[:80]}")
+    audit_log("background.started", f"#{tid}", actor=actor, title=title)
+    return tid
+
+def _bg_enqueue(tid):
     with BG_COND:
         BG_QUEUE.append(tid)
         BG_COND.notify_all()
-    activity(f"🧵 latar belakang #{tid}: {title[:80]}")
-    audit_log("background.started", f"#{tid}", actor=actor, title=title)
     _bg_worker()
-    return tid
 
 def _bg_worker():
     w = BG_STATE["worker"]
@@ -5600,9 +5629,27 @@ class BgUI(ApiUI):
         super().tool(name, args, result)
 
 BG_SYSTEM = ("Kamu sedang mengerjakan TUGAS LATAR BELAKANG. Pengguna tidak menunggu di chat dan tetap bisa ngobrol "
-             "denganmu lewat jalur lain. Kerjakan sampai selesai tanpa bertanya kecuali benar-benar perlu (minta izin "
-             "tetap lewat mekanisme izin). Bila ada [Catatan baru dari pengguna], ikuti. Akhiri dengan laporan hasil "
-             "yang ringkas dan lengkap untuk pengguna.")
+             "denganmu lewat jalur lain. Pekerjaan lebih dari satu langkah: tulis 2-6 langkah dengan update_steps di awal "
+             "dan perbarui tiap satu selesai. Kerjakan sampai selesai tanpa bertanya kecuali benar-benar perlu keputusan "
+             "pengguna: panggil ask_owner (beri pilihan bila bisa), lalu akhiri giliran; jawabannya datang sebagai pesan "
+             "berikutnya (minta izin tetap lewat mekanisme izin). Bila ada [Catatan baru dari pengguna], ikuti. Akhiri "
+             "dengan laporan hasil yang ringkas dan lengkap untuk pengguna.")
+
+def _bg_history(t):
+    """Riwayat model sebuah tugas. Setelah restart disusun ulang dari instruksi dan obrolan tugasnya."""
+    h = BG_HISTORY.get(t["id"])
+    if h is None:
+        h = [{"role": "system", "content": ""}]
+        past = CARDS.msgs(db_path(), t["id"], limit=20)
+        while past and past[-1]["role"] == "user":     # balasan terbaru dikirim lewat turn()
+            past.pop()
+        if past:
+            h.append({"role": "user", "content": t["detail"] or t["title"]})
+            h.extend({"role": m["role"], "content": m["content"]} for m in past)
+        BG_HISTORY[t["id"]] = h
+        while len(BG_HISTORY) > 10:
+            BG_HISTORY.pop(next(iter(BG_HISTORY)))
+    return h
 
 def bg_run(tid):
     """Kerjakan satu tugas latar belakang. Hasilnya dikirim ke chat sebagai pesan baru."""
@@ -5612,7 +5659,9 @@ def bg_run(tid):
     if not t or t["status"] != DB.PENDING or not BG_STATE["llm"]:
         return
     cid = t["conversation_id"]
-    stream = TaskStream.LIVE.get(tid) or TaskStream.open(tid)
+    stream = TaskStream.LIVE.get(tid)
+    if stream is None or stream.done:        # dilanjutkan setelah menunggu jawaban atau selesai
+        stream = TaskStream.open(tid)
     llm = BG_STATE["llm"].clone("kuat")             # tingkat kuat bila ARVE_MODEL_STRONG diset, selain itu model utama
     with AGENT_LOCK:
         if DB.task_get(path, tid)["status"] != DB.PENDING:     # dibatalkan selagi menunggu giliran
@@ -5626,27 +5675,52 @@ def bg_run(tid):
         try:
             DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
             stream.emit("task.status", status=DB.RUNNING, background=True)
-            h = [{"role": "system", "content": ""}]
-            turn(llm, h, t["detail"] or t["title"], extra_system=BG_SYSTEM, auto_continue=auto_rounds())
+            h = _bg_history(t)
+            inbox = BG_INBOX.pop(tid, None)
+            turn(llm, h, "\n".join(inbox) if inbox else t["detail"] or t["title"], extra_system=BG_SYSTEM,
+                 auto_continue=auto_rounds())
             for _ in range(3):        # catatan yang datang setelah langkah terakhir tetap dibaca
                 if DB.task_get(path, tid)["status"] == DB.CANCELLED or not TASK_NOTES.get(tid):
                     break
+                CARDS.set_question(path, tid)        # pengguna sudah membalas sebelum sempat menunggu
                 turn(llm, h, "[Catatan baru dari pengguna] " + "\n".join(TASK_NOTES.pop(tid, [])),
                      extra_system=BG_SYSTEM, auto_continue=auto_rounds())
             answer = ui.text or "(tanpa hasil)"
             if DB.task_get(path, tid)["status"] == DB.CANCELLED:
                 raise Stopped()
-            DB.msg_add(path, cid, "assistant", f"✅ Tugas latar belakang #{tid} selesai: {t['title']}\n\n{answer}",
-                       task_id=tid, background=True, **({"files": ui.files} if ui.files else {}))
-            DB.task_update(path, tid, _now_label(), status=DB.COMPLETED, actor="agent", result=answer[:20000], force=True)
+            with CARD_LOCK:
+                card = CARDS.get(path, tid)
+                q = card["question"]
+                if q:                       # menunggu jawaban: kunci agent dilepas, tugas lain tetap jalan
+                    ask = q["text"] + (f" (pilihan: {' / '.join(q['options'])})" if q["options"] else "")
+                    said = ui.text if ui.text and ui.text != q["text"] else ""
+                    CARDS.msg_add(path, tid, "assistant", (said + "\n\n" if said else "") + q["text"],
+                                  **({"files": ui.files} if ui.files else {}))
+                    DB.msg_add(path, cid, "assistant", f"❓ Tugas latar belakang #{tid} ({t['title']}) menunggu "
+                               f"jawabanmu: {ask}", task_id=tid, background=True, ask_task=tid)
+                    DB.task_update(path, tid, _now_label(), status=DB.REVIEW, actor="agent", result=ask[:2000], force=True)
+                else:
+                    if card["steps"]:
+                        CARDS.set_steps(path, tid, [{**x, "state": "done"} for x in card["steps"]])
+                    CARDS.msg_add(path, tid, "assistant", answer, **({"files": ui.files} if ui.files else {}))
+                    DB.msg_add(path, cid, "assistant",
+                               f"✅ Tugas latar belakang #{tid} selesai: {t['title']}\n\n{answer}",
+                               task_id=tid, background=True, task_result=tid,
+                               **({"files": ui.files} if ui.files else {}))
+                    DB.task_update(path, tid, _now_label(), status=DB.COMPLETED, actor="agent",
+                                   result=answer[:20000], force=True)
             stream.emit("task.completed", text=answer, conversation_id=cid, files=ui.files, background=True)
-            panel_deliver(None, f"✅ Tugas latar belakang #{tid} selesai: {t['title'][:80]}")
+            panel_deliver(None, f"❓ Tugas #{tid} menunggu jawabanmu: {q['text'][:200]}" if q
+                          else f"✅ Tugas latar belakang #{tid} selesai: {t['title'][:80]}")
         except Exception as e:
             cancelled = DB.task_get(path, tid)["status"] == DB.CANCELLED
             err = (emergency_text() if isinstance(e, EmergencyStopped) else "Dibatalkan." if cancelled
                    else f"{type(e).__name__}: {e}")
+            CARDS.set_question(path, tid)
+            CARDS.msg_add(path, tid, "assistant", "⚠️ " + err)
+            BG_HISTORY.pop(tid, None)
             DB.msg_add(path, cid, "assistant", f"⚠️ Tugas latar belakang #{tid} ({t['title']}): {err}",
-                       task_id=tid, error=True, background=True)
+                       task_id=tid, error=True, background=True, task_result=tid)
             if not cancelled:
                 DB.task_update(path, tid, _now_label(), status=DB.FAILED, actor="agent", result=err[:2000], force=True)
             stream.emit("task.failed", error=err[:2000], conversation_id=cid, cancelled=cancelled, background=True)
@@ -5655,8 +5729,11 @@ def bg_run(tid):
             ENABLED_EXTRA.clear(); ENABLED_EXTRA.update(saved_tools[1])
             UI, CURRENT_TASK = saved
             BG_STATE.update(running=None, steps=0, last="")
-            TASK_NOTES.pop(tid, None)
             STOP.clear()
+            with CARD_LOCK:
+                late = TASK_NOTES.pop(tid, None)
+                if late and DB.task_get(path, tid)["status"] == DB.COMPLETED:     # catatan datang di detik terakhir
+                    _bg_reopen(tid, late)
 
 def task_cancel(tid, actor="pemilik", reason=None):
     """Batalkan tugas. Yang sedang berjalan berhenti di langkah berikutnya; yang antre tidak dimulai."""
@@ -5685,7 +5762,14 @@ def task_cancel(tid, actor="pemilik", reason=None):
         if s:
             s.emit("task.failed", error="Dibatalkan.", conversation_id=t.get("conversation_id"), cancelled=True,
                    background=True)
+    elif t["owner"] == BG_OWNER and CARDS.get(path, tid)["question"]:
+        CARDS.set_question(path, tid)
+        CARDS.msg_add(path, tid, "assistant", "🚫 Dibatalkan.")
+        if t.get("conversation_id"):
+            DB.msg_add(path, t["conversation_id"], "assistant", f"🚫 Tugas latar belakang #{tid} ({t['title']}) dibatalkan.",
+                       task_id=tid, background=True, task_result=tid)
     TASK_NOTES.pop(tid, None)
+    BG_INBOX.pop(tid, None)
     return t
 
 def task_note(tid, text, actor="pemilik"):
@@ -5698,12 +5782,121 @@ def task_note(tid, text, actor="pemilik"):
         return 404, f"tugas #{tid} tidak ada"
     if t["status"] in DB.FINAL:
         return 409, f"tugas #{tid} sudah {t['status']}"
+    if t["owner"] == BG_OWNER:
+        with CARD_LOCK:
+            if DB.task_get(db_path(), t["id"])["status"] == DB.REVIEW:
+                return task_message(t["id"], text, actor)
+            CARDS.msg_add(db_path(), t["id"], "user", text)
     TASK_NOTES.setdefault(t["id"], []).append(text)
     DB.task_update(db_path(), t["id"], _fmt(time.time()), actor=actor, note=f"{_fmt(time.time())} {actor}: {text[:300]}")
     s = TaskStream.LIVE.get(t["id"])
     if s:
         s.emit("info", text=f"Catatan dari pengguna: {text[:300]}")
     return 200, f"Catatan untuk #{t['id']} terkirim; dibaca agent sebelum langkah berikutnya."
+
+def _bg_reopen(tid, texts):
+    """Lanjutkan tugas yang menunggu jawaban atau sudah berakhir dengan balasan pengguna."""
+    path = db_path()
+    CARDS.set_question(path, tid)
+    BG_INBOX.setdefault(tid, []).extend(texts)
+    DB.task_update(path, tid, _now_label(), status=DB.PENDING, actor="pemilik", force=True)
+    TaskStream.open(tid).emit("task.status", status=DB.PENDING, background=True)
+    _bg_enqueue(tid)
+
+def task_message(tid, text, actor="pemilik", llm=None):
+    """Balasan di obrolan tugas: jawaban pertanyaan, arahan selagi berjalan, atau lanjutan setelah selesai."""
+    text = (text or "").strip()[:4000]
+    path = db_path()
+    if not text:
+        return 400, "pesan kosong"
+    with CARD_LOCK:
+        t = DB.task_get(path, int(tid)) if str(tid).isdigit() else None
+        if not t or t["owner"] != BG_OWNER:
+            return 404, f"tugas #{tid} tidak ada"
+        if t["status"] not in DB.FINAL and t["status"] != DB.REVIEW:
+            return task_note(t["id"], text, actor)
+        if emergency_state():
+            return 423, emergency_text()
+        if not bg_on():
+            return 409, "tugas latar belakang dimatikan (ARVE_BACKGROUND=0)"
+        if not t.get("conversation_id") or not DB.conv_get(path, t["conversation_id"]):
+            return 409, "percakapan tugas ini sudah dihapus"
+        if llm is not None:
+            BG_STATE["llm"] = llm
+        if not BG_STATE["llm"]:
+            return 409, "agent belum siap; kirim satu pesan di chat dulu"
+        CARDS.msg_add(path, t["id"], "user", text)
+        _bg_reopen(t["id"], [text])
+    audit_log("background.reply", f"#{t['id']}", actor=actor)
+    return 200, f"Balasan untuk #{t['id']} diterima; tugas dilanjutkan."
+
+def waiting_tasks(cid):
+    """Tugas latar belakang percakapan ini yang menunggu jawaban pengguna."""
+    if not cid:
+        return []
+    return [t for t in DB.tasks(db_path())
+            if t["owner"] == BG_OWNER and t["status"] == DB.REVIEW and t.get("conversation_id") == int(cid)]
+
+def t_update_steps(steps):
+    if not (CURRENT_TASK and CURRENT_TASK == BG_STATE["running"]):
+        return "ERROR: hanya di dalam tugas latar belakang."
+    rows = CARDS.parse_steps(steps)
+    if not rows:
+        return "ERROR: tulis satu langkah per baris."
+    CARDS.set_steps(db_path(), CURRENT_TASK, rows)
+    return "OK"
+
+def t_ask_owner(question, options=""):
+    if not (CURRENT_TASK and CURRENT_TASK == BG_STATE["running"]):
+        return "ERROR: hanya di dalam tugas latar belakang. Di chat, tanya langsung."
+    question = str(question or "").strip()[:500]
+    if not question:
+        return "ERROR: pertanyaan kosong."
+    CARDS.set_question(db_path(), CURRENT_TASK, question, CARDS.parse_options(options))
+    return ("OK: pertanyaan akan tampil di kartu tugas. Akhiri giliranmu sekarang tanpa memanggil tool lain; "
+            "jawaban pengguna datang sebagai pesan berikutnya.")
+
+def t_answer_task(id, text):
+    t = next((x for x in waiting_tasks(getattr(UI, "cid", None)) if str(x["id"]) == str(id)), None)
+    if not t:
+        return f"ERROR: tugas #{id} tidak sedang menunggu jawaban di chat ini."
+    return task_message(t["id"], text, actor="chat")[1]
+
+def _card_state(t, info, ask):
+    if t["status"] in DB.FINAL:
+        return {DB.COMPLETED: "done", DB.FAILED: "failed", DB.CANCELLED: "cancelled"}[t["status"]]
+    if ask or t["status"] == DB.APPROVAL_REQUIRED:
+        return "approval"
+    if t["status"] == DB.REVIEW:
+        return "waiting"
+    return "running" if t["id"] == BG_STATE["running"] else "queued"
+
+def card_data(t, info=None):
+    """Isi kartu tugas untuk aplikasi."""
+    info = info or CARDS.get(db_path(), t["id"])
+    ask = pending_ask(t["id"])
+    state = _card_state(t, info, ask)
+    steps = info["steps"]
+    done = sum(1 for x in steps if x["state"] == "done")
+    current = next((x["text"] for x in steps if x["state"] == "now"), "")
+    if not current and state == "running" and BG_STATE["last"]:
+        current = BG_STATE["last"]
+    return {"id": t["id"], "title": t["title"], "status": t["status"], "state": state,
+            "conversation_id": t.get("conversation_id"), "created_ts": t["created_ts"], "updated_ts": t["updated_ts"],
+            "steps": steps, "steps_done": done, "steps_total": len(steps), "current": current,
+            "question": info["question"] if state == "waiting" else None, "ask": ask,
+            "summary": CARDS.summary(t["result"]) if t["status"] in DB.FINAL else ""}
+
+def conv_cards(cid, limit=30):
+    rows = [t for t in DB.tasks(db_path()) if t["owner"] == BG_OWNER and t.get("conversation_id") == int(cid)][-limit:]
+    info = CARDS.get_many(db_path(), [t["id"] for t in rows])
+    return [card_data(t, info[t["id"]]) for t in rows]
+
+def waiting_count():
+    """Jumlah tugas yang menunggu jawaban atau izin, untuk penanda di aplikasi."""
+    asks = {c["task"] for c in list(CHAT_CONFIRM.values())}
+    return sum(1 for t in DB.tasks(db_path()) if t["status"] not in DB.FINAL
+               and (t["id"] in asks or (t["owner"] == BG_OWNER and t["status"] == DB.REVIEW)))
 
 def t_run_in_background(title, instruction):
     cid = getattr(UI, "cid", None)
@@ -6051,7 +6244,8 @@ def api_v1(llm, method, path, q, body, actor="api"):
                          "active_status": chat_active[-1]["status"] if chat_active else None,
                          "free_mode": RULES.free_get(HOME),
                          "active_task_ids": [t["id"] for t in chat_active],
-                         "background": [b for b in bg_items(int(rid))]}
+                         "background": [b for b in bg_items(int(rid))],
+                         "tasks": conv_cards(rid)}
         if sub is None and method == "DELETE":
             for fid in DB.files_unsaved(db_path(), conversation_id=rid):     # lampiran yang disimpan ke Dokumen tetap ada
                 file_remove(fid)
@@ -6113,7 +6307,7 @@ def api_v1(llm, method, path, q, body, actor="api"):
         if rid is None and method == "GET":
             cv = (q.get("conversation_id") or [""])[0]
             return 200, {"items": bg_items(int(cv) if cv.isdigit() else None), "running": BG_STATE["running"],
-                         "enabled": bg_on()}
+                         "enabled": bg_on(), "waiting": waiting_count()}
         if rid is None and method == "POST":
             cid = g("conversation_id")
             if not str(cid).isdigit() or not DB.conv_get(db_path(), int(cid)):
@@ -6131,6 +6325,15 @@ def api_v1(llm, method, path, q, body, actor="api"):
         t = DB.task_get(db_path(), rid) if rid and rid.isdigit() else None
         if not t:
             return 404, {"error": "tugas tidak ada"}
+        if sub is None and method == "GET":
+            if t["owner"] != BG_OWNER:
+                return 404, {"error": "bukan tugas latar belakang"}
+            after = _qi(q, "after", 0, 0, 10**12)
+            return 200, {**card_data(t), "detail": t["detail"],
+                         "messages": CARDS.msgs(db_path(), t["id"], after)}
+        if sub == "message" and method == "POST":
+            code, info = task_message(t["id"], g("text"), actor, llm)
+            return code, ({"ok": True, "info": info} if code == 200 else {"error": info})
         if sub == "note" and method == "POST":
             code, info = task_note(t["id"], g("text"), actor)
             return code, ({"ok": True, "info": info} if code == 200 else {"error": info})
