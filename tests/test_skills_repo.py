@@ -112,5 +112,65 @@ class RepoSkills(unittest.TestCase):
                 self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
 
 
+class SkillUpdate(unittest.TestCase):
+    """Tombol Perbarui di aplikasi: hanya skill terpasang dengan sumber GitHub yang diketahui."""
+
+    def setUp(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="skill-update-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.skills = tmp / "skills"
+        self.upstream = {"SKILL.md": b"---\nname: poster-sosmed\ndescription: versi baru\n---\nbaru"}
+        self.asked = []
+        for k, v in (("HOME", tmp), ("_gh_list", self.gh_list), ("_gh_get", self.gh_get)):
+            self.addCleanup(setattr, A, k, getattr(A, k))
+            setattr(A, k, v)
+
+    def gh_list(self, owner, repo, ref, path):
+        self.asked.append((owner, repo, ref, path))
+        return [{"name": n, "path": f"{path}/{n}", "type": "file", "size": len(b), "download_url": n}
+                for n, b in self.upstream.items()]
+
+    def gh_get(self, url, raw=False):
+        return self.upstream[url]
+
+    def pasang(self, name, source=None):
+        d = self.skills / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: lama\n---\nlama")
+        if source:
+            (d / ".source").write_text(source)
+        return d
+
+    def test_skill_bawaan_repo_tanpa_source(self):
+        d = self.pasang("poster-sosmed")
+        (self.skills / ".dari-repo").write_text("poster-sosmed\n")
+        self.assertTrue(next(x for x in A.skill_list() if x["name"] == "poster-sosmed")["updatable"])
+        code, obj = A.skill_update("poster-sosmed")
+        self.assertEqual(code, 200, obj)
+        self.assertIn("versi baru", (d / "SKILL.md").read_text())
+        self.assertEqual(self.asked[0], ("Ardiputra614", "arve-agent", "main", "skills/poster-sosmed"))
+        self.assertEqual((d / ".source").read_text(),
+                         "https://github.com/Ardiputra614/arve-agent/tree/main/skills/poster-sosmed")
+
+    def test_perintah_update_dengan_nama(self):
+        self.pasang("poster-sosmed")
+        (self.skills / ".dari-repo").write_text("poster-sosmed\n")
+        self.assertIn("terpasang", A.skill_command("update poster-sosmed"))
+
+    def test_ditolak_bila_tidak_dikenal(self):
+        self.pasang("buatanku")
+        self.pasang("aneh", "/etc/passwd")
+        for name, want in (("tidak-ada", 404), ("../x", 404), ("o/r", 404), ("buatanku", 409), ("aneh", 409)):
+            self.assertEqual(A.skill_update(name)[0], want, name)
+        self.assertFalse(self.asked)                                # GitHub tidak pernah dihubungi
+
+    def test_sumber_berganti_nama_tidak_menulis_apa_pun(self):
+        d = self.pasang("lain", "https://github.com/o/r/skills/lain")
+        code, obj = A.skill_update("lain")
+        self.assertEqual(code, 424, obj)
+        self.assertIn("lama", (d / "SKILL.md").read_text())
+        self.assertFalse((self.skills / "poster-sosmed").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
