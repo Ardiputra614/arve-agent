@@ -104,6 +104,8 @@ DELETE /conversations/{id}       hapus satu percakapan
 DELETE /conversations           hapus semua percakapan
 ```
 
+Hasil tugas terjadwal dan siklus perusahaan masuk sebagai pesan `assistant` di percakapan berjudul **⏰ Hasil jadwal** (dibuat otomatis, dan dibuat lagi bila dihapus). `meta.files` berisi file yang dikirim atau ditulis tugas itu.
+
 Setiap pesan jadi satu tugas (pemakaian token tercatat pada tugas itu). Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
 
 Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
