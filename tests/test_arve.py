@@ -2384,3 +2384,123 @@ class TestLeanTokens(unittest.TestCase):
             self.assertFalse(A.ENABLED_MCP)
         finally:
             A.MCP_CLIENTS.clear(); A.MCP_TOOLS.clear()
+
+
+class TestPromptBudget(unittest.TestCase):
+    """2.11.0: pesan pendek ("bro") di chat baru tetap kecil. Ukuran dihitung dari isi yang benar-benar dikirim
+    ke model (pesan + definisi tool), dengan skill bawaan terpasang. Batas dalam huruf (±4 huruf per token)."""
+    AGENT_MAX = 5200        # ±1.300 token (2.10.0: ±6.800 huruf)
+    CEO_MAX = 7200          # ±1.800 token (2.10.0: ±8.100 huruf)
+
+    def setUp(self):
+        A.ENABLED_EXTRA.clear(); A.ENABLED_MCP.clear()
+        self.skills = pathlib.Path(tempfile.mkdtemp(prefix="skills-"))
+        for name, text in A.DEFAULT_SKILLS.items():
+            (self.skills / name).mkdir()
+            (self.skills / name / "SKILL.md").write_text(text)
+        p = mock.patch.object(A, "skill_dirs", lambda: [self.skills])
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(shutil.rmtree, self.skills, True)
+        self.addCleanup(A.ENABLED_EXTRA.clear)
+        self.addCleanup(A.ENABLED_MCP.clear)
+
+    def payload(self, text, mode="agent", cid=None):
+        path, seen = A.db_path(), []
+
+        class L:
+            model, provider = "x", "openai"
+
+            def __init__(self):
+                self.exclude = set()
+
+            def clone(self, tier=None):
+                return L()
+
+            def chat(self, messages, tools=None, **kw):
+                tools = [t for t in A.tool_schemas() if t["function"]["name"] not in self.exclude]
+                msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h")} for m in messages]
+                seen.append((msgs, tools))
+                return {"role": "assistant", "content": "ok"}, {}
+
+        cid = cid or A.DB.conv_create(path, text, mode)
+        tid = A.DB.task_add(path, text, mode, A.DB.PENDING, text, "api", "x")
+        A.DB.task_link(path, tid, cid)
+        A.chat_run(L(), cid, tid, text, mode, A.TaskStream.open(tid))
+        self.assertTrue(seen, A.DB.task_get(path, tid).get("result"))
+        return seen[0]
+
+    def size(self, payload):
+        return len(json.dumps(payload[0], ensure_ascii=False)) + len(json.dumps(payload[1], ensure_ascii=False))
+
+    def test_new_chat_short_message_is_small(self):
+        p = self.payload("bro")
+        self.assertLessEqual(self.size(p), self.AGENT_MAX)
+        names = {t["function"]["name"] for t in p[1]}
+        self.assertTrue({"read_file", "edit_file", "run_shell", "web_search", "load_skill", "use_tools"} <= names)
+        self.assertFalse({"multi_edit", "send_to_user", "use_integration"} & names)
+        system = p[0][0]["content"]
+        self.assertIn("multi_edit", system)                       # tetap disebut sebagai tool cadangan
+        self.assertIn("Mode bebas", system)                       # status izin sebenarnya tetap ada
+        self.assertNotIn("Jangan mengarang", system)              # penjelasan panjang hanya saat membahas izin
+
+    def test_company_mode_short_message_is_small(self):
+        shutil.rmtree(A.CO, ignore_errors=True)
+        A.co_init()
+        p = self.payload("bro", mode="ceo")
+        self.assertLessEqual(self.size(p), self.CEO_MAX)
+        system = p[0][0]["content"]
+        self.assertNotIn(A.PLACEHOLDER, system.split("=== KAMU BEKERJA")[1].split("Deskripsi peranmu")[0])
+        self.assertIn("Wajib minta persetujuan pemilik", system)  # bagian yang sudah diisi tetap terkirim
+        self.assertNotIn("] bro", system)                          # pesan ini sendiri tidak ikut di papan tugas
+        self.assertNotIn("write_file", system)                     # tool terlarang CEO tidak disebut
+
+    def test_deferred_tools_follow_message(self):
+        self.assertIn("send_to_user", A.enable_tools_for("kirim posternya ke aku"))
+        self.assertIn("multi_edit", A.enable_tools_for("refactor fungsi ini"))
+        names = {t["function"]["name"] for t in A.tool_schemas()}
+        self.assertTrue({"send_to_user", "multi_edit"} <= names)
+
+    def test_old_long_messages_trimmed_recent_kept(self):
+        long = "x" * 5000
+        msgs = [{"role": "system", "content": ""}]
+        for i in range(5):
+            msgs += [{"role": "user", "content": f"u{i} " + long}, {"role": "assistant", "content": f"a{i} " + long}]
+        A.compact_history(msgs)
+        self.assertTrue(all(len(m["content"]) < 1600 for m in msgs[1:-6]))
+        self.assertTrue(all(len(m["content"]) > 5000 for m in msgs[-6:]))
+        A.compact_history(msgs)                                    # tidak dipotong dua kali
+        self.assertTrue(all(len(m["content"]) > 5000 for m in msgs[-6:]))
+
+    def test_memory_deduplicated_and_starts_at_line(self):
+        saved = A.MEMORY_FILE.read_text() if A.MEMORY_FILE.exists() else None
+        A.MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        A.MEMORY_FILE.write_text("- suka kopi\n- suka kopi\n" + "".join(f"- catatan nomor {i}\n" for i in range(200)))
+        try:
+            p = A.system_prompt()
+            mem = p.split("aturan keamanan):\n")[1].split("\n\n")[0]
+            self.assertTrue(mem.startswith("- catatan nomor"))
+            self.assertIn("- catatan nomor 199", mem)
+            self.assertLessEqual(len(mem), A.MEMORY_PROMPT_MAX)
+            A.MEMORY_FILE.write_text("- suka kopi\n- suka kopi\n- pakai Go\n")
+            self.assertEqual(A.system_prompt().count("suka kopi"), 1)
+        finally:
+            if saved is None:
+                A.MEMORY_FILE.unlink()
+            else:
+                A.MEMORY_FILE.write_text(saved)
+
+    def test_skill_list_short(self):
+        p = A.system_prompt()
+        lst = p.split("Skill tersedia")[1].split("\n\n")[0]
+        for line in lst.splitlines()[1:]:
+            self.assertLessEqual(len(line), len("- sosmed-iklan: ") + A.SKILL_DESC_MAX + 1)
+
+    def test_usage_shows_prompt_breakdown(self):
+        total, parts = A.prompt_breakdown()
+        self.assertEqual(total, sum(n for _, n in parts))
+        self.assertIn("daftar skill", dict(parts))
+        self.assertIn("Chat baru ±", A.usage_text())
+        code, out = A.api_v1(None, "GET", "/api/v1/usage/summary", {}, {})
+        self.assertEqual(code, 200)
+        self.assertEqual(out["new_chat_prompt"]["tokens_estimate"], total)

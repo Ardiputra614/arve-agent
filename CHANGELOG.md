@@ -2,6 +2,19 @@
 
 ## Belum dirilis
 
+## 2.11.0
+
+**Chat baru lebih hemat token lagi**
+- Pesan pendek seperti "bro" di chat baru kini sekitar 1.200 token masuk di mode agent (2.10.0: sekitar 1.700) dan sekitar 1.700 di mode CEO (2.10.0: sekitar 2.000), diukur pada instalasi baru dengan skill bawaan. Sejak 2.4.0 prompt naik karena teks izin panjang (2.8.0), tool `run_in_background` (2.7.0), dan daftar skill yang lebih banyak.
+- Status izin tetap selalu dikirim (mode, Mode bebas, jumlah aturan tetap, batas keras). Penjelasan panjangnya hanya ikut bila percakapan membahas izin.
+- `multi_edit` dan `send_to_user` jadi tool cadangan: aktif bila pesan menyebut kebutuhannya (mis. "refactor", "kirim", "poster") atau skill yang dimuat memakainya. `use_integration` hanya dikirim bila ada koneksi. Deskripsi tool dipersingkat dan `"required": []` kosong tidak dikirim.
+- Deskripsi skill di daftar prompt dipotong ke 100 huruf di batas kata (isi lengkap tetap lewat `load_skill`).
+- Memori: catatan yang sama persis cukup dikirim sekali, dan potongan 2.000 huruf terakhir dimulai di awal baris.
+- Riwayat: pesan chat lama yang panjang (di luar 6 pesan terakhir) dipotong ke 1.500 huruf; 6 pesan terakhir tetap utuh.
+- Mode perusahaan: baris template "(TULIS DI SINI)" dan judul yang jadi kosong tidak dikirim, pesan yang sedang dijawab tidak ikut tampil di papan tugas, papan tugas maksimal 20 baris (sisanya lewat `task_list`), dan tool cadangan yang tidak boleh dipakai peran itu tidak disebut.
+- Baru: `/usage` dan `GET /api/v1/usage/summary` (`new_chat_prompt`) menampilkan perkiraan token chat baru per bagian, jadi kamu bisa melihat bagian mana yang paling besar di servermu (biasanya memori atau `AGENTS.md`).
+- Tes baru menjaga ukuran prompt chat baru (mode agent dan CEO) tetap di bawah batas.
+
 ## 2.10.0
 
 **Tidak lagi putus karena HTTP 524 dan batas langkah**

@@ -43,7 +43,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET/POST | `/workflows` | tugas terjadwal; POST `{"schedule", "prompt", "allow_actions", "allow_shell"}` |
 | GET/PATCH | `/workflows/{id}` | PATCH `{"enabled", "model"}` (model: nama atau `hemat`/`kuat`/`utama`) |
 | POST | `/workflows/{id}/run` | jalankan sekarang |
-| GET | `/usage/summary` | hari ini, bulan ini, batas, per model |
+| GET | `/usage/summary` | hari ini, bulan ini, batas, per model, dan `new_chat_prompt` (perkiraan token chat baru: `tokens_estimate`, `parts` = `[{label, tokens}]`) |
 | GET | `/usage/history?days=30` | per hari |
 | DELETE | `/usage` | kosongkan riwayat pemakaian token |
 | GET | `/emergency` | `{active, state}` |
