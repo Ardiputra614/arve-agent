@@ -282,7 +282,7 @@ arve skill add Ardiputra614/arve-agent/skills/poster-sosmed     # Telegram: /ski
 ```
 Ambil versi terbaru skill yang sudah terpasang (installer tidak menimpa skill yang sudah ada):
 ```bash
-arve skill update Ardiputra614/arve-agent/skills/poster-sosmed  # Telegram: /skills update Ardiputra614/arve-agent/skills/poster-sosmed
+arve skill update poster-sosmed                                 # Telegram: /skills update poster-sosmed
 ```
 Agent lalu mengunduh ulang perakitnya sendiri bila yang ada di folder kerja masih versi lama.
 - Cara kerjanya: agent menulis konfigurasi JSON (brand, pill "SEGERA HADIR", judul dengan kata aksen `*...*`, sub atau poin bercentang, adegan, maskot + balon kata, CTA "Ikuti @akun"), lalu `skills/poster-sosmed/buat_poster.py` merakitnya jadi **SVG** dan `rsvg-convert` mengubahnya ke PNG 1080×1350 (feed), 1080×1920 (story), atau 1080×1080. Tulisan tidak pernah salah eja; judul otomatis dibungkus dan dikecilkan supaya muat, dan perakit memberi `PERINGATAN` bila teks kepanjangan.
@@ -459,11 +459,12 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   ```bash
   arve skill add owner/repo                                   # semua skill di repo (folder <x>/ atau skills/<x>/)
   arve skill add https://github.com/owner/repo/tree/main/skills/poster   # satu skill
-  arve skill update poster        # ambil versi terbaru dari sumbernya
+  arve skill update poster        # ambil versi terbaru dari sumbernya (suntinganmu di skill itu tertimpa)
   arve skill remove poster
   arve skill                      # daftar skill
   ```
   Di Telegram: `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
+  Di aplikasi Android (1.0.8+, server 2.14.0+): **Lainnya → Skill → Perbarui**, tanpa terminal.
   Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
   Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.
