@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.12.0"
+VERSION = "2.13.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -1700,8 +1700,8 @@ def t_generate_image(prompt, path="", size="1024x1024"):
         return f"ERROR: gagal membuat gambar: {e}"
     undo_record(full)
     safe_write_bytes(path, img)
-    _deliver_file(full, prompt[:200])
-    return f"OK: gambar disimpan di {path} ({len(img) // 1024} KB) dan dikirim ke pengguna."
+    sent = "dan dikirim ke pengguna" if _deliver_file(full, prompt[:200]) else "tetapi TIDAK terkirim ke pengguna"
+    return f"OK: gambar disimpan di {path} ({len(img) // 1024} KB) {sent}."
 
 def _fetch_image(ref):
     """data:image/...;base64,… atau URL http(s) → bytes."""
@@ -1747,12 +1747,15 @@ def _image_via_chat(base, headers, model, prompt, size):
     return _fetch_image(refs[0])
 
 def _deliver_file(full, caption=""):
+    """True hanya bila tampilan yang sedang aktif benar-benar menyerahkan file ke pemilik."""
     fn = getattr(UI, "send_file", None)
-    if fn:
-        try:
-            fn(full, caption)
-        except Exception as e:
-            print(dim(f"  gagal mengirim file: {e}"))
+    if not fn:
+        return False
+    try:
+        return fn(full, caption) is not False
+    except Exception as e:
+        print(dim(f"  gagal mengirim file: {e}"))
+        return False
 
 def t_send_to_user(path, caption=""):
     """Kirim gambar/file dari workspace ke pengguna (Telegram: foto/dokumen; terminal: tampilkan lokasinya)."""
@@ -1761,7 +1764,8 @@ def t_send_to_user(path, caption=""):
         return f"ERROR: file tidak ada: {path}"
     if full.stat().st_size > 45 * 2**20:
         return "ERROR: file lebih dari 45 MB, terlalu besar untuk dikirim."
-    _deliver_file(full, caption)
+    if not _deliver_file(full, caption):
+        return f"GAGAL: {path} TIDAK terkirim ke pengguna. Jangan bilang sudah terkirim; sebutkan lokasi filenya."
     return f"OK: {path} dikirim ke pengguna."
 
 def t_fetch_url(url, mode="auto"):
@@ -2586,13 +2590,86 @@ def t_delete_task(id):
     save_jobs(rest)
     return f"OK: tugas #{id} dihapus."
 
-class JobUI:
+# ---- hasil kerja otomatis (jadwal, siklus perusahaan) disimpan di satu percakapan aplikasi/dashboard
+AUTO_CHAT_TITLE = "⏰ Hasil jadwal"
+TG_SEND_FILE = None                       # diisi mode Telegram: (chat, path, caption) → True bila terkirim
+ATTACH_MAX_FILES, ATTACH_MAX_BYTES = 5, 1024 * 1024    # batas file tulisan tugas yang ikut dilampirkan
+
+def auto_chat():
+    """Id percakapan hasil jadwal; dibuat ulang bila sudah dihapus pemilik."""
+    with contextlib.closing(DB.connect(db_path())) as con:
+        cid = DB.meta_get(con, "auto_chat")
+    if cid and DB.conv_get(db_path(), cid):
+        return int(cid)
+    cid = DB.conv_create(db_path(), AUTO_CHAT_TITLE)
+    with DB.tx(db_path()) as con:
+        DB.meta_set(con, "auto_chat", cid)
+    return cid
+
+def auto_post(text, files=()):
+    """Simpan hasil ke percakapan itu (bertahan setelah restart). Gagal menyimpan tidak menggagalkan laporan."""
+    try:
+        cid = auto_chat()
+        DB.msg_add(db_path(), cid, "assistant", text, background=True, **({"files": list(files)} if files else {}))
+        if cid in CONV_MSGS:              # percakapan yang sedang hidup ikut tahu hasilnya
+            CONV_MSGS[cid].append({"role": "assistant", "content": text})
+    except Exception as e:
+        print(red(f"  gagal menyimpan hasil ke chat: {e}"), file=sys.stderr)
+
+def approvals_block(ids):
+    """Isi aksi yang menunggu izin, supaya draf bisa dibaca langsung di chat."""
+    rows = [a for a in (DB.approval_get(db_path(), i) for i in ids) if a]
+    if not rows:
+        return ""
+    return "\n\n⏸ Menunggu persetujuanmu (jawab di menu Approvals/Persetujuan):\n\n" + "\n\n".join(
+        f"**#{a['id']} {a['tool']}**\n```\n{a['preview'].replace('```', chr(39) * 3)}\n```" for a in rows)
+
+class AutoFiles:
+    """File dari kerja tanpa orang di depan layar: disimpan untuk chat hasil jadwal (dan diunggah ke Telegram)."""
+    chat = None
+
+    def keep_file(self, path, caption=""):
+        full = pathlib.Path(path)
+        if str(full) not in self.kept:
+            f = _v1_file(file_store(full.name, full.read_bytes(), origin="agent", cid=auto_chat()))
+            f["caption"] = (caption or "")[:500]
+            self.kept[str(full)] = f
+        return self.kept[str(full)]
+
+    def send_file(self, path, caption=""):
+        self.keep_file(path, caption)
+        sent = bool(TG_SEND_FILE and TG_SEND_FILE(self.chat, path, caption))
+        return sent or len(os.environ.get("ARVE_PANEL_PASSWORD", "")) >= 8    # tanpa panel, chat tidak bisa dibuka
+
+    def note_written(self, name, args, result):
+        if name.rpartition("›")[2] in ("write_file", "edit_file", "multi_edit") and result.startswith("OK"):
+            try:
+                full = check_path(json.loads(args or "{}").get("path", ""))
+            except (ValueError, OSError, PermissionError, AttributeError):
+                return
+            if full not in self.written:
+                self.written.append(full)
+
+    def attachments(self):
+        """File yang dikirim tugas, ditambah draf yang ditulisnya (maksimal 5, masing-masing ≤ 1 MB)."""
+        for full in self.written[:ATTACH_MAX_FILES]:
+            try:
+                if full.is_file() and full.stat().st_size <= ATTACH_MAX_BYTES:
+                    self.keep_file(full)
+            except (OSError, ValueError) as e:
+                print(dim(f"  gagal melampirkan {full.name}: {e}"), file=sys.stderr)
+        return list(self.kept.values())
+
+class JobUI(AutoFiles):
     """UI tugas otomatis: hanya izin yang diberikan ke tugas ini; selain itu masuk antrean persetujuan."""
     def __init__(self, job):
         self.job, self.perms, self.text, self.steps, self.created = job, job_perms(job), "", [], []
+        self.chat, self.kept, self.written = job.get("chat"), {}, []
     def busy(self): pass
     def say(self, text): self.text = text.strip()
-    def tool(self, name, args, result): self.steps.append(name)
+    def tool(self, name, args, result):
+        self.steps.append(name)
+        self.note_written(name, args, result)
     def info(self, text): pass
     def confirm(self, what):
         name, raw = CURRENT_CALL or ("?", "{}")
@@ -2647,6 +2724,7 @@ def run_job(llm, job, deliver):
     (HOME / "logs").mkdir(parents=True, exist_ok=True)
     with (HOME / "logs" / f"job-{job['id']}.log").open("a") as f:   # catatan: waktu, izin, tool, hasil/error
         f.write(f"\n=== {_fmt(t0)} · izin={sorted(perms)} · tools={ui.steps} · antre={ui.created} ===\n{report}\n")
+    auto_post(f"{head}\n\n{report}{approvals_block(ui.created)}", ui.attachments())
     report += pend
     deliver(job.get("chat"), f"{head}\n\n{report}")
 
@@ -2672,7 +2750,9 @@ def scheduler_tick(llm, deliver):
             if stop != "darurat" and BUDGET_WARNED["day"] != (dt.date.today(), stop):
                 BUDGET_WARNED["day"] = (dt.date.today(), stop)
                 env = "ARVE_DAILY_TOKENS" if stop == "harian" else "ARVE_MONTHLY_TOKENS"
-                deliver(None, f"💸 Batas token {stop} ({env}) tercapai; tugas otomatis dilewati sampai batas berikutnya.")
+                msg = f"💸 Batas token {stop} ({env}) tercapai; tugas otomatis dilewati sampai batas berikutnya."
+                auto_post(msg)
+                deliver(None, msg)
             jobs = load_jobs()
             for j in jobs:
                 if j["id"] == job["id"]:
@@ -3748,7 +3828,7 @@ CO_DEFAULT_SETTINGS = {
 }
 NEVER_AUTO = {"run_shell", "claude_code", "schedule_task", "delete_task", "save_skill", "delegate"}
 TOOL_GROUPS = {
-    "read": {"read_file", "list_files", "grep", "view_image"},
+    "read": {"read_file", "list_files", "grep", "view_image", "send_to_user"},
     "write": {"write_file", "edit_file", "multi_edit"},
     "shell": {"run_shell"},
     "web": {"web_search", "fetch_url"},
@@ -3777,7 +3857,7 @@ def role_exclude(groups):
     return excl
 # Label dan keterangan kelompok tool untuk dashboard dan aplikasi (centang per divisi).
 TOOL_GROUP_INFO = {
-    "read": ("Baca file", "Membaca, mencari, dan melihat file di workspace divisi."),
+    "read": ("Baca file", "Membaca, mencari, melihat, dan mengirimkan file di workspace divisi ke kamu."),
     "write": ("Tulis file", "Membuat dan mengubah file di workspace divisi."),
     "shell": ("Jalankan perintah", "Menjalankan perintah shell. Selalu minta izin dulu."),
     "web": ("Internet", "Mencari di web dan membuka halaman."),
@@ -3990,7 +4070,8 @@ def approval_decide(aid, ok):
         return f"#{aid} sudah diproses."
     if ok:
         saved = (UI, AUTO_YES, ROOT)
-        UI, AUTO_YES = ConsoleUI(), True
+        ui = ApprovedUI()
+        UI, AUTO_YES = ui, True
         ROOT = safe_workdir(a["cwd"], WORKSPACE)
         res = "(gagal dijalankan)"
         try:
@@ -3999,11 +4080,19 @@ def approval_decide(aid, ok):
             UI, AUTO_YES, ROOT = saved
             DB.approval_set(db_path(), aid, status="approved", result=res[:2000])
         msg = f"✅ #{aid} disetujui & dijalankan ({a['tool']}):\n{res[:1500]}"
+        if ui.kept:                    # mis. gambar yang baru dibuat setelah disetujui
+            auto_post(f"✅ #{aid} disetujui & dijalankan ({a['tool']}).", ui.kept.values())
     else:
         msg = f"❌ #{aid} ditolak ({a['tool']})."
     co_log(msg.splitlines()[0])
     audit_log("approval." + ("approved" if ok else "rejected"), f"#{aid}", tool=a["tool"], role=a["role"])
     return msg
+
+class ApprovedUI(AutoFiles, ConsoleUI):
+    """Menjalankan aksi yang sudah disetujui; file hasilnya masuk ke chat hasil jadwal."""
+    def __init__(self):
+        super().__init__()
+        self.kept, self.written = {}, []
 
 def co_log(text):
     CO.mkdir(parents=True, exist_ok=True)
@@ -4011,13 +4100,16 @@ def co_log(text):
         f.write(f"\n## {_fmt(time.time())}\n{text.strip()}\n")
 
 
-class CompanyUI:
+class CompanyUI(AutoFiles):
     """UI siklus otonom: aksi aman langsung jalan, aksi berisiko masuk antrean persetujuan."""
     def __init__(self, notify):
         self.notify, self.text, self.steps, self.created = notify, "", [], []
+        self.kept, self.written = {}, []
     def busy(self): pass
     def say(self, text): self.text = text.strip()
-    def tool(self, name, args, result): self.steps.append(name)
+    def tool(self, name, args, result):
+        self.steps.append(name)
+        self.note_written(name, args, result)
     def info(self, text): pass
     def confirm(self, what):
         name, raw = CURRENT_CALL or ("?", "{}")
@@ -4047,6 +4139,9 @@ class SubUI:
     def tool(self, name, args, result): self.parent.tool(f"{self.role}›{name}", args, result)
     def info(self, text): pass
     def confirm(self, what): return self.parent.confirm(what)
+    def send_file(self, path, caption=""):     # tanpa ini file dari divisi hilang (mode CEO)
+        fn = getattr(self.parent, "send_file", None)
+        return fn(path, caption) if fn else False
 
 CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS = None, None, 0
 
@@ -4147,11 +4242,10 @@ def run_ceo(llm, text, ui, messages=None):
         UI, CURRENT_ROLE, ACTIVE_LLM = saved
 
 def company_cycle(llm, deliver, notify_approval, instruction=None):
-    if emergency_state():
-        deliver(None, "🏢 Siklus perusahaan tidak dijalankan: " + emergency_text())
-        return
-    if over_budget():
-        deliver(None, f"🏢 Siklus perusahaan tidak dijalankan: batas token {over_budget()} tercapai.")
+    skip = emergency_text() if emergency_state() else f"batas token {over_budget()} tercapai." if over_budget() else ""
+    if skip:
+        auto_post("🏢 Siklus perusahaan tidak dijalankan: " + skip)
+        deliver(None, "🏢 Siklus perusahaan tidak dijalankan: " + skip)
         return
     tok0 = dict(USAGE)
     ui = CompanyUI(notify_approval)
@@ -4167,7 +4261,9 @@ def company_cycle(llm, deliver, notify_approval, instruction=None):
     co_log(f"[ceo] LAPORAN SIKLUS\n{report}")
     tok = f"{(USAGE['in']-tok0['in'])//1000}k in / {(USAGE['out']-tok0['out'])//1000}k out token"
     extra = f"\n\n⏸ Menunggu persetujuanmu: " + ", ".join(f"#{i}" for i in ui.created) if ui.created else ""
-    deliver(None, f"🏢 Laporan perusahaan · {_fmt(time.time())} · {tok}\n\n{report}{extra}")
+    head = f"🏢 Laporan perusahaan · {_fmt(time.time())} · {tok}"
+    auto_post(f"{head}\n\n{report}{approvals_block(ui.created)}", ui.attachments())
+    deliver(None, f"{head}\n\n{report}{extra}")
 
 def company_status():
     co_init()
@@ -4429,7 +4525,7 @@ class TelegramUI:
         self.bot.send(self.chat, text)
 
     def send_file(self, path, caption=""):
-        self.bot.upload(self.chat, path, caption)
+        return self.bot.upload(self.chat, path, caption) is not None
 
     def say(self, text):
         self.status_id, self.lines = None, []   # pesan tool berikutnya mulai blok baru
@@ -4547,8 +4643,9 @@ def run_telegram(llm):
         if chat or default_chat:
             bot.send(chat or default_chat, text)
         print(dim("  " + text[:200].replace("\n", " ")))
-    global TG_DELIVER
+    global TG_DELIVER, TG_SEND_FILE
     TG_DELIVER = deliver
+    TG_SEND_FILE = lambda chat, path, caption="": bool(chat or default_chat) and bot.upload(chat or default_chat, path, caption) is not None
     TG_BUSY["llm"] = llm
     def approval_kb(aid):
         return {"inline_keyboard": [[{"text": "✅ Setujui", "callback_data": f"ap:{aid}:y"},
@@ -5187,7 +5284,13 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
         files = [f for f in (DB.file_get(path, i) for i in files or []) if f]
         prompt = attachments_prompt(text, files)
         if mode == "ceo":
-            run_ceo(llm, prompt, ui, _conv_history(cid))
+            h = _conv_history(cid)
+            h.extend(CONV_SIDE.pop(cid, []))     # tanya-jawab chat samping selagi CEO sibuk ikut jadi konteks
+            run_ceo(llm, prompt, ui, h)
+            for _ in range(3):    # arahan yang datang saat langkah terakhir tetap dibaca, tidak hilang
+                if DB.task_get(path, tid)["status"] == DB.CANCELLED or not TASK_NOTES.get(tid):
+                    break
+                run_ceo(llm, "[Catatan baru dari pengguna] " + "\n".join(TASK_NOTES.pop(tid, [])), ui, h)
         else:
             h = _conv_history(cid)
             h.extend(CONV_SIDE.pop(cid, []))     # tanya-jawab chat samping selagi agent sibuk ikut jadi konteks

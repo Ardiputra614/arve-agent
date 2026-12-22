@@ -2,6 +2,14 @@
 
 ## Belum dirilis
 
+## 2.13.0
+
+**Hasil jadwal masuk chat, dan file tidak lagi hilang**
+- Hasil setiap tugas terjadwal dan siklus perusahaan kini disimpan di percakapan **⏰ Hasil jadwal** (aplikasi dan dashboard), jadi tetap ada setelah server dimulai ulang. Isinya laporan, isi aksi yang menunggu persetujuan, dan file: yang dikirim agent, plus file yang ditulisnya (maksimal 5, masing-masing ≤ 1 MB).
+- Perbaikan: di **mode CEO**, gambar/file yang dikirim divisi tidak pernah tampil di chat (dan Telegram), padahal agent bilang sudah terkirim. File divisi kini diteruskan ke chat, dan CEO sendiri bisa mengirim file dari workspace (`send_to_user` masuk kelompok **Baca file**).
+- Mode CEO: tanya-jawab selagi CEO sibuk kini ikut jadi konteks CEO, dan arahan yang datang di langkah terakhir tidak hilang lagi.
+- Perbaikan: `send_to_user` dan `generate_image` di jadwal, siklus perusahaan, dan aksi yang disetujui belakangan menjawab "terkirim" tanpa mengirim apa pun. File kini masuk chat hasil jadwal (dan diunggah ke Telegram bila aktif). Bila tidak ada tempat menyerahkannya, agent diberi tahu bahwa file **tidak** terkirim.
+
 **Skill `poster-sosmed`: 6 tata letak baru**
 - Kunci baru `tata` di konfigurasi poster: `promo` (lencana diskon/harga), `kutipan` (testimoni), `langkah` (tips bernomor), `statistik` (angka besar), `belah` (adegan atas, teks di panel putih), dan `minimal` (tipografi saja). Tanpa `tata`, poster tetap `klasik` seperti sebelumnya.
 - CTA tanpa `@akun` kini memakai ikon panah, bukan ikon Instagram.
