@@ -535,10 +535,13 @@ Lihat `/mcp` untuk memastikan status "tersambung".
 
 Sudah otomatis:
 - Tool Buffer, Composio, dan tool perusahaan hanya dikirim ke AI saat dibutuhkan, dan hanya di chat yang memakainya.
-- Tool yang jarang dipakai (`schedule_task`, `list_tasks`, `delete_task`, `generate_image`, `view_image`, `save_skill`, `documents`) hanya dikirim bila pesan menyebut kebutuhannya (mis. "jadwalkan", "poster", "lampiran"). Kalau perlu di luar itu, agent memanggil `use_tools`.
-- Skill hanya dikirim nama dan deskripsinya; isi lengkap dimuat lewat `load_skill` saat dipakai.
-- Prompt dasar dibuat pendek. Chat baru "halo" sekitar 1.400 token masuk (versi 2.3.x sekitar 2.300).
-- Hasil tool dari giliran lama dipangkas.
+- Tool yang jarang dipakai (`schedule_task`, `list_tasks`, `delete_task`, `generate_image`, `view_image`, `save_skill`, `documents`, `permission_rules`, `multi_edit`, `send_to_user`) hanya dikirim bila pesan menyebut kebutuhannya (mis. "jadwalkan", "poster", "kirim", "refactor", "izin") atau skill yang dimuat menyebut namanya. Kalau perlu di luar itu, agent memanggil `use_tools`. `use_integration` hanya dikirim bila ada koneksi.
+- Skill hanya dikirim nama dan deskripsi pendeknya (100 huruf); isi lengkap dimuat lewat `load_skill` saat dipakai.
+- Prompt dasar dibuat pendek. Penjelasan panjang soal izin hanya ikut bila kamu membahas izin; status izinnya (mode, Mode bebas, jumlah aturan) selalu ada. Memori dikirim maksimal 2.000 huruf terakhir, catatan yang sama persis cukup sekali.
+- Mode perusahaan: baris template yang masih "(TULIS DI SINI)" tidak dikirim, pesan yang sedang dijawab tidak ikut di papan tugas, dan papan tugas maksimal 20 baris.
+- Perkiraan pesan pendek seperti "bro" di chat baru (instalasi baru dengan skill bawaan): sekitar 1.200 token masuk di mode agent dan 1.700 di mode CEO (2.10.0: sekitar 1.700 dan 2.000). Memori, koneksi, `AGENTS.md`, dan riwayat chat menambah angkanya. Tes otomatis menjaga ukuran ini tidak naik diam-diam.
+- **Lihat rinciannya sendiri:** `/usage` (Telegram/terminal) dan `GET /api/v1/usage/summary` (`new_chat_prompt`) menampilkan perkiraan token chat baru per bagian: instruksi dasar, daftar skill, memori, `AGENTS.md`, koneksi, status izin, dan definisi tool. Bagian terbesar biasanya memori atau `AGENTS.md`; rapikan di sana bila angkanya besar.
+- Hasil tool dari giliran lama dipangkas, dan pesan chat lama yang panjang (di luar 6 pesan terakhir) dipotong ke 1.500 huruf.
 - File besar dibaca per 400 baris.
 - Prompt caching aktif.
 - Chat selagi agent bekerja (aplikasi, dashboard, dan Telegram): semua pekerjaan berjalan di latar belakang, dan pesan yang datang saat agent sibuk dijawab chat samping yang hanya membaca ringkasan status tugas. Satu balasan chat samping sekitar 450 token masuk, sedangkan giliran chat penuh sekitar 1.600. Detail di bawah.
