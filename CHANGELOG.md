@@ -10,6 +10,13 @@
 - Mode CEO: tanya-jawab selagi CEO sibuk kini ikut jadi konteks CEO, dan arahan yang datang di langkah terakhir tidak hilang lagi.
 - Perbaikan: `send_to_user` dan `generate_image` di jadwal, siklus perusahaan, dan aksi yang disetujui belakangan menjawab "terkirim" tanpa mengirim apa pun. File kini masuk chat hasil jadwal (dan diunggah ke Telegram bila aktif). Bila tidak ada tempat menyerahkannya, agent diberi tahu bahwa file **tidak** terkirim.
 
+**Skill `poster-sosmed`: 6 tata letak baru**
+- Kunci baru `tata` di konfigurasi poster: `promo` (lencana diskon/harga), `kutipan` (testimoni), `langkah` (tips bernomor), `statistik` (angka besar), `belah` (adegan atas, teks di panel putih), dan `minimal` (tipografi saja). Tanpa `tata`, poster tetap `klasik` seperti sebelumnya.
+- CTA tanpa `@akun` kini memakai ikon panah, bukan ikon Instagram.
+- Tanda baca setelah kata beraksen tidak lagi diberi spasi (`beres ,` → `beres,`).
+- Perakit menulis `tata=` di baris `OK:`; SKILL.md memakai itu untuk mengunduh ulang perakit lama.
+- Skill yang sudah terpasang: `arve skill update Ardiputra614/arve-agent/skills/poster-sosmed`.
+
 ## 2.12.0
 
 **Jalur ringan, prompt caching, mode ringkas, dan padatkan memori**

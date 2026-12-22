@@ -280,8 +280,22 @@ Installer dan `arve update` memasangnya otomatis bila belum ada. Pasang manual (
 ```bash
 arve skill add Ardiputra614/arve-agent/skills/poster-sosmed     # Telegram: /skills add Ardiputra614/arve-agent/skills/poster-sosmed
 ```
+Ambil versi terbaru skill yang sudah terpasang (installer tidak menimpa skill yang sudah ada):
+```bash
+arve skill update Ardiputra614/arve-agent/skills/poster-sosmed  # Telegram: /skills update Ardiputra614/arve-agent/skills/poster-sosmed
+```
+Agent lalu mengunduh ulang perakitnya sendiri bila yang ada di folder kerja masih versi lama.
 - Cara kerjanya: agent menulis konfigurasi JSON (brand, pill "SEGERA HADIR", judul dengan kata aksen `*...*`, sub atau poin bercentang, adegan, maskot + balon kata, CTA "Ikuti @akun"), lalu `skills/poster-sosmed/buat_poster.py` merakitnya jadi **SVG** dan `rsvg-convert` mengubahnya ke PNG 1080×1350 (feed), 1080×1920 (story), atau 1080×1080. Tulisan tidak pernah salah eja; judul otomatis dibungkus dan dikecilkan supaya muat, dan perakit memberi `PERINGATAN` bila teks kepanjangan.
-- Adegan: tiga ilustrasi 3D isometrik bawaan (`rak`, `kasir`, `grafik`) yang selalu jalan tanpa AI, atau gambar dari AI gratis **tanpa tulisan** (tepinya dipudarkan supaya menyatu).
+- **7 tata letak** (kunci `tata`), supaya feed tidak seragam:
+  - `klasik` (bawaan): judul, sub atau poin bercentang, adegan 3D, maskot + balon.
+  - `promo`: latar warna aksen bergaris, lencana angka besar (`angka` "50%", `angka_label` "DISKON", `coret` harga lama), periode di `sub`.
+  - `kutipan`: testimoni di kartu putih dengan tanda kutip, bintang, foto atau inisial, nama, dan peran.
+  - `langkah`: tips atau cara dalam 2–4 kartu bernomor (`poin`: `{"judul", "teks"}`).
+  - `statistik`: 1–3 kartu angka besar dengan keterangan (`statistik`: `{"angka", "teks"}`).
+  - `belah`: adegan di bagian atas, judul dan sub di panel putih bawah yang dipisah garis gelombang.
+  - `minimal`: tipografi besar di tengah dengan bingkai bersudut aksen, untuk pengumuman.
+  CTA yang memuat `@akun` diberi ikon Instagram, selain itu ikon panah.
+- Adegan (`klasik` dan `belah`): tiga ilustrasi 3D isometrik bawaan (`rak`, `kasir`, `grafik`) yang selalu jalan tanpa AI, atau gambar dari AI gratis **tanpa tulisan** (tepinya dipudarkan supaya menyatu).
 - Perakit hanya memakai pustaka standar Python. Agent mengunduhnya sekali ke `poster/buat_poster.py` di folder kerja (dari repo ini lewat `curl`), karena folder skill tidak terlihat dari sandbox.
 - **Server:** `librsvg2-bin`, `fontconfig`, dan `fonts-inter` dipasang otomatis oleh installer dan `arve update` (dilewati bila sudah ada). Untuk font Poppins, salin `Poppins-ExtraBold.ttf` dan `Poppins-SemiBold.ttf` ke `/usr/local/share/fonts/` lalu `sudo fc-cache -f`. Tidak perlu Chrome atau browser apa pun.
 - **AI gambar gratis (opsional):** Pollinations. Buat key di enter.pollinations.ai, lalu
