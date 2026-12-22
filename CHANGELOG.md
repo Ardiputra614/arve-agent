@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+## 2.14.0
+
+**Perbarui skill dari aplikasi Android**
+- API baru: `GET /api/v1/skills` (nama, deskripsi, sumber, bisa diperbarui atau tidak) dan `POST /api/v1/skills/{nama}/update`. Hanya skill yang sudah terpasang dan punya sumber GitHub; alamat tidak bisa dikirim dari luar. Dipakai layar **Lainnya → Skill** di aplikasi 1.0.8.
+- `arve skill update <nama>` dan `/skills update <nama>` kini juga bekerja untuk skill bawaan repo seperti `poster-sosmed`, tanpa perlu menulis path lengkap.
+
 ## 2.13.0
 
 **Hasil jadwal masuk chat, dan file tidak lagi hilang**

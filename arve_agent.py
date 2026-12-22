@@ -12,7 +12,7 @@ Pakai:
 """
 import contextlib
 import hashlib
-import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, time
+import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, threading, time
 import html as htmlmod, http.client, urllib.error, urllib.parse, urllib.request
 import socket as _socket
 
@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.13.0"
+VERSION = "2.14.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -1434,8 +1434,9 @@ def _gh_collect(owner, repo, ref, path, base, out, depth=0):
                 raise ValueError(f"skill berisi lebih dari {SKILL_MAX_FILES} file")
             out.append((rel, e["download_url"], e.get("size", 0)))
 
-def skill_install(src, replace=False):
-    """Pasang satu skill (folder berisi SKILL.md) atau semua skill dalam repo/folder dari GitHub."""
+def skill_install(src, replace=False, only=None):
+    """Pasang satu skill (folder berisi SKILL.md) atau semua skill dalam repo/folder dari GitHub.
+    only: hanya skill bernama itu yang boleh ditulis (dipakai saat memperbarui satu skill)."""
     owner, repo, ref, path = _parse_gh_source(src)
     entries = _gh_list(owner, repo, ref, path)
     if isinstance(entries, dict):
@@ -1467,6 +1468,8 @@ def skill_install(src, replace=False):
             raise ValueError("nama skill tidak valid")
         if m and m.group(1).strip().strip("\"'") != name:    # samakan nama skill dengan nama foldernya
             blobs["SKILL.md"] = re.sub(r"^name:[^\n]*", f"name: {name}", meta, count=1, flags=re.M).encode()
+        if only and name != only:
+            continue
         dest = HOME / "skills" / name
         if dest.exists() and not replace:
             out.append(f"• {name}: sudah ada (lewati). Ganti dengan: /skills update {name}")
@@ -1485,6 +1488,8 @@ def skill_install(src, replace=False):
         tmp.rename(dest)
         desc = _parse_skill(dest / "SKILL.md")[1]
         out.append(f"• {name}: terpasang ({len(blobs)} file) — {desc[:100]}")
+    if only and not out:
+        raise ValueError(f"sumbernya tidak lagi berisi skill '{only}'")
     return ("\n".join(out) + "\n\nSkill = instruksi untuk agent. Baca dulu isinya bila dari sumber yang tidak kamu kenal; "
             "skrip di dalamnya tidak pernah dijalankan otomatis (tetap lewat izin).")
 
@@ -1495,6 +1500,64 @@ def skill_remove(name):
     shutil.rmtree(d)
     return f"🗑 Skill '{name}' dihapus."
 
+def _repo_origin():
+    """Repo asal instalasi (file .origin tulisan install.sh) → (url, branch), atau None bila bukan GitHub."""
+    try:
+        lines = (pathlib.Path(__file__).resolve().parent / ".origin").read_text().split()
+    except OSError:                                  # instalasi tanpa root tidak menulis .origin
+        lines = []
+    url = lines[0] if lines else "https://github.com/Ardiputra614/arve-agent.git"
+    branch = lines[1] if len(lines) > 1 else "main"
+    m = re.match(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
+    if not m or not re.fullmatch(r"[\w.-]+", branch):
+        return None
+    return f"https://github.com/{m.group(1)}/{m.group(2)}", branch
+
+def skill_source(name):
+    """Sumber GitHub sebuah skill global yang sudah terpasang, atau None bila tidak diketahui."""
+    d = HOME / "skills" / name
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) or not (d / "SKILL.md").is_file():
+        return None
+    try:
+        if (d / ".source").is_file():
+            src = (d / ".source").read_text().strip()
+            return src if src.startswith("https://github.com/") else None
+        # skill bawaan folder skills/ repo: dipasang installer tanpa .source, dicatat di .dari-repo
+        marker = HOME / "skills" / ".dari-repo"
+        if marker.is_file() and name in marker.read_text().split():
+            origin = _repo_origin()
+            if origin:
+                return f"{origin[0]}/tree/{origin[1]}/skills/{name}"
+    except OSError:
+        pass
+    return None
+
+SKILL_LOCK = threading.Lock()                        # dua ketukan "Perbarui" tidak menulis bersamaan
+
+def skill_list():
+    """Daftar skill untuk API v1: nama, deskripsi, sumber, dan apakah bisa diperbarui dari sumbernya."""
+    out = []
+    for name, (desc, f) in sorted(find_skills().items()):
+        src = skill_source(name) if f == HOME / "skills" / name / "SKILL.md" else None
+        out.append({"name": name, "description": desc, "source": src, "updatable": bool(src)})
+    return out
+
+def skill_update(name):
+    """Perbarui satu skill terpasang dari sumbernya sendiri (tidak menerima alamat dari pemanggil)."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) or not (HOME / "skills" / name / "SKILL.md").is_file():
+        return 404, {"error": "skill tidak ada"}
+    src = skill_source(name)
+    if not src:
+        return 409, {"error": f"skill '{name}' tidak punya sumber GitHub, jadi tidak bisa diperbarui dari sini"}
+    try:
+        with SKILL_LOCK:
+            info = skill_install(src, replace=True, only=name)
+    except urllib.error.HTTPError as e:              # 424, bukan 502: proxy (mis. Cloudflare) mengganti isi 502
+        return 424, {"error": f"GitHub menjawab HTTP {e.code}. Coba lagi nanti, atau set GITHUB_TOKEN bila repo private."}
+    except (ValueError, OSError) as e:
+        return 424, {"error": f"gagal memperbarui: {e}"}
+    return 200, {"ok": True, "info": info.split("\n\n")[0].lstrip("• ")}
+
 def skill_command(arg):
     """/skills · /skills add <github> · /skills update <nama|github> · /skills remove <nama>"""
     sub, _, rest = arg.strip().partition(" ")
@@ -1503,11 +1566,8 @@ def skill_command(arg):
         if sub in ("add", "pasang", "install") and rest:
             return skill_install(rest)
         if sub == "update" and rest:
-            src = rest
-            f = HOME / "skills" / rest / ".source"
-            if f.exists():
-                src = f.read_text().strip()
-            return skill_install(src, replace=True)
+            src = skill_source(rest)                 # nama skill terpasang; selain itu dianggap alamat GitHub
+            return skill_install(src or rest, replace=True, only=rest if src else None)
         if sub in ("remove", "hapus", "rm") and rest:
             return skill_remove(rest)
     except urllib.error.HTTPError as e:
@@ -6078,6 +6138,11 @@ def api_v1(llm, method, path, q, body, actor="api"):
             if t["status"] in DB.FINAL:
                 return 409, {"error": f"tugas sudah {t['status']}"}
             return 200, _v1_task(task_cancel(t["id"], actor, g("reason")))
+    if head == "skills":
+        if rid is None and method == "GET":
+            return 200, {"items": skill_list()}
+        if rid and sub == "update" and len(parts) == 3 and method == "POST":
+            return skill_update(rid)
     if head == "system" and method == "GET":
         return 200, system_info(llm)
     if head == "me" and method == "GET":

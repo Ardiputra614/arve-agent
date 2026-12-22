@@ -43,6 +43,8 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET/POST | `/workflows` | tugas terjadwal; POST `{"schedule", "prompt", "allow_actions", "allow_shell"}` |
 | GET/PATCH | `/workflows/{id}` | PATCH `{"enabled", "model"}` (model: nama atau `hemat`/`kuat`/`utama`) |
 | POST | `/workflows/{id}/run` | jalankan sekarang |
+| GET | `/skills` | skill terpasang: `{name, description, source, updatable}` |
+| POST | `/skills/{nama}/update` | ambil versi terbaru dari sumber skill itu sendiri (tanpa isi body, alamat tidak bisa dikirim). Suntingan lokal di skill itu tertimpa. 404 tidak terpasang, 409 tanpa sumber GitHub, 424 GitHub/unduhan gagal |
 | GET | `/usage/summary` | hari ini, bulan ini, batas, per model, dan `new_chat_prompt` (perkiraan token chat baru: `tokens_estimate`, `parts` = `[{label, tokens}]`) |
 | GET | `/usage/history?days=30` | per hari |
 | DELETE | `/usage` | kosongkan riwayat pemakaian token |

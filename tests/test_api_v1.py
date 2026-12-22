@@ -81,6 +81,16 @@ class TestApiV1(unittest.TestCase):
         self.assertEqual(self.r("POST", "/api/v1/rules/free-mode", {"minutes": 99999})[0], 400)
         self.assertFalse(self.r("DELETE", "/api/v1/rules/free-mode")[1]["on"])
 
+    def test_skills(self):
+        code, r = self.r("GET", "/api/v1/skills")
+        self.assertEqual(code, 200)
+        riset = next(x for x in r["items"] if x["name"] == "riset")     # bawaan server: tanpa sumber GitHub
+        self.assertEqual((riset["updatable"], riset["source"]), (False, None))
+        self.assertEqual(self.r("POST", "/api/v1/skills/riset/update")[0], 409)
+        self.assertEqual(self.r("POST", "/api/v1/skills/tidak-ada/update")[0], 404)
+        self.assertEqual(self.req("GET", "/api/v1/skills")[0], 401)
+        self.assertEqual(self.req("POST", "/api/v1/skills/riset/update", {})[0], 401)
+
     def test_health_public_rest_needs_auth(self):
         self.assertEqual(self.req("GET", "/api/v1/health"), (200, {"status": "ok"}))
         for m, p in (("GET", "/api/v1/me"), ("GET", "/api/v1/tasks"), ("POST", "/api/v1/tasks"),
