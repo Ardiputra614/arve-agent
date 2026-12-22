@@ -457,14 +457,17 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 - Kamu bisa menambah skill sendiri: buat folder `~/.arve/skills/<nama>/SKILL.md`, atau minta agent "simpan alur ini jadi skill".
 - **Pasang skill dari GitHub** (format `SKILL.md`, sama seperti skill Claude/Hermes):
   ```bash
+  arve skill cari laporan keuangan                            # cari di katalog, tanpa token AI
   arve skill add owner/repo                                   # semua skill di repo (folder <x>/ atau skills/<x>/)
   arve skill add https://github.com/owner/repo/tree/main/skills/poster   # satu skill
   arve skill update poster        # ambil versi terbaru dari sumbernya (suntinganmu di skill itu tertimpa)
   arve skill remove poster
   arve skill                      # daftar skill
   ```
-  Di Telegram: `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
+  Di Telegram: `/skills cari …`, `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
   Di aplikasi Android (1.0.8+, server 2.14.0+): **Lainnya → Skill → Perbarui**, tanpa terminal.
+  **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Lainnya → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
+  Batas pencari: hanya repo di katalog (bukan seluruh GitHub), repo publik, dan mencocokkan kata (bukan makna). Melihat dan memasang skill memakai API GitHub, jatahnya 60 permintaan/jam tanpa `GITHUB_TOKEN`. Ada di katalog bukan berarti sudah diperiksa: baca isinya di layar pratinjau sebelum memasang. Tiap skill terpasang menambah satu baris pendek di prompt, jadi pasang yang dipakai saja.
   Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
   Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.

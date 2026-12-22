@@ -31,6 +31,7 @@ VERSION = "2.16.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
+from arve import skill_search as SKILLCAT  # noqa: E402
 from arve import business as BIZ  # noqa: E402
 from arve import files as FILES  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
@@ -1268,15 +1269,7 @@ def skill_dirs():
     return [HOME / "skills", ROOT / ".arve" / "skills", ROOT / ".claude" / "skills"]
 
 def _parse_skill(f):
-    text = f.read_text(errors="replace")
-    meta, body = {}, text
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text, re.S)
-    if m:
-        for line in m.group(1).splitlines():
-            k, _, v = line.partition(":")
-            if v:
-                meta[k.strip()] = v.strip().strip("\"'")
-        body = m.group(2)
+    meta, body = SKILLCAT.frontmatter(f.read_text(errors="replace"))
     return meta.get("name") or f.parent.name, meta.get("description", ""), body
 
 def find_skills():
@@ -1425,7 +1418,10 @@ def _gh_list(owner, repo, ref, path):
     return _gh_get(f"https://api.github.com/repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}{q}")
 
 def _gh_collect(owner, repo, ref, path, base, out, depth=0):
-    for e in _gh_list(owner, repo, ref, path):
+    entries = _gh_list(owner, repo, ref, path)
+    if isinstance(entries, dict):
+        raise ValueError("path itu file, bukan folder skill")
+    for e in entries:
         rel = e["path"][len(base):].lstrip("/")
         if e["type"] == "dir" and depth < 3:
             _gh_collect(owner, repo, ref, e["path"], base, out, depth + 1)
@@ -1433,6 +1429,50 @@ def _gh_collect(owner, repo, ref, path, base, out, depth=0):
             if len(out) >= SKILL_MAX_FILES:
                 raise ValueError(f"skill berisi lebih dari {SKILL_MAX_FILES} file")
             out.append((rel, e["download_url"], e.get("size", 0)))
+
+def _skill_fetch(owner, repo, ref, d):
+    """Unduh satu folder skill → (nama, {path: isi}). Belum menulis apa pun."""
+    files = []
+    _gh_collect(owner, repo, ref, d, d, files)
+    if sum(sz for _, _, sz in files) > SKILL_MAX_BYTES:
+        raise ValueError(f"skill {d or repo} lebih dari 2 MB")
+    blobs = {rel: _gh_get(url, raw=True) for rel, url, _ in files}
+    meta = blobs.get("SKILL.md", b"").decode("utf-8", "replace")
+    m = re.search(r"^name:\s*([^\n]+)", meta, re.M)
+    name = re.sub(r"[^a-z0-9-]+", "-", (m.group(1) if m else (d.rsplit("/", 1)[-1] or repo)).strip().strip("\"'").lower()).strip("-")[:64]
+    if not name:
+        raise ValueError("nama skill tidak valid")
+    if m and m.group(1).strip().strip("\"'") != name:    # samakan nama skill dengan nama foldernya
+        blobs["SKILL.md"] = re.sub(r"^name:[^\n]*", f"name: {name}", meta, count=1, flags=re.M).encode()
+    return name, blobs
+
+def _skill_digest(blobs):
+    h = hashlib.sha256()
+    for rel, data in sorted(blobs.items()):
+        h.update(f"{rel}\0{len(data)}\0".encode() + data)
+    return h.hexdigest()
+
+def _skill_write(name, blobs, source):
+    dest = HOME / "skills" / name
+    tmp = HOME / "skills" / f".tmp-{name}-{_secrets.token_hex(4)}"
+    try:
+        for rel, data in blobs.items():
+            target = (tmp / rel).resolve()
+            if not _under(target, tmp.resolve()) or any(x in (".", "..") for x in pathlib.PurePosixPath(rel).parts):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            os.chmod(target, 0o644)                 # skrip tidak bisa dieksekusi langsung
+        (tmp / ".source").write_text(source)
+        if dest.exists():
+            shutil.rmtree(dest)
+        tmp.rename(dest)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)      # gagal di tengah jalan: jangan tinggalkan skill setengah jadi
+    return dest
+
+def _skill_url(owner, repo, ref, d):
+    return f"https://github.com/{owner}/{repo}" + (f"/tree/{ref}/{d}" if ref else (f"/{d}" if d else ""))
 
 def skill_install(src, replace=False, only=None):
     """Pasang satu skill (folder berisi SKILL.md) atau semua skill dalam repo/folder dari GitHub.
@@ -1456,42 +1496,99 @@ def skill_install(src, replace=False, only=None):
             raise ValueError("tidak ada SKILL.md di folder itu")
     out = []
     for d in dirs[:20]:
-        files = []
-        _gh_collect(owner, repo, ref, d, d, files)
-        if sum(sz for _, _, sz in files) > SKILL_MAX_BYTES:
-            raise ValueError(f"skill {d or repo} lebih dari 2 MB")
-        blobs = {rel: _gh_get(url, raw=True) for rel, url, _ in files}
-        meta = blobs.get("SKILL.md", b"").decode("utf-8", "replace")
-        m = re.search(r"^name:\s*([^\n]+)", meta, re.M)
-        name = re.sub(r"[^a-z0-9-]+", "-", (m.group(1) if m else (d.rsplit("/", 1)[-1] or repo)).strip().strip("\"'").lower()).strip("-")[:64]
-        if not name:
-            raise ValueError("nama skill tidak valid")
-        if m and m.group(1).strip().strip("\"'") != name:    # samakan nama skill dengan nama foldernya
-            blobs["SKILL.md"] = re.sub(r"^name:[^\n]*", f"name: {name}", meta, count=1, flags=re.M).encode()
+        name, blobs = _skill_fetch(owner, repo, ref, d)
         if only and name != only:
             continue
-        dest = HOME / "skills" / name
-        if dest.exists() and not replace:
+        if (HOME / "skills" / name).exists() and not replace:
             out.append(f"• {name}: sudah ada (lewati). Ganti dengan: /skills update {name}")
             continue
-        tmp = HOME / "skills" / f".tmp-{name}-{_secrets.token_hex(4)}"
-        for rel, data in blobs.items():
-            target = (tmp / rel).resolve()
-            if not _under(target, tmp.resolve()) or any(x in (".", "..") for x in pathlib.PurePosixPath(rel).parts):
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            os.chmod(target, 0o644)                 # skrip tidak bisa dieksekusi langsung
-        (tmp / ".source").write_text(f"https://github.com/{owner}/{repo}" + (f"/tree/{ref}/{d}" if ref else (f"/{d}" if d else "")))
-        if dest.exists():
-            shutil.rmtree(dest)
-        tmp.rename(dest)
+        dest = _skill_write(name, blobs, _skill_url(owner, repo, ref, d))
         desc = _parse_skill(dest / "SKILL.md")[1]
         out.append(f"• {name}: terpasang ({len(blobs)} file) — {desc[:100]}")
     if only and not out:
         raise ValueError(f"sumbernya tidak lagi berisi skill '{only}'")
     return ("\n".join(out) + "\n\nSkill = instruksi untuk agent. Baca dulu isinya bila dari sumber yang tidak kamu kenal; "
             "skrip di dalamnya tidak pernah dijalankan otomatis (tetap lewat izin).")
+
+# ---- cari skill tanpa AI (arve/skill_search.py), lihat isinya, lalu pasang persis yang dilihat
+SKILL_TEXT_MAX = 60_000                  # isi SKILL.md yang dikirim ke layar pratinjau
+SKILL_SCRIPT = re.compile(r"\.(py|sh|bash|zsh|js|mjs|cjs|ts|rb|pl|php|ps1|bat|cmd|exe|bin|so|jar|go|rs)$", re.I)
+SKILL_HIDDEN = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\U000e0000-\U000e007f]")
+
+def _skill_error(e):
+    """Kesalahan GitHub/unduhan → jawaban API. 424, bukan 502: proxy (mis. Cloudflare) mengganti isi 502."""
+    if isinstance(e, urllib.error.HTTPError):
+        hint = {403: "batas permintaan GitHub habis (60/jam tanpa token). Coba lagi nanti, atau set GITHUB_TOKEN.",
+                429: "batas permintaan GitHub habis. Coba lagi nanti.",
+                404: "repo atau folder tidak ditemukan, atau private."}.get(e.code, "coba lagi nanti.")
+        return 424, {"error": f"GitHub menjawab HTTP {e.code}: {hint}"}
+    return 424, {"error": f"gagal mengambil dari GitHub: {e}"}
+
+def skill_search(query, limit=30, wait=15):
+    """Cari skill tanpa AI. Isian berupa alamat GitHub (owner/repo atau link) menampilkan semua skill di repo itu."""
+    query = str(query or "").strip()[:200]
+    link = re.match(r"^https?://github\.com/", query) or re.fullmatch(r"[\w.-]+/[\w.-]+(/[^\s]*)?", query)
+    try:
+        if link:
+            owner, repo, ref, path = _parse_gh_source(query)
+            found, info = SKILLCAT.fetch_repo(f"{owner}/{repo}", ref or "HEAD", path), None
+            found = [{**s, "source": _skill_url(owner, repo, ref, s["source"][len(f"{owner}/{repo}/"):])} if ref else s
+                     for s in found][:200]
+        else:
+            items, info = SKILLCAT.catalog(HOME / "skill-catalog.json", wait)
+            if not items and not info["building"]:
+                return 424, {"error": "katalog skill belum bisa diunduh dari GitHub. Coba lagi sebentar lagi."}
+            found = SKILLCAT.search(items, query, limit)
+    except (ValueError, OSError, EOFError, SKILLCAT.tarfile.TarError) as e:
+        return _skill_error(e)
+    have = find_skills()
+    return 200, {"items": [{**s, "installed": s["name"] in have} for s in found], "catalog": info}
+
+def _skill_one(src):
+    owner, repo, ref, path = _parse_gh_source(str(src or ""))
+    name, blobs = _skill_fetch(owner, repo, ref, path)
+    if "SKILL.md" not in blobs:
+        raise ValueError("folder itu tidak berisi SKILL.md")
+    return name, blobs, _skill_url(owner, repo, ref, path)
+
+def skill_preview(src):
+    """Isi sebuah skill sebelum dipasang: teks SKILL.md, daftar file, peringatan, dan sidik jari isinya."""
+    try:
+        name, blobs, url = _skill_one(src)
+    except (ValueError, OSError) as e:
+        return _skill_error(e)
+    text = blobs["SKILL.md"].decode("utf-8", "replace")
+    files = [{"path": p, "size": len(b), "script": bool(SKILL_SCRIPT.search(p) or b[:2] == b"#!")} for p, b in sorted(blobs.items())]
+    warn = []
+    n = sum(f["script"] for f in files)
+    if n:
+        warn.append(f"Berisi {n} file skrip. Skrip tidak jalan otomatis, tapi agent bisa memintanya lewat izin.")
+    if any(SKILL_HIDDEN.search(b.decode("utf-8", "ignore")) for p, b in blobs.items() if p.endswith((".md", ".txt"))):
+        warn.append("Berisi karakter tak terlihat yang bisa menyembunyikan instruksi. Sebaiknya jangan dipasang.")
+    if len(text) > SKILL_TEXT_MAX:
+        warn.append("Isi SKILL.md terlalu panjang, yang tampil hanya bagian awalnya. Baca lengkapnya di GitHub.")
+    # HEAD: link /owner/repo/path tidak bisa dibuka di browser
+    m = re.match(r"^(https://github\.com/[^/]+/[^/]+)/(?!tree/)(.+)$", url)
+    return 200, {"name": name, "description": SKILLCAT.frontmatter(text)[0].get("description", ""), "source": url,
+                 "web_url": f"{m.group(1)}/tree/HEAD/{m.group(2)}" if m else url, "text": text[:SKILL_TEXT_MAX], "files": files,
+                 "warnings": warn, "digest": _skill_digest(blobs), "installed": name in find_skills()}
+
+def skill_add(src, digest, actor=""):
+    """Pasang satu skill dari aplikasi. digest wajib sama dengan pratinjau: yang terpasang persis yang sudah dilihat."""
+    if not re.fullmatch(r"[0-9a-f]{64}", str(digest or "")):
+        return 400, {"error": "digest wajib diisi: buka pratinjau skill dulu"}
+    try:
+        name, blobs, url = _skill_one(src)
+        if _skill_digest(blobs) != digest:
+            return 409, {"error": "isi skill berubah sejak kamu lihat. Buka lagi pratinjaunya sebelum memasang."}
+        with SKILL_LOCK:
+            if name in find_skills() or (HOME / "skills" / name).exists():
+                return 409, {"error": f"skill bernama '{name}' sudah ada, jadi tidak ditimpa"}
+            _skill_write(name, blobs, url)
+    except (ValueError, OSError) as e:
+        return _skill_error(e)
+    audit_log("skill.install", name, actor, source=url)
+    return 200, {"ok": True, "name": name, "info": f"{name} terpasang ({len(blobs)} file)"}
 
 def skill_remove(name):
     d = HOME / "skills" / name
@@ -1559,12 +1656,18 @@ def skill_update(name):
     return 200, {"ok": True, "info": info.split("\n\n")[0].lstrip("• ")}
 
 def skill_command(arg):
-    """/skills · /skills add <github> · /skills update <nama|github> · /skills remove <nama>"""
+    """/skills · /skills cari <kata> · /skills add <github> · /skills update <nama|github> · /skills remove <nama>"""
     sub, _, rest = arg.strip().partition(" ")
     rest = rest.strip()
     try:
         if sub in ("add", "pasang", "install") and rest:
             return skill_install(rest)
+        if sub in ("cari", "search", "find") and rest:
+            code, r = skill_search(rest, 8, 60)
+            if code != 200:
+                return f"⚠️ {r['error']}"
+            return "\n\n".join(f"• {s['name']}{' ✓ terpasang' if s['installed'] else ''}: {_short(s['description'], 120)}\n"
+                               f"  /skills add {s['source']}" for s in r["items"][:20]) or "Tidak ada skill yang cocok. Coba kata lain."
         if sub == "update" and rest:
             src = skill_source(rest)                 # nama skill terpasang; selain itu dianggap alamat GitHub
             return skill_install(src or rest, replace=True, only=rest if src else None)
@@ -1576,7 +1679,7 @@ def skill_command(arg):
         return f"⚠️ {e}"
     sk = find_skills()
     return ("\n".join(f"• {n}: {d[:90]}" for n, (d, _) in sk.items()) or "Belum ada skill.") + (
-        "\n\nPasang dari GitHub: /skills add owner/repo atau link folder skill\n"
+        "\n\nCari (tanpa token AI): /skills cari <kata>\nPasang dari GitHub: /skills add owner/repo atau link folder skill\n"
         "Perbarui: /skills update <nama> · Hapus: /skills remove <nama>")
 
 def t_save_skill(name, description, instructions, scope="global"):
@@ -6365,6 +6468,12 @@ def api_v1(llm, method, path, q, body, actor="api"):
     if head == "skills":
         if rid is None and method == "GET":
             return 200, {"items": skill_list()}
+        if rid == "search" and len(parts) == 2 and method == "GET":
+            return skill_search((q.get("q") or [""])[0], _qi(q, "limit", 30, 1, 100))
+        if rid == "preview" and len(parts) == 2 and method == "GET":
+            return skill_preview((q.get("source") or [""])[0])
+        if rid == "install" and len(parts) == 2 and method == "POST":
+            return skill_add(g("source"), g("digest"), actor)
         if rid and sub == "update" and len(parts) == 3 and method == "POST":
             return skill_update(rid)
     if head == "system" and method == "GET":
@@ -7674,7 +7783,7 @@ def main():
     ap.add_argument("--mcp", nargs="+", metavar="ARG",
                     help="kelola MCP: add <nama> <url> [token] · remove <nama> · off/on <nama> · list")
     ap.add_argument("--skill", nargs="+", metavar="ARG",
-                    help="kelola skill: add <github> · update <nama> · remove <nama> · list")
+                    help="kelola skill: cari <kata> · add <github> · update <nama> · remove <nama> · list")
     ap.add_argument("--reports", nargs="+", metavar="ARG",
                     help="penerima laporan projek: add <nama> [judul] · rotate <nama> · revoke <nama> · "
                          "remove <nama> · show <nama> · list")
