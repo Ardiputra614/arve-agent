@@ -89,6 +89,11 @@ class TestApiV1(unittest.TestCase):
         self.assertEqual(self.r("POST", "/api/v1/skills/riset/update")[0], 409)
         self.assertEqual(self.r("POST", "/api/v1/skills/tidak-ada/update")[0], 404)
         self.assertEqual(self.req("GET", "/api/v1/skills")[0], 401)
+        for m, p in (("GET", "/api/v1/skills/search?q=pdf"), ("GET", "/api/v1/skills/preview?source=o/r"),
+                     ("POST", "/api/v1/skills/install")):
+            self.assertEqual(self.req(m, p, {} if m == "POST" else None)[0], 401, p)
+        self.assertEqual(self.r("GET", "/api/v1/skills/preview?source=bukan-alamat")[0], 424)
+        self.assertEqual(self.r("POST", "/api/v1/skills/install", {"source": "o/r"})[0], 400)
         self.assertEqual(self.req("POST", "/api/v1/skills/riset/update", {})[0], 401)
 
     def test_health_public_rest_needs_auth(self):
