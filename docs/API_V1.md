@@ -139,7 +139,15 @@ Pekerjaan panjang berjalan sebagai tugas latar belakang (`owner` = `background`)
 - Tugas latar belakang memakai `ARVE_MODEL_STRONG` bila diset, selain itu model utama.
 - Batas langkah: pesan chat dan tugas latar belakang melanjutkan sendiri setelah `ARVE_MAX_STEPS` langkah, sampai `ARVE_AUTO_CONTINUE` putaran tambahan (bawaan 2). Setiap putaran mengirim event `info` berisi "↻ Batas … langkah tercapai; lanjut otomatis (putaran n/m)". Teks "ketik 'lanjut'" baru muncul di jawaban setelah semua putaran habis.
 - `ARVE_BACKGROUND=0` mematikan semuanya (perilaku lama: pesan menunggu giliran).
-- Server dimulai ulang: tugas yang belum selesai ditandai gagal.
+- Server dimulai ulang: tugas yang belum selesai ditandai gagal, kecuali tugas yang menunggu jawabanmu.
+
+### Kartu tugas (2.17.0+)
+
+- `GET /conversations/{id}` memuat `tasks`: kartu semua tugas latar belakang percakapan itu. `GET /background` memuat `waiting` (jumlah tugas yang menunggu jawaban atau izin).
+- Isi kartu: `id`, `title`, `state` (`running`, `queued`, `waiting`, `approval`, `done`, `failed`, `cancelled`), `steps` (`[{text, state: done|now|todo}]`), `steps_done`, `steps_total`, `current`, `question` (`{text, options}`), `ask` (permintaan izin, dijawab lewat `POST /chat/{id}/confirm`), dan `summary`.
+- `GET /background/{id}?after=` → kartu + `detail` (instruksi) + `messages` (obrolan tugas: `id`, `role`, `content`, `meta.files`, `ts`).
+- `POST /background/{id}/message` `{"text"}`: jawaban bila tugas menunggu (status `review`), arahan bila berjalan, atau lanjutan bila sudah berakhir.
+- Di percakapan utama, pesan pertanyaan bertanda `meta.ask_task` dan pesan hasil bertanda `meta.task_result`, supaya aplikasi bisa menampilkannya sebagai kartu.
 
 ```
 GET  /background?conversation_id=12   pekerjaan yang belum selesai (pesan chat yang berjalan dulu, lalu tugas latar belakang,
