@@ -224,7 +224,7 @@ Pola: `koneksi:tool` (boleh `github:*`), `shell:<perintah>` (mis. `shell:npm tes
 
 **Batas keras** selalu minta izin, apa pun aturan atau mode izinnya, dan tidak bisa dimatikan: hapus data (repo, branch, file, database, `rm -r`, `git push --force`, `git reset --hard`), uang (bayar, transfer, refund, tagihan, langganan), keamanan akun (password, 2FA, token/secret, SSH key, kolaborator, repo jadi publik), serta `git push`, sudo/systemctl, folder di luar home agent, dan `ARVE_ASK_PATHS`. Kartunya ditandai 🔒 tanpa tombol Selalu izinkan.
 
-**Mode bebas** (tombol ⚡ di chat): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
+**Mode bebas** (menu ⋮ di chat aplikasi 1.0.12+, tombol ⚡ di versi lama, atau di chat web): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
 
 ### Konfigurasi Telegram
 1. Chat **@BotFather**, kirim `/newbot`, lalu ikuti langkahnya dan salin **token** yang diberikan.
@@ -499,8 +499,8 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   arve skill                      # daftar skill
   ```
   Di Telegram: `/skills cari …`, `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
-  Di aplikasi Android (1.0.8+, server 2.14.0+): **Lainnya → Skill → Perbarui**, tanpa terminal.
-  **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Lainnya → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
+  Di aplikasi Android (1.0.8+, server 2.14.0+): **Setelan → Skill → Perbarui**, tanpa terminal.
+  **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Setelan → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
   Batas pencari: hanya repo di katalog (bukan seluruh GitHub), repo publik, dan mencocokkan kata (bukan makna). Melihat dan memasang skill memakai API GitHub, jatahnya 60 permintaan/jam tanpa `GITHUB_TOKEN`. Ada di katalog bukan berarti sudah diperiksa: baca isinya di layar pratinjau sebelum memasang. Tiap skill terpasang menambah satu baris pendek di prompt, jadi pasang yang dipakai saja.
   Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
@@ -604,7 +604,7 @@ Sudah otomatis:
   | "jelaskan…", "cara…", laporan, dan yang meragukan | lengkap | utama |
   | coding, audit, analisa, strategi ("perbaiki bug di halaman bayar") | lengkap | kuat (`ARVE_MODEL_STRONG`) |
 
-  - Isi kedua model di aplikasi (**Lainnya → Settings**, "Model hemat" dan "Model kuat") atau `.env`. Yang kosong memakai model utama. Model kuat biasanya lebih mahal; kosongkan bila tidak perlu.
+  - Isi kedua model di aplikasi (**Setelan → Server dan akun**, "Model hemat" dan "Model kuat") atau `.env`. Yang kosong memakai model utama. Model kuat biasanya lebih mahal; kosongkan bila tidak perlu.
   - "lanjut" setelah pekerjaan berat tetap di model kuat. Riwayat chat di atas ±4.000 token, pertanyaan tepat setelah agent memakai tool, dan pesan bergambar tetap di model utama. Divisi yang modelnya kamu pilih sendiri (`/role <nama> model …`), jadwal, dan tugas latar belakang tidak diubah.
   - Bila model cepat ternyata butuh tool atau gagal, model utama yang menjawab. Model yang gagal diistirahatkan 10 menit.
   - Memori di atas 2.000 huruf (batas yang dikirim ke model) dipadatkan sendiri di belakang layar, paling sering sekali sehari, dengan cadangan `memory.md.bak-<tanggal-jam>`. Tujuan utamanya catatan lama ikut terbaca lagi. `AGENTS.md` tidak disentuh.
