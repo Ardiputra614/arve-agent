@@ -30,7 +30,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET | `/health` | tanpa login: `{"status": "ok"}` |
 | GET | `/system` | memori proses, thread, ukuran database, disk, beban CPU |
 | GET | `/dashboard/summary` | versi, model, jumlah tugas per status, persetujuan menunggu, pemakaian, notifikasi terbaru |
-| GET | `/tasks?status=&owner=&limit=` | daftar tugas, terbaru dulu |
+| GET | `/tasks?status=&owner=&limit=` | daftar tugas, terbaru dulu. Giliran chat biasa tidak ikut (juga tidak dihitung di ringkasan), kecuali yang sedang menunggu izin; `owner=chat` untuk melihat catatannya |
 | POST | `/tasks` | `{"title", "owner", "detail"}` → tugas `pending` |
 | GET | `/tasks/{id}` | tugas + riwayat (`events`) + pemakaian token |
 | GET | `/tasks/{id}/events?after=` | riwayat sejak id tertentu (untuk polling) |
@@ -57,7 +57,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | DELETE | `/usage` | kosongkan riwayat pemakaian token |
 | GET | `/emergency` | `{active, state}` |
 | POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
-| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL` (hanya memperketat; melonggarkan → 403, lewat SSH `arve access mode …`), `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan), `ARVE_AUTO_HEMAT` (`0`/`1`, mode hemat otomatis), `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` (nama model, kosong = model utama) |
+| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL` (hanya memperketat; melonggarkan → 403, lewat SSH `arve access mode …`), `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_HISTORY_TURNS` (batas giliran riwayat obrolan yang dikirim ke AI, bawaan 12, `0` = tanpa batas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan), `ARVE_AUTO_HEMAT` (`0`/`1`, mode hemat otomatis), `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` (nama model, kosong = model utama) |
 | POST | `/memory/compact` | `{"target": "memori"\|"agents"\|"semua"}` → padatkan memori/`AGENTS.md` lewat AI. Hasil `{"items": [{label, result}]}`. File asli dicadangkan (`*.bak-<tanggal-jam>`); hasil yang membuang URL/path/kode/angka ditolak dan file tidak diubah. Dicatat di audit (`memory.compact`) |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
 | DELETE | `/audit` | kosongkan log audit; tersisa satu catatan `audit.cleared` beserta waktunya |
@@ -115,7 +115,7 @@ DELETE /conversations           hapus semua percakapan
 
 Hasil tugas terjadwal dan siklus perusahaan masuk sebagai pesan `assistant` di percakapan berjudul **⏰ Hasil jadwal** (dibuat otomatis, dan dibuat lagi bila dihapus). `meta.files` berisi file yang dikirim atau ditulis tugas itu.
 
-Setiap pesan jadi satu tugas (pemakaian token tercatat pada tugas itu). Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
+Setiap pesan punya catatan giliran (`owner` = `chat`) untuk streaming, batal, dan pemakaian token; `task_id` menunjuk ke situ. Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
 
 Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
 

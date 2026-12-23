@@ -21,7 +21,7 @@ File di langkah 6 adalah **kunci rahasia**: siapa pun yang memegangnya bisa meng
 
 **Dari dashboard:** Setelan → **Notifikasi HP (Firebase)** → pilih kedua file, isi password panel (dan kode autentikator bila aktif) → **Pasang**.
 
-**Dari aplikasi:** Lainnya → Settings → **Notifikasi HP** → **Pasang Firebase** → pilih kedua file, isi password → **Simpan**.
+**Dari aplikasi:** Setelan → Server dan akun → **Notifikasi HP** (aplikasi sampai 1.0.11: Lainnya → Settings) → **Pasang Firebase** → pilih kedua file, isi password → **Simpan**.
 
 **Lewat SSH:**
 
@@ -49,7 +49,7 @@ arve push off        # matikan dan hapus kunci dari server
 
 | Gejala | Periksa |
 |---|---|
-| `Belum ada HP terdaftar` | Buka aplikasi 1.0.11+, pastikan sudah login dan lihat Settings → Notifikasi HP |
+| `Belum ada HP terdaftar` | Buka aplikasi 1.0.11+, pastikan sudah login dan lihat Setelan → Server dan akun → Notifikasi HP |
 | `Google menolak kunci` | Buat kunci baru (langkah 1.6) dan pastikan jam server benar |
 | `FCM menolak (403 …)` | Project settings → Cloud Messaging: **Firebase Cloud Messaging API (V1)** harus aktif |
 | Terkirim tapi tidak muncul | Izin notifikasi aplikasi di pengaturan HP, mode hemat baterai, dan jangan "Paksa berhenti" aplikasinya |

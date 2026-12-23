@@ -224,7 +224,7 @@ Pola: `koneksi:tool` (boleh `github:*`), `shell:<perintah>` (mis. `shell:npm tes
 
 **Batas keras** selalu minta izin, apa pun aturan atau mode izinnya, dan tidak bisa dimatikan: hapus data (repo, branch, file, database, `rm -r`, `git push --force`, `git reset --hard`), uang (bayar, transfer, refund, tagihan, langganan), keamanan akun (password, 2FA, token/secret, SSH key, kolaborator, repo jadi publik), serta `git push`, sudo/systemctl, folder di luar home agent, dan `ARVE_ASK_PATHS`. Kartunya ditandai 🔒 tanpa tombol Selalu izinkan.
 
-**Mode bebas** (tombol ⚡ di chat): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
+**Mode bebas** (menu ⋮ di chat aplikasi 1.0.12+, tombol ⚡ di versi lama, atau di chat web): agent menjalankan semua tindakan "ubah" tanpa bertanya selama 10 menit, 1 jam, atau sampai dimatikan. Selama aktif, chat menampilkan banner dengan tombol untuk mematikannya. Batas keras, "tanya dulu", dan "jangan pernah" tetap berlaku. Berlaku di chat, tugas latar belakang, dan sub-agent yang dijalankan dari chat; tidak berlaku untuk jadwal dan mode perusahaan.
 
 ### Konfigurasi Telegram
 1. Chat **@BotFather**, kirim `/newbot`, lalu ikuti langkahnya dan salin **token** yang diberikan.
@@ -499,8 +499,8 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   arve skill                      # daftar skill
   ```
   Di Telegram: `/skills cari …`, `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
-  Di aplikasi Android (1.0.8+, server 2.14.0+): **Lainnya → Skill → Perbarui**, tanpa terminal.
-  **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Lainnya → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
+  Di aplikasi Android (1.0.8+, server 2.14.0+): **Setelan → Skill → Perbarui**, tanpa terminal.
+  **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Setelan → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
   Batas pencari: hanya repo di katalog (bukan seluruh GitHub), repo publik, dan mencocokkan kata (bukan makna). Melihat dan memasang skill memakai API GitHub, jatahnya 60 permintaan/jam tanpa `GITHUB_TOKEN`. Ada di katalog bukan berarti sudah diperiksa: baca isinya di layar pratinjau sebelum memasang. Tiap skill terpasang menambah satu baris pendek di prompt, jadi pasang yang dipakai saja.
   Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
@@ -604,7 +604,7 @@ Sudah otomatis:
   | "jelaskan…", "cara…", laporan, dan yang meragukan | lengkap | utama |
   | coding, audit, analisa, strategi ("perbaiki bug di halaman bayar") | lengkap | kuat (`ARVE_MODEL_STRONG`) |
 
-  - Isi kedua model di aplikasi (**Lainnya → Settings**, "Model hemat" dan "Model kuat") atau `.env`. Yang kosong memakai model utama. Model kuat biasanya lebih mahal; kosongkan bila tidak perlu.
+  - Isi kedua model di aplikasi (**Setelan → Server dan akun**, "Model hemat" dan "Model kuat") atau `.env`. Yang kosong memakai model utama. Model kuat biasanya lebih mahal; kosongkan bila tidak perlu.
   - "lanjut" setelah pekerjaan berat tetap di model kuat. Riwayat chat di atas ±4.000 token, pertanyaan tepat setelah agent memakai tool, dan pesan bergambar tetap di model utama. Divisi yang modelnya kamu pilih sendiri (`/role <nama> model …`), jadwal, dan tugas latar belakang tidak diubah.
   - Bila model cepat ternyata butuh tool atau gagal, model utama yang menjawab. Model yang gagal diistirahatkan 10 menit.
   - Memori di atas 2.000 huruf (batas yang dikirim ke model) dipadatkan sendiri di belakang layar, paling sering sekali sehari, dengan cadangan `memory.md.bak-<tanggal-jam>`. Tujuan utamanya catatan lama ikut terbaca lagi. `AGENTS.md` tidak disentuh.
@@ -613,6 +613,7 @@ Sudah otomatis:
 - **Padatkan memori dan aturan:** `/padatkan` (atau `/padatkan memori`, `/padatkan agents`) meminta AI menulis ulang memori dan `AGENTS.md` lebih ringkas. Hasil ditolak dan file tidak diubah bila ada URL, path, kode, nama env, email, atau angka yang hilang. File asli disimpan sebagai `<nama>.bak-<tanggal-jam>`. API: `POST /api/v1/memory/compact` dengan `{"target": "memori"|"agents"|"semua"}`.
 - **Lihat rinciannya sendiri:** `/usage` (Telegram/terminal) dan `GET /api/v1/usage/summary` (`new_chat_prompt`) menampilkan perkiraan token chat baru per bagian: instruksi dasar, daftar skill, memori, `AGENTS.md`, koneksi, status izin, dan definisi tool. Bagian terbesar biasanya memori atau `AGENTS.md`; rapikan di sana bila angkanya besar.
 - Hasil tool dari giliran lama dipangkas, dan pesan chat lama yang panjang (di luar 6 pesan terakhir) dipotong ke 1.500 huruf.
+- **Riwayat obrolan dibatasi:** di aplikasi, dashboard, dan Telegram, hanya pesan terbaru dari percakapan itu yang dikirim ke AI. Begitu lewat 12 giliran, riwayat dipotong tinggal 8 giliran terakhir (dipotong sekaligus supaya cache prompt tetap kena). Tiap percakapan punya riwayat sendiri, dan semua pesan tetap tersimpan serta bisa dibaca di riwayat. Agent tidak lagi membaca isi giliran yang sudah dipotong, jadi fakta yang harus diingat terus sebaiknya disimpan ke memori. Ubah lewat `ARVE_HISTORY_TURNS` (`0` = tanpa batas).
 - File besar dibaca per 400 baris.
 - Prompt caching aktif.
 - Chat selagi agent bekerja (aplikasi, dashboard, dan Telegram): semua pekerjaan berjalan di latar belakang, dan pesan yang datang saat agent sibuk dijawab chat samping yang hanya membaca ringkasan status tugas. Satu balasan chat samping sekitar 450 token masuk, sedangkan giliran chat penuh sekitar 1.600. Detail di bawah.
@@ -620,6 +621,7 @@ Sudah otomatis:
 ### Ngobrol selagi tugas berjalan
 
 Semua pekerjaan agent berjalan di latar belakang, jadi chat tidak pernah terkunci, di aplikasi, dashboard web, maupun Telegram:
+- **Daftar Tugas hanya untuk pekerjaan:** obrolan biasa dan pertanyaan dijawab di chat saja. Yang masuk Tugas: pekerjaan latar belakang, tugas yang kamu atau divisi buat, dan apa pun yang menunggu izinmu.
 - Setiap pesan langsung dikerjakan, dan kamu boleh mengirim pesan berikutnya kapan saja tanpa menunggu jawaban sebelumnya. Pekerjaan yang sedang jalan (pesan chat maupun tugas latar belakang) tampil di atas kolom chat dengan tombol **Arahkan** dan **Hentikan**.
 - Minta pekerjaan panjang (riset, coding beberapa file, laporan), dan agent menjalankannya sebagai **tugas latar belakang** lalu langsung menjawab. Hasilnya masuk ke chat yang sama saat selesai.
 - **Kartu tugas** (aplikasi 1.0.10+, server 2.17.0+): tiap tugas latar belakang tampil sebagai kartu di chat dengan status dan progres langkah. Bila tugas butuh keputusanmu, kartunya menampilkan pilihan jawaban (atau **Tolak**/**Izinkan**), dan **Buka obrolan tugas** membuka percakapan khusus tugas itu. Di dashboard dan Telegram, jawab saja dengan membalas di chat. Mode CEO belum membuat kartu tugas.

@@ -211,3 +211,53 @@ class TestRoleTools(unittest.TestCase):
             self.assertIn("write_file", excl)
         finally:
             f.write_text(old)
+
+
+class TestHistoryLimit(unittest.TestCase):
+    def _chat(self, turns):
+        h = [{"role": "system", "content": ""}]
+        for i in range(turns):
+            h += [{"role": "user", "content": f"tanya {i}"},
+                  {"role": "assistant", "content": "", "tool_calls": [{"id": f"c{i}", "function": {"name": "x", "arguments": "{}"}}]},
+                  {"role": "tool", "tool_call_id": f"c{i}", "content": "hasil"},
+                  {"role": "assistant", "content": f"jawab {i}"}]
+        return h
+
+    def test_short_chat_untouched(self):
+        with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": ""}):
+            h = self._chat(11)
+            A.limit_history(h)
+            self.assertEqual(h, self._chat(11))
+
+    def test_long_chat_cut_in_chunks_at_user_message(self):
+        with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": ""}):
+            h = self._chat(30)
+            A.limit_history(h)
+        self.assertEqual(h[0]["role"], "system")
+        self.assertEqual(h[1], {"role": "user", "content": "tanya 22"})      # tinggal 8 giliran
+        self.assertEqual(h[1:], self._chat(30)[-32:])                        # pasangan tool_call utuh
+
+    def test_env_overrides_and_zero_disables(self):
+        with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": "3"}):
+            h = self._chat(5)
+            A.limit_history(h)
+            self.assertEqual([m["content"] for m in h if m["role"] == "user"], ["tanya 3", "tanya 4"])
+        with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": "0"}):
+            h = self._chat(40)
+            A.limit_history(h)
+            self.assertEqual(len(h), 161)
+
+
+class TestChatTurnsNotTasks(unittest.TestCase):
+    def test_old_chat_records_leave_task_list(self):
+        path = A.db_path()
+        old_chat = A.DB.task_add(path, "halo bro", "agent", "completed", "", "token:1", "")
+        board = A.DB.task_add(path, "riset pasar", "ceo", "pending", "", "pemilik", "")
+        A.DB.tasks_mark_chat(path, A.CHAT_OWNER)
+        ids = [t["id"] for t in A._board()]
+        self.assertNotIn(old_chat, ids)
+        self.assertIn(board, ids)
+        A.DB.task_update(path, old_chat, "", status="approval_required", force=True)
+        self.assertIn(old_chat, [t["id"] for t in A._board()])        # menunggu izin tetap tampil
+        A.DB.task_delete(path, old_chat)
+        A.DB.task_delete(path, board)

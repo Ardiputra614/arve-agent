@@ -58,6 +58,22 @@ class TestApiV1(unittest.TestCase):
     def r(self, method, path, body=None):
         return self.req(method, path, body, self.tok)
 
+    def test_plain_chat_is_not_a_task(self):
+        code, c = self.r("POST", "/api/v1/chat", {"text": "halo bro"})
+        self.assertEqual(code, 202, c)
+        for _ in range(100):      # penyedia AI sengaja mati: giliran berakhir gagal, tetap bukan "tugas"
+            t = self.r("GET", f"/api/v1/tasks/{c['task_id']}")[1]
+            if t["status"] in A.DB.FINAL:
+                break
+            time.sleep(0.1)
+        self.assertEqual(t["owner"], "chat")
+        listed = [x["id"] for x in self.r("GET", "/api/v1/tasks?limit=500")[1]["items"]]
+        self.assertNotIn(c["task_id"], listed)
+        raw = [x["id"] for x in self.r("GET", "/api/v1/tasks?owner=chat")[1]["items"]]
+        self.assertIn(c["task_id"], raw)
+        summary = self.r("GET", "/api/v1/dashboard/summary")[1]["tasks"]
+        self.assertEqual(sum(summary["by_status"].values()), len(listed))
+
     def test_rules_and_free_mode(self):
         code, r = self.r("POST", "/api/v1/rules", {"action": "allow", "pattern": "github__create_branch"})
         self.assertEqual((code, r["pattern"], r["warning"]), (201, "github:create_branch", None))

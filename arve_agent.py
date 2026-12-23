@@ -4053,6 +4053,25 @@ def compact_history(messages):
             m["content"] = c[:HIST_MSG_MAX] + "\n…[dipangkas dari giliran lama]"
         m["_h"] = True
 
+HIST_TURNS = 12        # batas bawaan giliran pengguna yang ikut dikirim (ARVE_HISTORY_TURNS; 0 = tanpa batas)
+
+def limit_history(messages):
+    """Hemat token: satu obrolan panjang tidak dikirim utuh ke AI. Bila giliran pengguna melewati batas,
+    buang yang lama sampai tersisa 2/3 batas. Dipotong sekaligus (bukan satu-satu) supaya awal riwayat
+    tetap sama beberapa giliran dan cache prompt penyedia kena. Potongan selalu mulai di pesan pengguna,
+    jadi pasangan tool_call tetap utuh. Panggil SEBELUM mencatat posisi 'mark' untuk rollback."""
+    try:
+        most = int(os.environ.get("ARVE_HISTORY_TURNS", "").strip() or HIST_TURNS)
+    except ValueError:
+        most = HIST_TURNS
+    if most <= 0:
+        return
+    users = [i for i, m in enumerate(messages) if i and m.get("role") == "user"]
+    if len(users) < most:                   # giliran baru belum dicatat, jadi total nanti paling banyak 'most'
+        return
+    keep = max(1, most * 2 // 3)
+    del messages[1:users[-keep]]
+
 def trim_context(messages):
     """Pangkas hasil tool lama kalau konteks kepanjangan (pasangan tool_call tetap utuh)."""
     size = sum(len(json.dumps(m)) for m in messages)
@@ -4521,18 +4540,25 @@ def co_unfilled():
     return [f.stem for f in files if f.exists() and PLACEHOLDER in f.read_text()]
 
 # ---- papan tugas
+CHAT_OWNER = "chat"    # catatan giliran chat (untuk stream, batal, pemakaian): bukan tugas
+
+def task_listed(t):
+    """Masuk daftar Tugas? Obrolan biasa tidak, kecuali sedang menunggu izin pemilik."""
+    return t["owner"] != CHAT_OWNER or t["status"] == DB.APPROVAL_REQUIRED
+
 def _board():
-    return DB.tasks(db_path())
+    return [t for t in DB.tasks(db_path()) if task_listed(t)]
 
 def _same_title(a, b):
     norm = lambda x: re.sub(r"\W+", " ", str(x or "").lower()).strip()
     return norm(a) == norm(b)
 
 def t_task_add(title, owner, detail=""):
-    # Jangan dobel: permintaan chat yang sedang dikerjakan sudah tercatat sebagai tugas, dan tugas terbuka dengan
-    # judul yang sama untuk pemilik yang sama dipakai ulang (model sering mencatat ulang permintaan yang sama).
+    # Jangan dobel: tugas latar belakang yang sedang dikerjakan sudah tercatat, dan tugas terbuka dengan judul yang
+    # sama untuk pemilik yang sama dipakai ulang (model sering mencatat ulang permintaan yang sama). Giliran chat
+    # tidak dihitung: ia tidak tampil di daftar Tugas, jadi pekerjaan yang perlu dipantau harus dicatat sendiri.
     for t in DB.tasks(db_path()):
-        if t["status"] in DB.FINAL or not _same_title(t["title"], title):
+        if t["owner"] == CHAT_OWNER or t["status"] in DB.FINAL or not _same_title(t["title"], title):
             continue
         if t["id"] == CURRENT_TASK or t["owner"] == owner:
             return f"OK: tugas ini sudah tercatat sebagai T{t['id']} (tidak dibuat dobel)."
@@ -5396,6 +5422,7 @@ def run_telegram(llm):
                     else:
                         UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
                         ceo_msgs = sessions.setdefault(("ceo", chat), [{"role": "system", "content": ""}])
+                        limit_history(ceo_msgs)
                         mark = len(ceo_msgs)
                         try:
                             run_ceo(llm, arg, UI, ceo_msgs)
@@ -5423,6 +5450,7 @@ def run_telegram(llm):
                     UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
                     tg_busy(chat, text)
                     ceo_msgs = sessions.setdefault(("ceo", chat), [{"role": "system", "content": ""}])
+                    limit_history(ceo_msgs)
                     mark = len(ceo_msgs)
                     try:
                         run_ceo(llm, text, UI, ceo_msgs)
@@ -5435,6 +5463,7 @@ def run_telegram(llm):
                 else:
                     UI, CURRENT_CHAT = TelegramUI(bot, chat, allowed), chat
                     tg_busy(chat, text)
+                    limit_history(messages)
                     mark = len(messages)
                     try:
                         turn(llm, messages, text, images=images)
@@ -5772,6 +5801,7 @@ def chat_recover():
         files_cleanup()
     except Exception as e:
         print(dim(f"  pembersihan lampiran gagal: {e}"), file=sys.stderr)
+    DB.tasks_mark_chat(path, CHAT_OWNER)      # catatan chat versi lama keluar dari daftar Tugas
     for t in DB.tasks(path):
         if (t.get("conversation_id") and t["status"] not in DB.FINAL and t["id"] not in TaskStream.LIVE
                 and not (t["owner"] == BG_OWNER and t["status"] == DB.REVIEW)):     # menunggu jawaban: dibiarkan
@@ -5861,6 +5891,7 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
         if mode == "ceo":
             h = _conv_history(cid)
             h.extend(CONV_SIDE.pop(cid, []))     # tanya-jawab chat samping selagi CEO sibuk ikut jadi konteks
+            limit_history(h)
             run_ceo(llm, prompt, ui, h)
             for _ in range(3):    # arahan yang datang saat langkah terakhir tetap dibaca, tidak hilang
                 if DB.task_get(path, tid)["status"] == DB.CANCELLED or not TASK_NOTES.get(tid):
@@ -5869,6 +5900,7 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
         else:
             h = _conv_history(cid)
             h.extend(CONV_SIDE.pop(cid, []))     # tanya-jawab chat samping selagi agent sibuk ikut jadi konteks
+            limit_history(h)
             mark = len(h)
             images = []
             for f in files:
@@ -5944,8 +5976,7 @@ def chat_start(llm, text, cid=None, mode="agent", actor="api", files=None):
         if not c:
             return 404, {"error": "percakapan tidak ada"}
         mode = c["mode"]
-    tid = DB.task_add(path, text.splitlines()[0][:120], "ceo" if mode == "ceo" else "agent", DB.PENDING,
-                      text[:4000], actor, _now_label())
+    tid = DB.task_add(path, text.splitlines()[0][:120], CHAT_OWNER, DB.PENDING, text[:4000], actor, _now_label())
     DB.task_link(path, tid, cid)
     for f in found:
         DB.file_set(path, f["id"], conversation_id=cid, task_id=tid)
@@ -6600,7 +6631,7 @@ ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
 ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
             "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
-            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_MAX_STEPS", "ARVE_AUTO_CONTINUE", "ARVE_AUTO_HEMAT", "ARVE_CONCISE", "ARVE_LIGHT_CHAT", "ARVE_LLM_STREAM", "ARVE_LLM_RETRIES", "ARVE_LLM_TIMEOUT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
+            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_MAX_STEPS", "ARVE_AUTO_CONTINUE", "ARVE_HISTORY_TURNS", "ARVE_AUTO_HEMAT", "ARVE_CONCISE", "ARVE_LIGHT_CHAT", "ARVE_LLM_STREAM", "ARVE_LLM_RETRIES", "ARVE_LLM_TIMEOUT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
             "ARVEPOS_REPORT_URL", "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_URL", "ARVEMART_REPORT_TOKEN"]
 
 def env_read():
@@ -6652,7 +6683,8 @@ def _tail(f, n=6000):
 V1_SETTINGS = {"ARVE_DAILY_TOKENS": r"\d{0,12}", "ARVE_MONTHLY_TOKENS": r"\d{0,13}",
                "ARVE_MODEL_ECONOMICAL": MODEL_RE, "ARVE_MODEL_STRONG": MODEL_RE,
                "ARVE_APPROVAL": r"manual|auto|coding|smart|all", "ARVE_APPROVAL_TTL_HOURS": r"\d{1,4}",
-               "ARVE_CONCISE": r"[01]", "ARVE_LIGHT_CHAT": r"[01]", "ARVE_AUTO_HEMAT": r"[01]"}
+               "ARVE_CONCISE": r"[01]", "ARVE_LIGHT_CHAT": r"[01]", "ARVE_AUTO_HEMAT": r"[01]",
+               "ARVE_HISTORY_TURNS": r"\d{0,3}"}
 
 def _v1_task(t, events=False):
     out = {k: t[k] for k in ("id", "title", "owner", "status", "detail", "notes", "result", "created_ts", "updated_ts",
@@ -6882,7 +6914,9 @@ def api_v1(llm, method, path, q, body, actor="api"):
     if head == "me" and method == "GET":
         return 200, {"name": "pemilik", "role": "owner", "auth": actor.split(":")[0]}
     if head == "dashboard" and rid == "summary" and method == "GET":
-        counts = DB.task_counts(db_path())
+        counts = {}
+        for t in _board():
+            counts[t["status"]] = counts.get(t["status"], 0) + 1
         return 200, {"version": VERSION, "model": llm.label, "provider": llm.provider, "uptime": int(time.time() - STARTED),
                      "busy": bool(PANEL.get("busy")), "company": company_on(), "approval_mode": approval_mode(),
                      "free_mode": RULES.free_get(HOME),
@@ -6896,7 +6930,8 @@ def api_v1(llm, method, path, q, body, actor="api"):
         if rid is None and method == "GET":
             st = DB.norm_status((q.get("status") or [""])[0])
             owner = (q.get("owner") or [""])[0]
-            rows = [t for t in _board()[::-1] if (not st or t["status"] == st) and (not owner or t["owner"] == owner)]
+            pool = DB.tasks(db_path()) if owner == CHAT_OWNER else _board()      # ?owner=chat: catatan giliran chat
+            rows = [t for t in pool[::-1] if (not st or t["status"] == st) and (not owner or t["owner"] == owner)]
             return 200, {"items": [_v1_task(t) for t in rows[:_qi(q, "limit", 100)]], "total": len(rows)}
         if rid is None and method == "POST":
             title = (g("title") or "").strip()
