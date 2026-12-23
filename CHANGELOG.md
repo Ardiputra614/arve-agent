@@ -2,6 +2,15 @@
 
 ## Belum dirilis
 
+## 2.19.0
+
+**Notifikasi HP lewat Firebase**
+- Hasil tugas terjadwal, laporan perusahaan, permintaan persetujuan, dan tugas latar belakang yang selesai, gagal, atau menunggu jawaban dikirim ke HP, walau aplikasi ditutup. Teksnya umum, tanpa isi hasil, judul tugas, atau nama alat. Butuh aplikasi 1.0.11.
+- Pasang dari dashboard (Setelan), aplikasi (Settings), atau `arve push setup KUNCI.json google-services.json`. Tidak perlu restart atau membangun ulang APK. Langkah membuat project Firebase: [docs/NOTIFIKASI_HP.md](docs/NOTIFIKASI_HP.md).
+- Dari dashboard dan aplikasi, password panel (dan kode autentikator) diminta lagi. Kunci disimpan di `~/.arve/push` (600) dan tidak pernah bisa dibaca kembali lewat API atau oleh agent.
+- HP berhenti menerima notifikasi saat sesinya dicabut, keluar, atau kedaluwarsa.
+- Tanpa dependency Python baru; hanya perintah `openssl` (dipasang oleh `arve update` bila belum ada).
+
 ## 2.18.0
 
 **Keamanan panel dan API**

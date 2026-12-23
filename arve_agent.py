@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.18.0"
+VERSION = "2.19.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -37,6 +37,7 @@ from arve import cards as CARDS  # noqa: E402
 from arve import files as FILES  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
 from arve import panel_auth as PAUTH  # noqa: E402
+from arve import push as PUSH  # noqa: E402
 from arve import rules as RULES  # noqa: E402
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -3042,10 +3043,20 @@ def run_job(llm, job, deliver):
     with (HOME / "logs" / f"job-{job['id']}.log").open("a") as f:   # catatan: waktu, izin, tool, hasil/error
         f.write(f"\n=== {_fmt(t0)} · izin={sorted(perms)} · tools={ui.steps} · antre={ui.created} ===\n{report}\n")
     auto_post(f"{head}\n\n{report}{approvals_block(ui.created)}", ui.attachments())
+    failed = report.startswith("⚠️ Gagal")
     report += pend
     deliver(job.get("chat"), f"{head}\n\n{report}")
+    push_notify(f"Tugas terjadwal #{job['id']} {'gagal' if failed else 'selesai'}. Buka untuk melihatnya.", "job", job["id"])
 
 NOTIFY_APPROVAL = lambda aid: print(yellow(f"  ⏸ persetujuan #{aid} menunggu — /approvals"))
+
+def push_notify(body, kind, ref=""):
+    """Notifikasi ke HP bila Firebase sudah dipasang. Teksnya umum: tanpa isi hasil, judul tugas, atau nama alat,
+    karena muncul di layar kunci dan lewat server Google."""
+    try:
+        PUSH.notify(HOME, db_path(), "ARVE Agent", body, {"kind": kind, "id": ref})
+    except Exception as e:
+        print(dim(f"  notifikasi HP gagal: {type(e).__name__}"), file=sys.stderr)
 
 BUDGET_WARNED = {"day": None}
 
@@ -4574,6 +4585,7 @@ def approval_create(role, tool, raw_args, why):
     aid = DB.approval_add(db_path(), role=role, tool=tool, args=args, cwd=str(ROOT), why=why, preview=preview[:1500],
                           status="pending", created=_fmt(time.time()), ts=time.time())
     NOTICES.append({"t": _fmt(time.time()), "text": f"⏸ Persetujuan #{aid} menunggu: {role} → {tool}"})
+    push_notify(f"Ada aksi yang menunggu persetujuanmu (#{aid}).", "approval", aid)
     return aid
 
 def security_event(text):
@@ -4804,6 +4816,7 @@ def company_cycle(llm, deliver, notify_approval, instruction=None):
     head = f"🏢 Laporan perusahaan · {_fmt(time.time())} · {tok}"
     auto_post(f"{head}\n\n{report}{approvals_block(ui.created)}", ui.attachments())
     deliver(None, f"{head}\n\n{report}{extra}")
+    push_notify("Laporan perusahaan sudah siap. Buka untuk melihatnya.", "company")
 
 def company_status():
     co_init()
@@ -5710,6 +5723,7 @@ class ApiUI:
                                    created=_fmt(time.time()), ts=time.time())
         CHAT_CONFIRM[c["id"]] = c          # baru didaftarkan setelah lengkap: kartu di bar tidak pernah setengah jadi
         self.s.emit("approval.required", id=c["id"], what=what[:1000], approval_id=c["aid"], **ask_fields(c))
+        push_notify(f"Ada aksi yang menunggu persetujuanmu (#{c['aid']}).", "approval", c["aid"])
         try:
             answered = c["ev"].wait(approval_timeout())
         finally:
@@ -6197,6 +6211,8 @@ def bg_run(tid):
             stream.emit("task.completed", text=answer, conversation_id=cid, files=ui.files, background=True)
             panel_deliver(None, f"❓ Tugas #{tid} menunggu jawabanmu: {q['text'][:200]}" if q
                           else f"✅ Tugas latar belakang #{tid} selesai: {t['title'][:80]}")
+            push_notify(f"Tugas latar belakang #{tid} menunggu jawabanmu." if q
+                        else f"Tugas latar belakang #{tid} selesai.", "task", tid)
         except Exception as e:
             cancelled = DB.task_get(path, tid)["status"] == DB.CANCELLED
             err = (emergency_text() if isinstance(e, EmergencyStopped) else "Dibatalkan." if cancelled
@@ -6208,6 +6224,7 @@ def bg_run(tid):
                        task_id=tid, error=True, background=True, task_result=tid)
             if not cancelled:
                 DB.task_update(path, tid, _now_label(), status=DB.FAILED, actor="agent", result=err[:2000], force=True)
+                push_notify(f"Tugas latar belakang #{tid} gagal. Buka untuk melihatnya.", "task", tid)
             stream.emit("task.failed", error=err[:2000], conversation_id=cid, cancelled=cancelled, background=True)
         finally:
             ENABLED_MCP.clear(); ENABLED_MCP.update(saved_tools[0])
@@ -6842,6 +6859,24 @@ def api_v1(llm, method, path, q, body, actor="api"):
             return skill_add(g("source"), g("digest"), actor)
         if rid and sub == "update" and len(parts) == 3 and method == "POST":
             return skill_update(rid)
+    if head == "push":
+        if rid == "config" and method == "GET":
+            return 200, PUSH.status(HOME, db_path())
+        if rid == "devices" and method == "POST":
+            if not actor.startswith("token:"):
+                return 400, {"error": "perangkat hanya bisa didaftarkan dari aplikasi"}
+            if not PUSH.load(HOME):
+                return 409, {"error": "Firebase belum dipasang"}
+            try:
+                PUSH.register(db_path(), g("token"), int(actor.split(":")[1]), g("name") or "aplikasi")
+            except PUSH.PushError as e:
+                return 400, {"error": str(e)}
+            return 200, {"ok": True}
+        if rid == "test" and method == "POST":
+            r = PUSH.send(HOME, db_path(), "ARVE Agent", "Notifikasi uji: HP ini sudah tersambung.", {"kind": "test"})
+            if not r["sent"]:
+                return 409, {"error": r["error"] or "Tidak terkirim"}
+            return 200, r
     if head == "system" and method == "GET":
         return 200, system_info(llm)
     if head == "me" and method == "GET":
@@ -7747,6 +7782,34 @@ def start_panel(llm):
                                   extra={"Retry-After": str(e.retry_after)} if e.retry_after else None)
             activity(f"📥 laporan masuk #{r['id']}")
             return self._send(202, r)
+        def _push_setup(self, method, body, actor, ip):
+            """Pasang atau lepas Firebase. Login saja tidak cukup: password (dan kode autentikator bila aktif)
+            diminta lagi, dan kuncinya hanya bisa ditulis, tidak pernah bisa dibaca."""
+            if self.headers.get("X-Forwarded-Proto", "").lower() == "http":
+                return self._send(403, {"error": "Kunci tidak boleh dikirim lewat HTTP. Buka lewat HTTPS, atau pakai "
+                                                 "'arve push setup' di server."})
+            if self._too_many(ip):
+                return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
+            no = self._login(body, ip)
+            if no:
+                audit_log("push.setup_denied", ip, actor)
+                # 403, bukan 401: aplikasi dan dashboard menganggap 401 sebagai sesi berakhir lalu keluar
+                return self._send(403 if no[0] == 401 else no[0], no[1])
+            try:
+                if method == "DELETE":
+                    PUSH.remove(HOME, db_path())
+                    audit_log("push.removed", "", actor)
+                    security_event("Notifikasi HP (Firebase) dimatikan dan kuncinya dihapus.")
+                    return self._send(200, {"ok": True, **PUSH.status(HOME, db_path())})
+                project, warning = PUSH.setup(HOME, db_path(), str(body.get("service_account") or ""),
+                                              str(body.get("google_services") or ""))
+            except PUSH.PushError as e:
+                return self._send(400, {"error": str(e)})
+            except OSError as e:
+                return self._send(500, {"error": f"gagal menyimpan: {type(e).__name__}"})
+            audit_log("push.setup", project, actor)
+            security_event(f"Notifikasi HP dipasang untuk project Firebase {project}.")
+            return self._send(200, {"ok": True, "warning": warning, **PUSH.status(HOME, db_path())})
         def _v1(self, method):
             u = urlparse(self.path)
             ip = self._ip()
@@ -7809,8 +7872,11 @@ def start_panel(llm):
                 if not tok:
                     return self._send(400, {"error": "refresh hanya untuk token"})
                 new, exp = DB.token_create(db_path(), row["label"])
+                PUSH.rebind(db_path(), row["id"], DB.token_check(db_path(), new)["id"])
                 DB.token_revoke(db_path(), tok)
                 return self._send(200, {"token": new, "token_type": "Bearer", "expires_ts": exp})
+            if u.path == "/api/v1/push/setup" and method in ("POST", "DELETE"):
+                return self._push_setup(method, body, actor, ip)
             m = re.fullmatch(r"/api/v1/chat/stream/(\d+)", u.path)
             if m and method == "GET":
                 after = self.headers.get("Last-Event-ID") or (parse_qs(u.query).get("after") or ["0"])[0]
@@ -7961,6 +8027,45 @@ def panel_password_cli():
         sys.exit(red("Password tidak sama. Tidak ada yang diubah."))
     env_write("ARVE_PANEL_PASSWORD", hash_password(p1))
     print(green("✓ Password panel diganti.") + " Berlaku setelah restart; semua perangkat harus login lagi.")
+
+def push_cli(args):
+    """arve push status | setup KUNCI.json google-services.json | test | off"""
+    cmd, rest = (args[0], args[1:]) if args else ("status", [])
+    try:
+        if cmd == "setup" and rest:
+            if rest == ["-"]:
+                text = sys.stdin.read(3 * PUSH.MAX_JSON)
+            elif len(rest) == 2:
+                text = "\n".join(pathlib.Path(x).expanduser().read_text() for x in rest)
+            else:
+                sys.exit(red("Pakai: arve push setup KUNCI-SERVICE-ACCOUNT.json google-services.json"))
+            project, warning = PUSH.setup(HOME, db_path(), *PUSH.split_documents(text))
+            print(green(f"✓ Firebase dipasang untuk project {project}."))
+            if warning:
+                print(yellow("  " + warning))
+            print("Buka aplikasi ARVE Agent sekali dan izinkan notifikasi, lalu: arve push test\n"
+                  "Hapus file kunci yang kamu unduh ke server ini setelah selesai.")
+        elif cmd == "status":
+            st = PUSH.status(HOME, db_path())
+            print(f"Notifikasi HP: aktif, project {st['project_id']}, {st['devices']} HP terdaftar" if st["enabled"]
+                  else "Notifikasi HP: mati (pasang: arve push setup KUNCI.json google-services.json)")
+            if not st["openssl"]:
+                print(yellow("openssl belum terpasang: sudo apt install openssl"))
+        elif cmd == "test":
+            r = PUSH.send(HOME, db_path(), "ARVE Agent", "Notifikasi uji: HP ini sudah tersambung.", {"kind": "test"})
+            if not r["sent"]:
+                sys.exit(red(f"Tidak terkirim: {r['error']}"))
+            print(green(f"✓ terkirim ke {r['sent']} HP") + (f", {r['failed']} gagal ({r['error']})" if r["failed"] else ""))
+        elif cmd == "off":
+            PUSH.remove(HOME, db_path())
+            audit_log("push.removed", "", "terminal")
+            print(green("✓ Notifikasi HP dimatikan dan kuncinya dihapus dari server."))
+        else:
+            sys.exit(red("Pakai: arve push status | setup KUNCI.json google-services.json | test | off"))
+    except PUSH.PushError as e:
+        sys.exit(red(str(e)))
+    except (OSError, UnicodeDecodeError) as e:
+        sys.exit(red(f"File tidak bisa dibaca: {e}"))
 
 def panel_2fa_cli(mode):
     """arve 2fa on|off|status. Rahasianya hanya ditampilkan di terminal server ini, tidak pernah lewat web."""
@@ -8414,6 +8519,7 @@ def main():
                     help="ganti password panel (disimpan sebagai hash); semua perangkat harus login lagi")
     ap.add_argument("--panel-2fa", nargs="?", const="status", choices=("on", "off", "status"),
                     help="kode autentikator untuk login panel dan aplikasi")
+    ap.add_argument("--push", nargs="*", metavar="ARG", help="notifikasi HP lewat Firebase: status|setup|test|off")
     ap.add_argument("--version", action="version", version=f"ARVE AGENT {VERSION}")
     protect_process()
     load_env()
@@ -8447,6 +8553,8 @@ def main():
         return panel_password_cli()
     if a.panel_2fa:
         return panel_2fa_cli(a.panel_2fa)
+    if a.push is not None:
+        return push_cli(a.push)
     if a.install_service:
         extra = [x for x in (f"-p {a.provider}" if a.provider else "", f"-m {a.model}" if a.model else "") if x]
         install_service(extra)

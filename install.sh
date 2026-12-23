@@ -264,6 +264,7 @@ butuh() {   # butuh "CEK" PAKET "KETERANGAN" : pasang PAKET bila perintah CEK ga
     warn "$3 belum ada. Pasang manual: sudo apt install $2"
   fi
 }
+butuh "command -v openssl" openssl "openssl (tanda tangan notifikasi HP)"
 butuh "command -v rsvg-convert" librsvg2-bin "rsvg-convert (desain SVG → PNG)"
 butuh "command -v fc-match" fontconfig "fontconfig (ukur teks poster)"
 butuh "fc-list : family | grep -qi '^inter'" fonts-inter "font Inter (poster)"
@@ -434,6 +435,14 @@ HELP
   panel-password)
     run_agent python3 "\$APP_DIR/arve_agent.py" --panel-password || exit 1
     set -- restart;;
+  push)
+    # file kunci sering diunduh ke folder root: dibaca di sini lalu dialirkan ke user agent, tidak disalin
+    if [ "\${2:-}" = setup ] && [ \$# -eq 4 ]; then
+      { [ -r "\$3" ] && [ -r "\$4" ]; } || { echo "file tidak bisa dibaca: \$3 / \$4"; exit 1; }
+      { cat -- "\$3"; echo; cat -- "\$4"; } | run_agent python3 "\$APP_DIR/arve_agent.py" --push setup -
+      exit \$?
+    fi
+    shift; set -- --push "\$@";;
   2fa)
     case "\${2:-status}" in
       on|off) run_agent python3 "\$APP_DIR/arve_agent.py" --panel-2fa "\$2" || exit 1; set -- restart;;
@@ -472,6 +481,7 @@ ARVE AGENT — perintah
   arve restore FILE     pulihkan dari backup
   arve panel-password   ganti password panel (min. 16 karakter), lalu restart; semua perangkat login ulang
   arve 2fa on|off       kode autentikator untuk login panel dan aplikasi · arve 2fa = lihat status
+  arve push setup KUNCI.json google-services.json   notifikasi HP lewat Firebase · test · off · arve push = status
   arve hash-password    buat hash password panel untuk .env (tanpa menyimpannya)
   arve version          versi terpasang
 Di dalam chat / Telegram: /help, /models, /approvals, /jobs, /skills, /mcp

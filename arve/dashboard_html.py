@@ -444,7 +444,7 @@ async audit(){const a=await api("/audit?limit=500");
   $("#content").innerHTML='<div class="card" id="lt"></div>';
   table($("#lt"),a.items,[["ts","Waktu",r=>fmt(r.ts)],["actor","Oleh"],["action","Aksi"],["target","Target"],["detail","Detail",r=>esc(JSON.stringify(r.detail)).slice(0,200)]],
    {filters:[["action","Aksi",[...new Set(a.items.map(x=>x.action))]]],per:25})},
-async settings(){const [s,t,e,p,sec]=await Promise.all([api("/settings"),api("/auth/tokens"),papi("/env"),papi("/status"),api("/auth/security")]);
+async settings(){const [s,t,e,p,sec,pu]=await Promise.all([api("/settings"),api("/auth/tokens"),papi("/env"),papi("/status"),api("/auth/security"),api("/push/config")]);
   $("#content").innerHTML=`<div class="grid">
   <div class="card"><h3>Izin tulis file</h3><p class="hint">Selama 10 menit agent boleh menulis file tanpa bertanya. Shell tetap ditanya.</p><button class="btn ${p.grant?"bad":"pri"}" id="gr">${p.grant?"Cabut izin (aktif)":"Beri izin 10 menit"}</button></div>
   <div class="card"><h3>Mode perusahaan</h3><p class="hint">CEO + divisi. Mengubah ARVE_COMPANY lalu restart.</p><button class="btn" id="cm">${p.company?"Matikan mode perusahaan":"Nyalakan mode perusahaan"}</button></div>
@@ -452,6 +452,13 @@ async settings(){const [s,t,e,p,sec]=await Promise.all([api("/settings"),api("/a
   <div class="card"><h3>Keamanan login</h3><p class="hint">Diatur lewat SSH di server, supaya login panel saja tidak cukup untuk mengubahnya.</p>
   <p style="margin:0 0 6px"><span class="dot ${sec.two_factor?"":"bad"}" style="display:inline-block"></span> Kode autentikator ${sec.two_factor?"aktif":"mati. Nyalakan: <code>arve 2fa on</code>"}</p>
   <p style="margin:0"><span class="dot ${sec.password_short?"bad":""}" style="display:inline-block"></span> ${sec.password_short?"Password kurang dari 16 karakter. Ganti: <code>arve panel-password</code>":"Password disimpan sebagai hash. Ganti: <code>arve panel-password</code>"}</p></div>
+  <form id="pf" class="card"><h3>Notifikasi HP (Firebase)</h3><p class="hint">${pu.enabled?`Aktif · project <code>${esc(pu.project_id)}</code> · ${pu.devices} HP terdaftar`:"Mati. Pasang dengan dua file dari Firebase."} Kunci hanya bisa diisi, tidak pernah bisa dilihat lagi.</p>
+  ${pu.openssl?"":'<p class="hint">Server belum punya openssl: <code>sudo apt install openssl</code></p>'}
+  <div class="grid"><div><label class="k">Kunci service account (.json)</label><input type="file" id="pks" accept=".json,application/json" style="width:100%;margin-top:4px"></div>
+  <div><label class="k">google-services.json</label><input type="file" id="pkg" accept=".json,application/json" style="width:100%;margin-top:4px"></div>
+  <div><label class="k">Password panel (sekali lagi)</label><input type="password" id="pkp" autocomplete="current-password" style="width:100%;margin-top:4px"></div>
+  ${sec.two_factor?'<div><label class="k">Kode autentikator</label><input id="pkc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="width:100%;margin-top:4px"></div>':""}</div><br>
+  <button class="btn pri">${pu.enabled?"Ganti":"Pasang"}</button> ${pu.enabled?'<button type="button" class="btn" id="pkt">Kirim notifikasi uji</button> <button type="button" class="btn bad" id="pkx">Matikan</button>':""}</form>
   <div class="card"><h3>Model & routing</h3><p class="hint">${esc(s.provider)} / ${esc(s.model)} · mode izin ${esc(s.approval_mode)}. Ganti di menu Model.</p><div class="k">${Object.entries(s.routing.workloads).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join(" · ")}</div></div>
   <form id="sf" class="card"><h3>Setelan langsung berlaku</h3><p class="hint">Tidak perlu restart.</p><div class="grid">${Object.entries(s.editable).map(([k,v])=>`<div><label class="k">${esc(k)}</label><input name="${esc(k)}" value="${esc(v)}" style="width:100%;margin-top:4px"></div>`).join("")}</div><br><button class="btn pri">Simpan</button></form>
   <div class="card"><h3>File .env</h3><p class="hint">${esc(e.file)} · nilai rahasia disamarkan dan tidak pernah dikirim ke browser. Perubahan berlaku setelah Restart. Setelan keamanan dan alamat server hanya lewat SSH (<code>arve config</code>).</p><div id="ev"></div></div>
@@ -459,6 +466,11 @@ async settings(){const [s,t,e,p,sec]=await Promise.all([api("/settings"),api("/a
   $("#gr").onclick=async()=>{try{toast((await papi("/grant",{on:!p.grant})).info);go("settings")}catch(x){fail(x)}};
   $("#cm").onclick=async()=>{if(!confirm("Ubah mode perusahaan dan restart agent?"))return;try{await papi("/env",{key:"ARVE_COMPANY",value:p.company?"0":"1"});await papi("/restart",{});toast("Restart… muat ulang halaman dalam ±15 detik.")}catch(x){fail(x)}};
   $("#rs").onclick=async()=>{if(!confirm("Restart agent sekarang?"))return;try{toast((await papi("/restart",{})).info)}catch(x){fail(x)}};
+  const pkAuth=()=>({password:$("#pkp").value,code:$("#pkc")?$("#pkc").value:""});
+  $("#pf").onsubmit=async ev=>{ev.preventDefault();const a=$("#pks").files[0],g=$("#pkg").files[0];if(!a||!g)return toast("Pilih kedua file dulu",1);if(!$("#pkp").value)return toast("Isi password panel",1);
+    try{const r=await api("/push/setup","POST",{...pkAuth(),service_account:await a.text(),google_services:await g.text()});toast(r.warning||"Firebase terpasang. Buka aplikasi di HP dan izinkan notifikasi.",!!r.warning);go("settings")}catch(x){fail(x)}};
+  if($("#pkt"))$("#pkt").onclick=async()=>{try{const r=await api("/push/test","POST",{});toast("Terkirim ke "+r.sent+" HP")}catch(x){fail(x)}};
+  if($("#pkx"))$("#pkx").onclick=async()=>{if(!$("#pkp").value)return toast("Isi password panel (dan kode) dulu",1);if(!confirm("Matikan notifikasi HP dan hapus kuncinya dari server?"))return;try{await api("/push/setup","DELETE",pkAuth());toast("Notifikasi HP dimatikan");go("settings")}catch(x){fail(x)}};
   $("#sf").onsubmit=async ev=>{ev.preventDefault();const b={};new FormData($("#sf")).forEach((v,k)=>{if(v!==s.editable[k])b[k]=v});if(!Object.keys(b).length)return toast("Tidak ada yang berubah");try{await api("/settings","PATCH",b);toast("Tersimpan")}catch(x){fail(x)}};
   table($("#ev"),e.env,[["key","Kunci",r=>`<code>${esc(r.key)}</code>`],["value","Nilai",r=>r.set?esc(r.value):'<span class="k">kosong</span>'],["x","",r=>r.locked?'<span class="k">lewat SSH</span>':`<button class="btn sm" data-k="${esc(r.key)}" data-s="${r.secret?1:""}">Ubah</button>`]],{per:20});
   $("#ev").onclick=async ev=>{const k=ev.target.dataset.k;if(!k)return;const v=prompt(`Nilai baru untuk ${k}`+(ev.target.dataset.s?" (rahasia; kosongkan untuk menghapus)":""),"");if(v===null)return;
