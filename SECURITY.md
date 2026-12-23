@@ -106,6 +106,11 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 - **Jangan** membuka panel ke internet tanpa HTTPS (reverse proxy) atau jaringan privat (Tailscale/SSH tunnel).
 - **Penerima laporan** (`POST /api/v1/reports/ingest`): token per projek (`arvr_...`, hash saja) yang hanya bisa mengirim laporan; token ini ditolak di API lain dan token API ditolak di sini. Jawaban tidak berisi data. Tanda tangan HMAC opsional dengan jendela 5 menit. Batas 256 KB dan 60 kiriman/jam/projek. 8 token salah dari satu alamat dikunci 15 menit tanpa menolak token yang sah. Kunci data pribadi pelanggan ditolak. Isi laporan diberikan ke model sebagai data, bukan perintah. Lihat `docs/REPORT_INGEST.md`.
 
+### Notifikasi HP
+- Memasang atau melepas Firebase dari web atau aplikasi butuh password panel (dan kode autentikator) lagi, kena batas percobaan yang sama dengan login, dicatat di audit log, dan dikabarkan sebagai kejadian keamanan.
+- Kunci service account disimpan di `~/.arve/push` (700/600), tidak pernah dikembalikan API, dan folder itu diblokir untuk tool agent. Alamat Google dikunci di kode; `token_uri` di file yang diunggah diabaikan.
+- Teks notifikasi umum karena lewat server Google dan tampil di layar kunci.
+
 ## 9. Perlindungan layanan produksi (systemd)
 Unit yang dipasang sebagai root memuat pengaturan berikut:
 ```

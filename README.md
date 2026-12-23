@@ -447,6 +447,17 @@ Keamanan bawaan panel:
 
 ---
 
+### Notifikasi HP (Firebase)
+
+Hasil jadwal, permintaan persetujuan, dan tugas latar belakang bisa muncul sebagai notifikasi di aplikasi Android, walau aplikasinya ditutup. Buat project Firebase sendiri (gratis), lalu unggah dua filenya dari dashboard, aplikasi, atau server:
+
+```bash
+arve push setup kunci-service-account.json google-services.json
+arve push test
+```
+
+Langkah lengkap: [docs/NOTIFIKASI_HP.md](docs/NOTIFIKASI_HP.md).
+
 ## 8. Tugas terjadwal
 
 Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online", lalu agent membuat jadwalnya sendiri.
@@ -771,6 +782,7 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `arve "tugas"` | kerjakan satu tugas lalu keluar |
 | `arve setup` | konfigurasi ulang seperti `hermes setup`: pilih penyedia (termasuk URL custom/9Router) → isi key → pilih model dari daftar yang diambil langsung dari penyedia → Telegram, panel |
 | `arve config` | edit `.env` langsung, lalu `arve restart` |
+| `arve push` · `arve push setup KUNCI.json google-services.json` · `test` · `off` | notifikasi HP lewat Firebase ([docs/NOTIFIKASI_HP.md](docs/NOTIFIKASI_HP.md)) |
 | `arve restart` · `arve start` · `arve stop` | kendalikan service 24/7 |
 | `arve status` · `arve logs` | status & log service (live) |
 | `arve doctor` | cek koneksi AI, Telegram, integrasi, folder |

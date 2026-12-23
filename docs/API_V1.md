@@ -167,6 +167,18 @@ POST /background/{id}/cancel          hentikan (yang berjalan berhenti di langka
 
 `GET /conversations/{id}` juga berisi `background` (daftar yang sama untuk percakapan itu), `active_task_ids` (semua pesan chat yang belum selesai, untuk menyambung ulang stream-nya), dan `active_task_id` (yang terakhir; dipertahankan untuk klien lama). Aplikasi cukup memanggil `GET /conversations/{id}` tiap beberapa detik selama `background` tidak kosong, lalu mengambil pesan baru lewat `/messages?after=`.
 
+## Notifikasi HP (2.19.0+)
+
+```
+GET    /push/config    {"enabled", "project_id", "app": {"api_key","app_id","sender_id","project_id"} | null, "devices", "openssl"}
+POST   /push/devices   (Bearer)  {"token": "<token FCM>", "name": "Android"}  →  {"ok": true}
+POST   /push/test      kirim notifikasi uji  →  {"sent", "failed", "error"}  (409 bila tidak terkirim)
+POST   /push/setup     {"password", "code", "service_account": "<isi file>", "google_services": "<isi file>"}
+DELETE /push/setup     {"password", "code"}
+```
+
+`/push/setup` meminta password panel (dan kode autentikator) lagi walau sudah login; salah password dijawab 403, bukan 401, supaya sesi tidak dianggap berakhir. Kunci service account hanya bisa ditulis. `app` berisi setelan aplikasi Android dari `google-services.json` (bukan rahasia). Perangkat terikat ke token login-nya: dicabut atau kedaluwarsa berarti tidak dikirimi lagi.
+
 ## Aturan izin tetap
 
 Aturan "jangan pernah" (`never`), "tanya dulu" (`ask`), atau "tidak usah tanya" (`allow`) per jenis tindakan. Pola glob dicocokkan dengan kunci tindakan:
