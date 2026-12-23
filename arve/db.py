@@ -553,6 +553,11 @@ def token_revoke(path, raw=None, token_id=None):
         return con.execute("DELETE FROM api_tokens WHERE token_hash = ?", (_h(raw or ""),)).rowcount > 0
 
 
+def token_revoke_all(path):
+    with tx(path) as con:
+        return con.execute("DELETE FROM api_tokens").rowcount
+
+
 def tokens(path):
     return rows(path, "SELECT id, label, created_ts, expires_ts, last_used_ts FROM api_tokens WHERE expires_ts > ? "
                       "ORDER BY id", (time.time(),))

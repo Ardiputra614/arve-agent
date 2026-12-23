@@ -2,6 +2,22 @@
 
 ## Belum dirilis
 
+## 2.18.0
+
+**Keamanan panel dan API**
+- **Kode autentikator (2FA):** `arve 2fa on` di server, lalu login panel dan aplikasi butuh password + 6 angka. Di aplikasi yang belum punya kolom kode: tulis password, lalu langsung kodenya tanpa spasi. HP hilang: `arve 2fa off` lewat SSH.
+- **Password:** yang masih teks biasa di `.env` otomatis diganti hash saat agent mulai (passwordnya tetap sama). Password baru minimal 16 karakter: `arve panel-password`. Password lama yang lebih pendek tetap bisa masuk, dengan peringatan.
+- **Setelan keamanan hanya lewat SSH:** persetujuan, sandbox, folder, password panel, Telegram, dan semua alamat (`*_URL`) tidak bisa lagi diubah dari web. Mode izin (`ARVE_APPROVAL`) dari web atau aplikasi hanya bisa diperketat; melonggarkan lewat `arve access mode …`.
+- **Batas 8 kali salah dihitung per pengunjung** di belakang reverse proxy, jadi orang lain tidak bisa mengunci login kamu. Proxy harus mengirim `X-Real-IP` atau `X-Forwarded-For` (README bagian 7b).
+- **Tanpa login:** isi permintaan besar ditolak sebelum dibaca, koneksi yang diam diputus setelah 30 detik, dan paling banyak 32 koneksi bersamaan.
+- **Token perangkat** dicabut semua saat password panel atau kode autentikator diganti. Tombol **Cabut semua** di Setelan (`DELETE /api/v1/auth/tokens`).
+- CSP dashboard tidak lagi mengizinkan skrip sisipan.
+
+**Keamanan agent**
+- `fetch_url` bertanya dulu sebelum membuka alamat yang disusun agent sendiri. Alamat dari pesanmu, hasil pencarian, tautan di halaman yang dibuka, `AGENTS.md`, dan skill tetap langsung dibuka. Situs yang kamu izinkan diingat. Di jadwal dan mode perusahaan, alamat baru masuk antrean persetujuan. `ARVE_FETCH_HOSTS` untuk daftar tetap (`*` = tanpa tanya).
+- Opsi `ps` yang menampilkan variabel lingkungan proses ditolak, dan proses agent tidak bisa diintip proses lain milik user yang sama.
+- Gambar dari penyedia AI tidak bisa diambil dari alamat internal, kecuali server penyedia itu sendiri. Jaringan `100.64.0.0/10` (Tailscale) kini juga dianggap internal.
+
 ## 2.17.0
 
 **Kartu tugas: progres, pertanyaan, dan obrolan per tugas**

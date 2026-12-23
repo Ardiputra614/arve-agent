@@ -396,7 +396,7 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Seja
 
 Tombol **Emergency stop** selalu ada di bagian atas.
 
-**Menyalakan:** isi `ARVE_PANEL_PASSWORD` (minimal 8 karakter) di `.env`. Pemasang menanyakannya. Panel ikut berjalan di dalam service yang sama, dan hanya memakai beberapa MB RAM.
+**Menyalakan:** jalankan `arve panel-password` (minimal 16 karakter, boleh kalimat). Pemasang juga menanyakannya. Yang disimpan di `.env` hanya hash-nya. Panel ikut berjalan di dalam service yang sama, dan hanya memakai beberapa MB RAM.
 Tanpa Telegram juga bisa: `arve --panel` menjalankan panel + penjadwal.
 
 **Membuka panel.** Demi keamanan, panel hanya mendengarkan di `127.0.0.1:8090` (dari server itu sendiri). Pilih salah satu cara:
@@ -413,12 +413,35 @@ Tanpa Telegram juga bisa: `arve --panel` menjalankan panel + penjadwal.
    - Buka `http://NAMA-SERVER:8090` dari HP yang tersambung ke Tailscale.
    - Tutup port 8090 dari internet: `sudo ufw deny 8090`, lalu `sudo ufw allow in on tailscale0`.
 3. **Cloudflare Tunnel** kalau ingin domain sendiri dengan HTTPS.
+4. **nginx + HTTPS** di server yang sama. Teruskan alamat asli pengunjung, supaya batas salah password dihitung per orang:
+   ```nginx
+   location / {
+     proxy_pass http://127.0.0.1:8090;
+     proxy_set_header Host $host;
+     proxy_set_header X-Real-IP $remote_addr;
+     proxy_set_header X-Forwarded-For $remote_addr;
+     proxy_set_header X-Forwarded-Proto $scheme;
+     proxy_buffering off;            # jawaban chat mengalir
+     client_max_body_size 40m;       # lampiran
+   }
+   ```
+   Isi juga `ARVE_PANEL_HOSTNAMES=domainmu`. Proxy di alamat lain (mis. Docker): `ARVE_PANEL_TRUSTED_PROXIES=IP`.
+
+**Kode autentikator (2FA), wajib dinyalakan bila panel bisa dibuka dari internet:**
+```bash
+arve 2fa on        # tampilkan kunci, masukkan ke Google Authenticator/Aegis, ketik 6 angkanya
+arve 2fa           # lihat status
+arve 2fa off       # HP hilang: matikan lewat SSH
+```
+Setelah aktif, semua perangkat harus login lagi. Di aplikasi yang belum punya kolom kode, tulis password lalu langsung 6 angka kodenya tanpa spasi.
 
 > **Jangan** membuka port panel langsung ke internet tanpa HTTPS. Password bisa disadap.
 
 Keamanan bawaan panel:
-- Login password dengan cookie sesi HttpOnly (berlaku 12 jam).
-- Dikunci 15 menit setelah 8 kali salah password.
+- Login password (disimpan sebagai hash) + kode autentikator opsional, dengan cookie sesi HttpOnly (berlaku 12 jam).
+- Dikunci 15 menit setelah 8 kali salah password, dihitung per pengunjung.
+- Ganti password atau kode autentikator = semua perangkat keluar. Tombol **Cabut semua** ada di Setelan.
+- Setelan keamanan (persetujuan, sandbox, folder, password, Telegram, alamat server) hanya bisa diubah lewat SSH: `arve config`, `arve access`, `arve panel-password`. Mode izin dari web hanya bisa diperketat.
 - Proteksi CSRF dan nilai rahasia `.env` tidak pernah ditampilkan.
 - Nama file dan variabel divalidasi.
 
@@ -513,7 +536,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 **Web:**
 - `web_search` memakai Tavily, atau DuckDuckGo kalau tanpa key.
-- `fetch_url` membaca halaman. Kalau halaman butuh JavaScript atau aksesnya diblokir, otomatis lewat Jina Reader.
+- `fetch_url` membaca halaman. Alamat dari pesanmu, hasil pencarian, dan tautan di halaman yang dibuka langsung jalan; alamat yang disusun agent sendiri ditanyakan dulu, sekali per situs (melindungi dari halaman jebakan). Daftar tetap: `ARVE_FETCH_HOSTS=situs1,situs2` (`*` = tanpa tanya). Kalau halaman butuh JavaScript atau aksesnya diblokir, otomatis lewat Jina Reader.
 
 ---
 
@@ -718,8 +741,10 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | Bot Telegram diam | cek log `journalctl -u arve-agent -f`; pastikan hanya **satu** proses bot yang jalan dengan token itu |
 | Bot membalas "Akses ditolak" | masukkan ID yang ditampilkan bot ke `TELEGRAM_ALLOWED_USERS`, lalu restart |
 | Integrasi Buffer/Composio ✗ `HTTP 401` | key salah/kedaluwarsa; kirim ulang `/buffer <key baru>` |
-| Panel tidak bisa dibuka | pastikan `ARVE_PANEL_PASSWORD` ≥ 8 karakter & service sudah di-restart; buka lewat SSH tunnel (bagian 7b) |
-| Panel "terlalu banyak percobaan" | tunggu 15 menit, atau restart service |
+| Panel tidak bisa dibuka | pastikan `ARVE_PANEL_PASSWORD` terisi (`arve panel-password`) & service sudah di-restart; buka lewat SSH tunnel (bagian 7b) |
+| Panel "terlalu banyak percobaan" | tunggu 15 menit, atau restart service. Terkena padahal bukan kamu yang salah: proxy belum mengirim `X-Real-IP` (bagian 7b) |
+| "kode autentikator salah" terus | jam HP atau server meleset; nyalakan waktu otomatis. Terakhir: `arve 2fa off` lewat SSH |
+| "hanya bisa diubah lewat SSH" di Setelan | disengaja untuk setelan keamanan; pakai `arve config` atau `arve access` di server |
 | Jadwal meleset beberapa jam | set `TZ=Asia/Jakarta` di `.env`, lalu restart |
 | Tugas otomatis tidak jalan | cek `/usage` (batas harian habis?) dan `/jobs` |
 | Agent "File rahasia diblokir" | memang disengaja; isi nilai yang dibutuhkan langsung di chat, atau set `ARVE_ALLOW_SECRET_READ=1` (tidak disarankan) |
@@ -879,7 +904,7 @@ arve access ask clear    # hapus daftar folder yang selalu ditanya
 **Yang tetap jadi tanggung jawabmu:**
 - Isi **`TELEGRAM_ALLOWED_USERS`**.
 - Biarkan `~/.arve/.env` berizin 600, dan jangan di-commit.
-- Jangan buka admin panel ke internet tanpa HTTPS atau jaringan privat.
+- Jangan buka admin panel ke internet tanpa HTTPS atau jaringan privat, dan nyalakan kode autentikator (`arve 2fa on`).
 
 ---
 

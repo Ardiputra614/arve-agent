@@ -213,6 +213,7 @@ jobs:
         run: |
           arve help | grep -q "arve setup"
           arve version | grep -q "ARVE AGENT"
+          { sudo arve 2fa || true; } | grep -q "Kode autentikator panel: mati"
           sudo arve status --no-pager | head -5
           OLD=$(systemctl show -p MainPID --value arve-agent)
           sudo arve restart

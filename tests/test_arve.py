@@ -187,12 +187,12 @@ class TestFetch(unittest.TestCase):
                 return 403, {}, ""
             return 404, {}, ""
         cls.web = Mock(web)
-        os.environ.update(ARVE_ALLOW_PRIVATE_FETCH="1", ARVE_READER_URL=cls.web.url + "/reader/", JINA_API_KEY="jk")
+        os.environ.update(ARVE_ALLOW_PRIVATE_FETCH="1", ARVE_FETCH_HOSTS="127.0.0.1", ARVE_READER_URL=cls.web.url + "/reader/", JINA_API_KEY="jk")
 
     @classmethod
     def tearDownClass(cls):
         cls.web.close()
-        for k in ("ARVE_ALLOW_PRIVATE_FETCH", "ARVE_READER_URL", "JINA_API_KEY"):
+        for k in ("ARVE_ALLOW_PRIVATE_FETCH", "ARVE_FETCH_HOSTS", "ARVE_READER_URL", "JINA_API_KEY"):
             os.environ.pop(k, None)
 
     def test_modes(self):
@@ -1494,7 +1494,7 @@ class TestPanel(unittest.TestCase):
         c, e = self.req("/api/env")
         self.assertNotIn("SANGATRAHASIA", json.dumps(e))
         self.assertEqual(self.req("/api/env", {"key": "BAD KEY", "value": "x"})[0], 400)
-        self.assertEqual(self.req("/api/env", {"key": "X_VAL", "value": "a\nINJECT=1"})[0], 400)
+        self.assertEqual(self.req("/api/env", {"key": "TAVILY_API_KEY", "value": "a\nINJECT=1"})[0], 400)
         self.req("/api/env", {"key": "TAVILY_API_KEY", "value": "tv-123"})
         f = self.home / ".arve" / ".env"
         self.assertIn("TAVILY_API_KEY=tv-123", f.read_text())

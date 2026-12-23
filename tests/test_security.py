@@ -1337,12 +1337,13 @@ class TestPanelBehindProxy(unittest.TestCase):
             self.assertIn(attr, headers.get("Set-Cookie"))
 
     def test_x_forwarded_for_cannot_bypass_lockout(self):
+        """Hanya entri terakhir (dari proxy) yang dihitung; entri depan bisa dikarang pengunjung."""
         h = {"Host": "agent.example.com"}
         for i in range(8):
             self.assertEqual(self.req("/api/login", {"password": "salah"},
-                                      headers={**h, "X-Forwarded-For": f"10.0.0.{i}"})[0], 401)
-        code = self.req("/api/login", {"password": "rahasia123"}, headers={**h, "X-Forwarded-For": "10.9.9.9"})[0]
-        self.assertEqual(code, 429)           # IP dari header tidak dipercaya; kunci tetap berlaku
+                                      headers={**h, "X-Forwarded-For": f"10.0.0.{i}, 203.0.113.9"})[0], 401)
+        code = self.req("/api/login", {"password": "rahasia123"}, headers={**h, "X-Forwarded-For": "10.9.9.9, 203.0.113.9"})[0]
+        self.assertEqual(code, 429)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -29,7 +29,8 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 | `write_file`, `edit_file`, `multi_edit` | write | **izin per aksi**; bisa "📁 File 10 mnt" | hanya jika tugas punya izin `write` | ✓ di workspace divisi (bila di `auto_allow`) |
 | `run_shell` | shell | **izin per aksi, selalu** (izin 10 menit tidak berlaku) | hanya jika izin `shell` **dan** sandbox aktif | hanya perintah daftar aman **di dalam sandbox**; lainnya → antrean |
 | `claude_code` | claude | **izin per aksi, selalu**; tool hanya muncul bila pengguna menyebut "claude" atau memakai `/claude` | tidak tersedia | divisi dengan `tools: claude`, lewat antrean persetujuan |
-| `web_search`, `fetch_url` | web | tanpa izin (alamat internal diblokir) | ✓ | ✓ |
+| `web_search` | web | tanpa izin | ✓ | ✓ |
+| `fetch_url` | web | tanpa izin untuk alamat yang sudah dikenal (pesan pemilik, hasil pencarian, tautan di halaman yang dibuka, `AGENTS.md`, skill global) dan situs yang pernah diizinkan; **alamat susunan agent ditanya**. Alamat internal diblokir | alamat baru → antrean | alamat baru → antrean |
 | `remember` | memory | tanpa izin (maks. 300 karakter, 60 catatan, ditandai sebagai data) | ✓ | ✓ |
 | `schedule_task` | — | **izin per aksi** (izin tugas ditampilkan) | tidak tersedia | tidak tersedia untuk divisi; CEO tidak punya |
 | `delete_task` | — | **izin per aksi** | tidak tersedia | tidak tersedia |
@@ -43,6 +44,7 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 - **Tanpa `shell=True`.** Perintah dipecah dengan `shlex` menjadi argumen.
 - **Operator shell ditolak:** `; | & < >`, backtick, `$(…)`, `${…}`, dan baris baru.
 - **Allowlist program:** git, python/python3/pytest/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, ls/cat/head/tail/wc/diff/sort/uniq, mkdir/touch/cp/mv/rm, ruff/mypy/black/eslint/tsc/prettier, jq, tar/zip/unzip. Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`. Path program (`/bin/x`, `./x`) ditolak.
+- **`ps` yang menampilkan environment proses ditolak** (`ps eww`, `-o environ`, dan bentuk lain yang jatuh ke gaya BSD). Proses agent juga ditandai tidak bisa diintip (`PR_SET_DUMPABLE=0`), jadi `/proc/<pid>/environ`-nya tidak terbaca user yang sama.
 - **Opsi git berbahaya ditolak:** `-c`, `--config-env`, `--exec-path`, `--upload-pack`, `--receive-pack`, `--output`, `--git-dir`, `--work-tree`, `--ext-diff`, `--textconv`, dan sejenisnya.
 - **Argumen path** (absolut, `~`, `..`, atau file yang ada) divalidasi dengan `check_path`.
 - **Batas:** timeout (maks. 30 menit, process group dibunuh), `RLIMIT_CPU`, `RLIMIT_FSIZE` 512 MB, tanpa core dump, output maks. 200 KB.
@@ -90,13 +92,16 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 - **`auto_allow`:** tidak bisa berisi `run_shell`, `claude_code`, `schedule_task`, `delete_task`, `save_skill`, atau `delegate`. Kalau dicantumkan, akan diabaikan.
 
 ## 8. Admin panel
-- **Akses:** default hanya `127.0.0.1:8090`. Login wajib, dan password minimal 8 karakter.
-- **Sesi:** cookie `HttpOnly; SameSite=Strict`, ditambah `Secure` di HTTPS (`ARVE_PANEL_HTTPS=1` atau `X-Forwarded-Proto: https`). Sesi 12 jam, dan logout langsung menghapus sesi.
+- **Akses:** default hanya `127.0.0.1:8090`. Login wajib. Password baru minimal 16 karakter dan disimpan sebagai hash PBKDF2; password teks biasa di `.env` otomatis diganti hash saat mulai.
+- **Kode autentikator** (TOTP, `arve 2fa on`): berlaku untuk panel dan API. Satu kode sekali pakai. 10 kode salah dengan password yang benar mengunci pemeriksaan kode 15 menit dan memberi tahu pemilik.
+- **Setelan dari web memakai daftar izin.** Persetujuan, sandbox, folder, password, Telegram, dan alamat (`*_URL`, karena API key ikut terkirim ke sana) hanya lewat SSH. `ARVE_APPROVAL` dari web hanya bisa diperketat.
+- **Sesi:** cookie `HttpOnly; SameSite=Strict`, ditambah `Secure` di HTTPS (`ARVE_PANEL_HTTPS=1` atau `X-Forwarded-Proto: https`). Sesi 12 jam, dan logout langsung menghapus sesi. Mengganti password panel atau kode autentikator mencabut semua token perangkat.
 - **Proteksi:**
   - CSRF lewat header wajib `X-Arve` pada semua POST.
   - Header `Host` diperiksa untuk mencegah DNS rebinding (`ARVE_PANEL_HOSTNAMES` untuk nama tambahan).
-  - Login dikunci 15 menit setelah 8 kali gagal.
-  - Request dibatasi 1 MB, ada header CSP, X-Frame-Options, dan nosniff.
+  - Login dikunci 15 menit setelah 8 kali gagal per alamat pengunjung (IPv6 per /64). Di belakang proxy lokal, alamat dibaca dari `X-Real-IP` atau entri terakhir `X-Forwarded-For`; bila keduanya berbeda, alamat proxy yang dipakai.
+  - Login diperiksa sebelum isi permintaan dibaca (sebelum login maks. 8 KB), koneksi diam diputus 30 detik, maksimal 32 koneksi bersamaan.
+  - Request dibatasi 1 MB, ada header CSP (skrip dikunci dengan hash, tanpa `unsafe-inline`), X-Frame-Options, dan nosniff.
   - Nilai rahasia `.env` tidak pernah dikirim ke browser.
 - **Jangan** membuka panel ke internet tanpa HTTPS (reverse proxy) atau jaringan privat (Tailscale/SSH tunnel).
 - **Penerima laporan** (`POST /api/v1/reports/ingest`): token per projek (`arvr_...`, hash saja) yang hanya bisa mengirim laporan; token ini ditolak di API lain dan token API ditolak di sini. Jawaban tidak berisi data. Tanda tangan HMAC opsional dengan jendela 5 menit. Batas 256 KB dan 60 kiriman/jam/projek. 8 token salah dari satu alamat dikunci 15 menit tanpa menolak token yang sah. Kunci data pribadi pelanggan ditolak. Isi laporan diberikan ke model sebagai data, bukan perintah. Lihat `docs/REPORT_INGEST.md`.
@@ -129,7 +134,10 @@ Batas per proses anak shell (`setrlimit`): CPU = batas waktu + 5 detik, data `AR
 `check_path` menetapkan kebijakan; operasi sebenarnya (`read_file`, `write_file`, `edit_file`, `multi_edit`, `grep`) menelusuri path komponen demi komponen dari file descriptor root workspace dengan `O_NOFOLLOW`, lalu menulis atomik (file sementara `O_EXCL` + `rename` via dir fd). Komponen yang diganti symlink setelah validasi membuat operasi gagal, bukan keluar workspace. Diuji dengan penukaran deterministik dan race berulir (±2 detik) — lihat `tests/test_security.py::TestSymlinkRace`. Batasan: perintah **shell** yang diizinkan (mis. `cp`, `tar`) tidak memakai mekanisme ini; isolasinya bergantung pada sandbox bubblewrap dan approval.
 
 ## 10. Risiko yang tersisa
-- **Rate limit login panel di belakang reverse proxy:** IP yang dipakai adalah IP koneksi (proxy), bukan `X-Forwarded-For`, agar header itu tidak bisa dipalsukan. Akibatnya 8 percobaan gagal dari siapa pun mengunci login untuk semua orang selama 15 menit (bisa dipakai untuk mengganggu, bukan membobol).
+- **Proxy yang tidak mengirim alamat pengunjung:** bila reverse proxy lokal tidak menulis `X-Real-IP` maupun `X-Forwarded-For`, pengunjung bisa mengarang header itu untuk menghindari kunci 8 kali. Pakai contoh nginx di README bagian 7b dan nyalakan kode autentikator.
+- **Mode bebas** masih bisa dinyalakan dari aplikasi dan dashboard. Batas keras, aturan `ask`, dan `never` tetap berlaku selama itu.
+- **Alamat web yang sudah dikenal** tetap dibuka tanpa tanya, jadi halaman jebakan masih bisa menawarkan tautan siap pakai. Ia tidak bisa menyelipkan data ke dalamnya.
+- **`arve update`** mempercayai branch `main` di GitHub tanpa memeriksa tanda tangan. Nyalakan 2FA GitHub dan perlindungan branch `main`.
 - **Heuristik read-only MCP** tetap heuristik: nama tool yang tidak mengandung kata kerja tulis tetapi sebenarnya menulis tetap bisa lolos bila server menandainya read-only. Untuk server yang tidak dipercaya, kosongkan `readonly_tools` dan semua aksi akan ditanya.
 - **Tanpa bubblewrap:** keamanan shell bergantung pada persetujuan manusia dan pembatasan systemd. Pasang `bubblewrap`; `arve --doctor` akan memberi tahu. Di Ubuntu 24.04+, AppArmor bisa memblokir user namespace. Kalau `bwrap --ro-bind / / true` gagal, lihat README bagian "Masalah umum".
 - **Program yang diizinkan tetap menjalankan kode:** `python`, `npm`, dan `pytest` menjalankan kode di dalam workspace. Isolasinya bergantung pada sandbox. Tanpa sandbox, setiap perintah ditanya.
