@@ -231,6 +231,8 @@ class TestTwoFactor(unittest.TestCase):
         cls.p.stop()
 
     def test_flow(self):
+        if time.time() % 30 > 12:                    # tes butuh ±5 detik dalam satu langkah 30 detik yang sama
+            time.sleep(30.2 - time.time() % 30)
         code, b = self.p.login()
         self.assertEqual((code, b.get("need_code")), (401, True))
         self.assertNotIn("token", b)
