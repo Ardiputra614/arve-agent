@@ -457,14 +457,17 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 - Kamu bisa menambah skill sendiri: buat folder `~/.arve/skills/<nama>/SKILL.md`, atau minta agent "simpan alur ini jadi skill".
 - **Pasang skill dari GitHub** (format `SKILL.md`, sama seperti skill Claude/Hermes):
   ```bash
+  arve skill cari laporan keuangan                            # cari di katalog, tanpa token AI
   arve skill add owner/repo                                   # semua skill di repo (folder <x>/ atau skills/<x>/)
   arve skill add https://github.com/owner/repo/tree/main/skills/poster   # satu skill
   arve skill update poster        # ambil versi terbaru dari sumbernya (suntinganmu di skill itu tertimpa)
   arve skill remove poster
   arve skill                      # daftar skill
   ```
-  Di Telegram: `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
+  Di Telegram: `/skills cari …`, `/skills add …`, `/skills update …`, `/skills remove …`, `/skills`.
   Di aplikasi Android (1.0.8+, server 2.14.0+): **Lainnya → Skill → Perbarui**, tanpa terminal.
+  **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Lainnya → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
+  Batas pencari: hanya repo di katalog (bukan seluruh GitHub), repo publik, dan mencocokkan kata (bukan makna). Melihat dan memasang skill memakai API GitHub, jatahnya 60 permintaan/jam tanpa `GITHUB_TOKEN`. Ada di katalog bukan berarti sudah diperiksa: baca isinya di layar pratinjau sebelum memasang. Tiap skill terpasang menambah satu baris pendek di prompt, jadi pasang yang dipakai saja.
   Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
   Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.
@@ -558,6 +561,20 @@ Sudah otomatis:
 - Perkiraan pesan pendek seperti "bro" di chat baru (instalasi baru dengan skill bawaan): sekitar 1.200 token masuk di mode agent dan 1.700 di mode CEO (2.10.0: sekitar 1.700 dan 2.000). Memori, koneksi, `AGENTS.md`, dan riwayat chat menambah angkanya. Tes otomatis menjaga ukuran ini tidak naik diam-diam.
 - **Jalur ringan:** obrolan santai seperti "bro", "pagi", "makasih", "wkwk", atau emoji saja dijawab dengan prompt pendek **tanpa daftar tool** (sekitar 100 token masuk ditambah maksimal 6 pesan terakhir, dibanding sekitar 1.200 di jalur penuh). Kata persetujuan seperti "ok", "ya", "gas", "lanjut" selalu lewat jalur penuh karena bisa berarti "kerjakan". Bila agent baru saja bertanya, "sip" juga lewat jalur penuh. Kalau model tidak memberi jawaban, giliran itu diulang lewat jalur penuh. Mode perusahaan, jadwal, dan sub-agent tidak memakai jalur ringan. Matikan dengan `ARVE_LIGHT_CHAT=0`.
 - **Prompt caching:** bagian prompt yang tetap (instruksi dasar, `AGENTS.md`, daftar skill, memori, tool utama) selalu di depan, dan bagian yang berubah (tool cadangan yang aktif, status koneksi dan izin, tanggal) di belakang, jadi cache penyedia kena. OpenAI, DeepSeek, Gemini, dan Groq menyimpan cache otomatis. Untuk Claude (Anthropic/OpenRouter) dan Gemini lewat OpenRouter, agent memberi penanda cache di prompt sistem dan pesan pengguna terakhir, jadi langkah tool berikutnya dalam satu giliran membaca riwayat dari cache. Token dari cache tampil di `/usage` ("k cache"), termasuk format DeepSeek.
+- **Mode hemat otomatis (bawaan aktif):** aturan di server, tanpa panggilan AI tambahan, menyesuaikan setiap pesan di aplikasi, dashboard, Telegram, terminal, dan mode CEO:
+
+  | Pesan | Jawaban | Model |
+  |---|---|---|
+  | obrolan ("bro", "makasih") dan pertanyaan ringan ("apa itu QRIS?") | 1–3 kalimat | cepat (`ARVE_MODEL_ECONOMICAL`) |
+  | pertanyaan ringan yang butuh data ("berapa stok beras?") | 1–3 kalimat | utama |
+  | "jelaskan…", "cara…", laporan, dan yang meragukan | lengkap | utama |
+  | coding, audit, analisa, strategi ("perbaiki bug di halaman bayar") | lengkap | kuat (`ARVE_MODEL_STRONG`) |
+
+  - Isi kedua model di aplikasi (**Lainnya → Settings**, "Model hemat" dan "Model kuat") atau `.env`. Yang kosong memakai model utama. Model kuat biasanya lebih mahal; kosongkan bila tidak perlu.
+  - "lanjut" setelah pekerjaan berat tetap di model kuat. Riwayat chat di atas ±4.000 token, pertanyaan tepat setelah agent memakai tool, dan pesan bergambar tetap di model utama. Divisi yang modelnya kamu pilih sendiri (`/role <nama> model …`), jadwal, dan tugas latar belakang tidak diubah.
+  - Bila model cepat ternyata butuh tool atau gagal, model utama yang menjawab. Model yang gagal diistirahatkan 10 menit.
+  - Memori di atas 2.000 huruf (batas yang dikirim ke model) dipadatkan sendiri di belakang layar, paling sering sekali sehari, dengan cadangan `memory.md.bak-<tanggal-jam>`. Tujuan utamanya catatan lama ikut terbaca lagi. `AGENTS.md` tidak disentuh.
+  - Matikan dengan `/hemat off` (juga bisa dari chat aplikasi) atau `ARVE_AUTO_HEMAT=0`. `/hemat` menampilkan statusnya.
 - **Mode ringkas (opsional):** `/ringkas on` membuat jawaban jauh lebih padat (tanpa basa-basi, boleh poin pendek), sementara kode, perintah, path, URL, angka, dan istilah teknis tetap ditulis persis. Peringatan keamanan dan pertanyaan yang perlu jawabanmu tetap jelas. Bawaan mati. Bisa juga lewat `ARVE_CONCISE=1` di editor `.env` dashboard atau `PATCH /api/v1/settings`. Yang dihemat token jawaban, bukan token prompt.
 - **Padatkan memori dan aturan:** `/padatkan` (atau `/padatkan memori`, `/padatkan agents`) meminta AI menulis ulang memori dan `AGENTS.md` lebih ringkas. Hasil ditolak dan file tidak diubah bila ada URL, path, kode, nama env, email, atau angka yang hilang. File asli disimpan sebagai `<nama>.bak-<tanggal-jam>`. API: `POST /api/v1/memory/compact` dengan `{"target": "memori"|"agents"|"semua"}`.
 - **Lihat rinciannya sendiri:** `/usage` (Telegram/terminal) dan `GET /api/v1/usage/summary` (`new_chat_prompt`) menampilkan perkiraan token chat baru per bagian: instruksi dasar, daftar skill, memori, `AGENTS.md`, koneksi, status izin, dan definisi tool. Bagian terbesar biasanya memori atau `AGENTS.md`; rapikan di sana bila angkanya besar.
@@ -617,6 +634,7 @@ Yang bisa kamu lakukan:
 | `/tasks [all]` | papan tugas |
 | `/approvals`, `/approve N`, `/reject N` | persetujuan |
 | `/usage` | pemakaian token + rincian perkiraan token chat baru |
+| `/hemat [on\|off]` | mode hemat otomatis: panjang jawaban, model, dan memori diatur sendiri (bawaan aktif) |
 | `/ringkas [on\|off]` | mode ringkas: jawaban jauh lebih padat (bawaan mati) |
 | `/padatkan [memori\|agents]` | padatkan memori dan `AGENTS.md` lewat AI; file asli dicadangkan |
 | `/buffer`, `/composio`, `/tavily`, `/jina` `<key\|off>` | aktifkan / cek / matikan integrasi |

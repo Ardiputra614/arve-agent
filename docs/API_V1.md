@@ -44,13 +44,16 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET/PATCH | `/workflows/{id}` | PATCH `{"enabled", "model"}` (model: nama atau `hemat`/`kuat`/`utama`) |
 | POST | `/workflows/{id}/run` | jalankan sekarang |
 | GET | `/skills` | skill terpasang: `{name, description, source, updatable}` |
+| GET | `/skills/search?q=…&limit=30` | cari skill tanpa AI. `items` = `[{name, description, source, files, installed}]`, `catalog` = `{skills, repos, updated_at, building, error}` (`building`: katalog pertama masih diunduh, hasil bisa bertambah). `q` berupa `owner/repo` atau link GitHub → semua skill di repo itu (`catalog` null). 424 GitHub gagal |
+| GET | `/skills/preview?source=…` | isi skill sebelum dipasang: `{name, description, source, web_url, text, files: [{path, size, script}], warnings, digest, installed}` |
+| POST | `/skills/install` | `{"source", "digest"}` dari pratinjau. 400 tanpa digest, 409 isi berubah sejak pratinjau atau nama sudah ada, 424 GitHub gagal |
 | POST | `/skills/{nama}/update` | ambil versi terbaru dari sumber skill itu sendiri (tanpa isi body, alamat tidak bisa dikirim). Suntingan lokal di skill itu tertimpa. 404 tidak terpasang, 409 tanpa sumber GitHub, 424 GitHub/unduhan gagal |
 | GET | `/usage/summary` | hari ini, bulan ini, batas, per model, dan `new_chat_prompt` (perkiraan token chat baru: `tokens_estimate`, `parts` = `[{label, tokens}]`) |
 | GET | `/usage/history?days=30` | per hari |
 | DELETE | `/usage` | kosongkan riwayat pemakaian token |
 | GET | `/emergency` | `{active, state}` |
 | POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
-| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan) |
+| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan), `ARVE_AUTO_HEMAT` (`0`/`1`, mode hemat otomatis), `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` (nama model, kosong = model utama) |
 | POST | `/memory/compact` | `{"target": "memori"\|"agents"\|"semua"}` → padatkan memori/`AGENTS.md` lewat AI. Hasil `{"items": [{label, result}]}`. File asli dicadangkan (`*.bak-<tanggal-jam>`); hasil yang membuang URL/path/kode/angka ditolak dan file tidak diubah. Dicatat di audit (`memory.compact`) |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
 | DELETE | `/audit` | kosongkan log audit; tersisa satu catatan `audit.cleared` beserta waktunya |

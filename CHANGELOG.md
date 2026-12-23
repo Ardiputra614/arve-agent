@@ -12,6 +12,25 @@
 - Agent kini diarahkan memakai tugas latar belakang untuk pekerjaan bertahap (membuat sesuatu, riset, coding). Mode CEO belum membuat kartu tugas.
 - Tampilan kartunya butuh aplikasi Android 1.0.10 atau lebih baru.
 
+## 2.16.0
+
+**Mode hemat otomatis (bawaan aktif)**
+- Per pesan, aturan di server (tanpa panggilan AI tambahan) memilih panjang jawaban dan model. Berlaku di chat aplikasi, dashboard, Telegram, terminal, dan mode CEO. Kalau ragu, jawaban tetap lengkap dengan model utama.
+- **Jawaban:** pertanyaan ringan ("apa itu QRIS?") dijawab 1–3 kalimat. Kode, laporan, "jelaskan", "cara", "kenapa", dan permintaan kerja tetap lengkap. Petunjuknya (±17 token) ditaruh di pesan, bukan di prompt sistem, jadi cache awal prompt tetap kena.
+- **Model:** obrolan dan pertanyaan ringan ke `ARVE_MODEL_ECONOMICAL`, coding/analisa/perencanaan ke `ARVE_MODEL_STRONG`. Yang tidak diset memakai model utama seperti sebelumnya. Model cepat yang ternyata butuh tool, tidak menjawab, atau gagal langsung digantikan model utama.
+- **Memori:** begitu lebih dari 2.000 huruf (batas yang dikirim ke model), dipadatkan di belakang layar setelah jawaban terkirim, paling sering sekali sehari, dengan cadangan dan pemeriksaan yang sama seperti `/padatkan`. `AGENTS.md` tidak disentuh otomatis.
+- Perintah baru `/hemat [on|off]` dan setelan `ARVE_AUTO_HEMAT`. `/hemat`, `/ringkas`, dan `/padatkan` kini juga bekerja di chat aplikasi dan dashboard.
+- Diperbaiki: catatan baru yang masuk selagi `/padatkan` berjalan tidak lagi tertimpa.
+
+## 2.15.0
+
+**Pencari skill tanpa token AI**
+- `arve skill cari <kata>`, `/skills cari <kata>`, dan `GET /api/v1/skills/search?q=…`: server mencari di katalog lokal (±700 skill dari 16 repo GitHub publik) dengan kode biasa. AI tidak dipanggil dan hasilnya tidak masuk prompt. Kata Indonesia umum dicocokkan juga ke padanan Inggrisnya. Isi dengan `owner/repo` atau link GitHub untuk melihat semua skill di repo itu.
+- Katalog diunduh saat pencarian pertama dan disegarkan tiap 7 hari. Tambah repo sendiri dengan `ARVE_SKILL_REPOS`.
+- Pasang dari aplikasi 1.0.9: `GET /api/v1/skills/preview` menampilkan sumber, isi SKILL.md, daftar file, dan peringatan; `POST /api/v1/skills/install` hanya memasang bila isinya persis sama dengan yang dilihat (sidik jari SHA-256), tidak menimpa skill yang sudah ada, dan tercatat di audit log.
+- Diperbaiki: deskripsi skill yang ditulis berlipat di YAML (`description: >`) terbaca kosong, jadi agent tidak tahu kapan memakainya.
+- Diperbaiki: pemasangan skill yang gagal di tengah jalan tidak lagi meninggalkan folder sementara.
+
 ## 2.14.0
 
 **Perbarui skill dari aplikasi Android**

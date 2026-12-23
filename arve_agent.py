@@ -31,6 +31,7 @@ VERSION = "2.17.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
+from arve import skill_search as SKILLCAT  # noqa: E402
 from arve import business as BIZ  # noqa: E402
 from arve import cards as CARDS  # noqa: E402
 from arve import files as FILES  # noqa: E402
@@ -1269,15 +1270,7 @@ def skill_dirs():
     return [HOME / "skills", ROOT / ".arve" / "skills", ROOT / ".claude" / "skills"]
 
 def _parse_skill(f):
-    text = f.read_text(errors="replace")
-    meta, body = {}, text
-    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text, re.S)
-    if m:
-        for line in m.group(1).splitlines():
-            k, _, v = line.partition(":")
-            if v:
-                meta[k.strip()] = v.strip().strip("\"'")
-        body = m.group(2)
+    meta, body = SKILLCAT.frontmatter(f.read_text(errors="replace"))
     return meta.get("name") or f.parent.name, meta.get("description", ""), body
 
 def find_skills():
@@ -1426,7 +1419,10 @@ def _gh_list(owner, repo, ref, path):
     return _gh_get(f"https://api.github.com/repos/{owner}/{repo}/contents/{urllib.parse.quote(path)}{q}")
 
 def _gh_collect(owner, repo, ref, path, base, out, depth=0):
-    for e in _gh_list(owner, repo, ref, path):
+    entries = _gh_list(owner, repo, ref, path)
+    if isinstance(entries, dict):
+        raise ValueError("path itu file, bukan folder skill")
+    for e in entries:
         rel = e["path"][len(base):].lstrip("/")
         if e["type"] == "dir" and depth < 3:
             _gh_collect(owner, repo, ref, e["path"], base, out, depth + 1)
@@ -1434,6 +1430,50 @@ def _gh_collect(owner, repo, ref, path, base, out, depth=0):
             if len(out) >= SKILL_MAX_FILES:
                 raise ValueError(f"skill berisi lebih dari {SKILL_MAX_FILES} file")
             out.append((rel, e["download_url"], e.get("size", 0)))
+
+def _skill_fetch(owner, repo, ref, d):
+    """Unduh satu folder skill → (nama, {path: isi}). Belum menulis apa pun."""
+    files = []
+    _gh_collect(owner, repo, ref, d, d, files)
+    if sum(sz for _, _, sz in files) > SKILL_MAX_BYTES:
+        raise ValueError(f"skill {d or repo} lebih dari 2 MB")
+    blobs = {rel: _gh_get(url, raw=True) for rel, url, _ in files}
+    meta = blobs.get("SKILL.md", b"").decode("utf-8", "replace")
+    m = re.search(r"^name:\s*([^\n]+)", meta, re.M)
+    name = re.sub(r"[^a-z0-9-]+", "-", (m.group(1) if m else (d.rsplit("/", 1)[-1] or repo)).strip().strip("\"'").lower()).strip("-")[:64]
+    if not name:
+        raise ValueError("nama skill tidak valid")
+    if m and m.group(1).strip().strip("\"'") != name:    # samakan nama skill dengan nama foldernya
+        blobs["SKILL.md"] = re.sub(r"^name:[^\n]*", f"name: {name}", meta, count=1, flags=re.M).encode()
+    return name, blobs
+
+def _skill_digest(blobs):
+    h = hashlib.sha256()
+    for rel, data in sorted(blobs.items()):
+        h.update(f"{rel}\0{len(data)}\0".encode() + data)
+    return h.hexdigest()
+
+def _skill_write(name, blobs, source):
+    dest = HOME / "skills" / name
+    tmp = HOME / "skills" / f".tmp-{name}-{_secrets.token_hex(4)}"
+    try:
+        for rel, data in blobs.items():
+            target = (tmp / rel).resolve()
+            if not _under(target, tmp.resolve()) or any(x in (".", "..") for x in pathlib.PurePosixPath(rel).parts):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            os.chmod(target, 0o644)                 # skrip tidak bisa dieksekusi langsung
+        (tmp / ".source").write_text(source)
+        if dest.exists():
+            shutil.rmtree(dest)
+        tmp.rename(dest)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)      # gagal di tengah jalan: jangan tinggalkan skill setengah jadi
+    return dest
+
+def _skill_url(owner, repo, ref, d):
+    return f"https://github.com/{owner}/{repo}" + (f"/tree/{ref}/{d}" if ref else (f"/{d}" if d else ""))
 
 def skill_install(src, replace=False, only=None):
     """Pasang satu skill (folder berisi SKILL.md) atau semua skill dalam repo/folder dari GitHub.
@@ -1457,42 +1497,99 @@ def skill_install(src, replace=False, only=None):
             raise ValueError("tidak ada SKILL.md di folder itu")
     out = []
     for d in dirs[:20]:
-        files = []
-        _gh_collect(owner, repo, ref, d, d, files)
-        if sum(sz for _, _, sz in files) > SKILL_MAX_BYTES:
-            raise ValueError(f"skill {d or repo} lebih dari 2 MB")
-        blobs = {rel: _gh_get(url, raw=True) for rel, url, _ in files}
-        meta = blobs.get("SKILL.md", b"").decode("utf-8", "replace")
-        m = re.search(r"^name:\s*([^\n]+)", meta, re.M)
-        name = re.sub(r"[^a-z0-9-]+", "-", (m.group(1) if m else (d.rsplit("/", 1)[-1] or repo)).strip().strip("\"'").lower()).strip("-")[:64]
-        if not name:
-            raise ValueError("nama skill tidak valid")
-        if m and m.group(1).strip().strip("\"'") != name:    # samakan nama skill dengan nama foldernya
-            blobs["SKILL.md"] = re.sub(r"^name:[^\n]*", f"name: {name}", meta, count=1, flags=re.M).encode()
+        name, blobs = _skill_fetch(owner, repo, ref, d)
         if only and name != only:
             continue
-        dest = HOME / "skills" / name
-        if dest.exists() and not replace:
+        if (HOME / "skills" / name).exists() and not replace:
             out.append(f"• {name}: sudah ada (lewati). Ganti dengan: /skills update {name}")
             continue
-        tmp = HOME / "skills" / f".tmp-{name}-{_secrets.token_hex(4)}"
-        for rel, data in blobs.items():
-            target = (tmp / rel).resolve()
-            if not _under(target, tmp.resolve()) or any(x in (".", "..") for x in pathlib.PurePosixPath(rel).parts):
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
-            os.chmod(target, 0o644)                 # skrip tidak bisa dieksekusi langsung
-        (tmp / ".source").write_text(f"https://github.com/{owner}/{repo}" + (f"/tree/{ref}/{d}" if ref else (f"/{d}" if d else "")))
-        if dest.exists():
-            shutil.rmtree(dest)
-        tmp.rename(dest)
+        dest = _skill_write(name, blobs, _skill_url(owner, repo, ref, d))
         desc = _parse_skill(dest / "SKILL.md")[1]
         out.append(f"• {name}: terpasang ({len(blobs)} file) — {desc[:100]}")
     if only and not out:
         raise ValueError(f"sumbernya tidak lagi berisi skill '{only}'")
     return ("\n".join(out) + "\n\nSkill = instruksi untuk agent. Baca dulu isinya bila dari sumber yang tidak kamu kenal; "
             "skrip di dalamnya tidak pernah dijalankan otomatis (tetap lewat izin).")
+
+# ---- cari skill tanpa AI (arve/skill_search.py), lihat isinya, lalu pasang persis yang dilihat
+SKILL_TEXT_MAX = 60_000                  # isi SKILL.md yang dikirim ke layar pratinjau
+SKILL_SCRIPT = re.compile(r"\.(py|sh|bash|zsh|js|mjs|cjs|ts|rb|pl|php|ps1|bat|cmd|exe|bin|so|jar|go|rs)$", re.I)
+SKILL_HIDDEN = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\U000e0000-\U000e007f]")
+
+def _skill_error(e):
+    """Kesalahan GitHub/unduhan → jawaban API. 424, bukan 502: proxy (mis. Cloudflare) mengganti isi 502."""
+    if isinstance(e, urllib.error.HTTPError):
+        hint = {403: "batas permintaan GitHub habis (60/jam tanpa token). Coba lagi nanti, atau set GITHUB_TOKEN.",
+                429: "batas permintaan GitHub habis. Coba lagi nanti.",
+                404: "repo atau folder tidak ditemukan, atau private."}.get(e.code, "coba lagi nanti.")
+        return 424, {"error": f"GitHub menjawab HTTP {e.code}: {hint}"}
+    return 424, {"error": f"gagal mengambil dari GitHub: {e}"}
+
+def skill_search(query, limit=30, wait=15):
+    """Cari skill tanpa AI. Isian berupa alamat GitHub (owner/repo atau link) menampilkan semua skill di repo itu."""
+    query = str(query or "").strip()[:200]
+    link = re.match(r"^https?://github\.com/", query) or re.fullmatch(r"[\w.-]+/[\w.-]+(/[^\s]*)?", query)
+    try:
+        if link:
+            owner, repo, ref, path = _parse_gh_source(query)
+            found, info = SKILLCAT.fetch_repo(f"{owner}/{repo}", ref or "HEAD", path), None
+            found = [{**s, "source": _skill_url(owner, repo, ref, s["source"][len(f"{owner}/{repo}/"):])} if ref else s
+                     for s in found][:200]
+        else:
+            items, info = SKILLCAT.catalog(HOME / "skill-catalog.json", wait)
+            if not items and not info["building"]:
+                return 424, {"error": "katalog skill belum bisa diunduh dari GitHub. Coba lagi sebentar lagi."}
+            found = SKILLCAT.search(items, query, limit)
+    except (ValueError, OSError, EOFError, SKILLCAT.tarfile.TarError) as e:
+        return _skill_error(e)
+    have = find_skills()
+    return 200, {"items": [{**s, "installed": s["name"] in have} for s in found], "catalog": info}
+
+def _skill_one(src):
+    owner, repo, ref, path = _parse_gh_source(str(src or ""))
+    name, blobs = _skill_fetch(owner, repo, ref, path)
+    if "SKILL.md" not in blobs:
+        raise ValueError("folder itu tidak berisi SKILL.md")
+    return name, blobs, _skill_url(owner, repo, ref, path)
+
+def skill_preview(src):
+    """Isi sebuah skill sebelum dipasang: teks SKILL.md, daftar file, peringatan, dan sidik jari isinya."""
+    try:
+        name, blobs, url = _skill_one(src)
+    except (ValueError, OSError) as e:
+        return _skill_error(e)
+    text = blobs["SKILL.md"].decode("utf-8", "replace")
+    files = [{"path": p, "size": len(b), "script": bool(SKILL_SCRIPT.search(p) or b[:2] == b"#!")} for p, b in sorted(blobs.items())]
+    warn = []
+    n = sum(f["script"] for f in files)
+    if n:
+        warn.append(f"Berisi {n} file skrip. Skrip tidak jalan otomatis, tapi agent bisa memintanya lewat izin.")
+    if any(SKILL_HIDDEN.search(b.decode("utf-8", "ignore")) for p, b in blobs.items() if p.endswith((".md", ".txt"))):
+        warn.append("Berisi karakter tak terlihat yang bisa menyembunyikan instruksi. Sebaiknya jangan dipasang.")
+    if len(text) > SKILL_TEXT_MAX:
+        warn.append("Isi SKILL.md terlalu panjang, yang tampil hanya bagian awalnya. Baca lengkapnya di GitHub.")
+    # HEAD: link /owner/repo/path tidak bisa dibuka di browser
+    m = re.match(r"^(https://github\.com/[^/]+/[^/]+)/(?!tree/)(.+)$", url)
+    return 200, {"name": name, "description": SKILLCAT.frontmatter(text)[0].get("description", ""), "source": url,
+                 "web_url": f"{m.group(1)}/tree/HEAD/{m.group(2)}" if m else url, "text": text[:SKILL_TEXT_MAX], "files": files,
+                 "warnings": warn, "digest": _skill_digest(blobs), "installed": name in find_skills()}
+
+def skill_add(src, digest, actor=""):
+    """Pasang satu skill dari aplikasi. digest wajib sama dengan pratinjau: yang terpasang persis yang sudah dilihat."""
+    if not re.fullmatch(r"[0-9a-f]{64}", str(digest or "")):
+        return 400, {"error": "digest wajib diisi: buka pratinjau skill dulu"}
+    try:
+        name, blobs, url = _skill_one(src)
+        if _skill_digest(blobs) != digest:
+            return 409, {"error": "isi skill berubah sejak kamu lihat. Buka lagi pratinjaunya sebelum memasang."}
+        with SKILL_LOCK:
+            if name in find_skills() or (HOME / "skills" / name).exists():
+                return 409, {"error": f"skill bernama '{name}' sudah ada, jadi tidak ditimpa"}
+            _skill_write(name, blobs, url)
+    except (ValueError, OSError) as e:
+        return _skill_error(e)
+    audit_log("skill.install", name, actor, source=url)
+    return 200, {"ok": True, "name": name, "info": f"{name} terpasang ({len(blobs)} file)"}
 
 def skill_remove(name):
     d = HOME / "skills" / name
@@ -1560,12 +1657,18 @@ def skill_update(name):
     return 200, {"ok": True, "info": info.split("\n\n")[0].lstrip("• ")}
 
 def skill_command(arg):
-    """/skills · /skills add <github> · /skills update <nama|github> · /skills remove <nama>"""
+    """/skills · /skills cari <kata> · /skills add <github> · /skills update <nama|github> · /skills remove <nama>"""
     sub, _, rest = arg.strip().partition(" ")
     rest = rest.strip()
     try:
         if sub in ("add", "pasang", "install") and rest:
             return skill_install(rest)
+        if sub in ("cari", "search", "find") and rest:
+            code, r = skill_search(rest, 8, 60)
+            if code != 200:
+                return f"⚠️ {r['error']}"
+            return "\n\n".join(f"• {s['name']}{' ✓ terpasang' if s['installed'] else ''}: {_short(s['description'], 120)}\n"
+                               f"  /skills add {s['source']}" for s in r["items"][:20]) or "Tidak ada skill yang cocok. Coba kata lain."
         if sub == "update" and rest:
             src = skill_source(rest)                 # nama skill terpasang; selain itu dianggap alamat GitHub
             return skill_install(src or rest, replace=True, only=rest if src else None)
@@ -1577,7 +1680,7 @@ def skill_command(arg):
         return f"⚠️ {e}"
     sk = find_skills()
     return ("\n".join(f"• {n}: {d[:90]}" for n, (d, _) in sk.items()) or "Belum ada skill.") + (
-        "\n\nPasang dari GitHub: /skills add owner/repo atau link folder skill\n"
+        "\n\nCari (tanpa token AI): /skills cari <kata>\nPasang dari GitHub: /skills add owner/repo atau link folder skill\n"
         "Perbarui: /skills update <nama> · Hapus: /skills remove <nama>")
 
 def t_save_skill(name, description, instructions, scope="global"):
@@ -2849,8 +2952,9 @@ def t_remember(note):
     if not note:
         return "Catatan kosong."
     HOME.mkdir(parents=True, exist_ok=True)
-    lines = MEMORY_FILE.read_text().splitlines() if MEMORY_FILE.exists() else []
-    MEMORY_FILE.write_text("\n".join((lines + [f"- {note}"])[-60:]) + "\n")   # simpan 60 catatan terakhir
+    with MEMORY_LOCK:             # jangan bertabrakan dengan pemadatan memori otomatis
+        lines = MEMORY_FILE.read_text().splitlines() if MEMORY_FILE.exists() else []
+        MEMORY_FILE.write_text("\n".join((lines + [f"- {note}"])[-60:]) + "\n")   # simpan 60 catatan terakhir
     return "Tersimpan ke memori jangka panjang."
 
 TOOLS = {
@@ -3145,6 +3249,7 @@ class LLM:
         self.listed = []          # hasil /models terakhir (untuk memilih pakai nomor)
         self.retries = self.timeout = None   # None = ARVE_LLM_RETRIES / ARVE_LLM_TIMEOUT
         self.exclude = set()      # tool yang tidak boleh dipakai (mis. delegate untuk staf)
+        self.pinned = False       # True: model dipilih khusus untuk peran ini, mode hemat otomatis tidak menggantinya
 
     def clone(self, model=None):
         c = LLM(self.base, self.key, resolve_model(model, self.model) or self.model, self.provider)
@@ -3196,7 +3301,7 @@ class LLM:
             raise EmergencyStopped()
         if tools is None:
             tools = [t for t in tool_schemas() if t["function"]["name"] not in self.exclude]
-        msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h")} for m in messages]
+        msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h", "_t")} for m in messages]
         if cache_breakpoints(self.provider, self.model):
             # prompt caching eksplisit (Claude; Gemini lewat OpenRouter): tools + system dan riwayat sampai pesan
             # pengguna terakhir disimpan di penyedia, langkah berikutnya membacanya ulang dengan harga jauh lebih murah.
@@ -3522,7 +3627,7 @@ def compact_targets(which):
             out.append((f"{proj.name} proyek", proj))
     return out if which in ("memori", "memory", "agents", "aturan", "semua", "all") else None
 
-def compact_file(llm, label, f):
+def compact_file(llm, label, f, **chat_kw):
     """Padatkan satu file lewat model. Hasil ditolak (file tidak diubah) bila ada URL/path/kode/angka yang hilang."""
     if not f.exists() or not f.read_text().strip():
         return f"· {label}: kosong/tidak ada, dilewati."
@@ -3530,7 +3635,7 @@ def compact_file(llm, label, f):
     if len(old) > COMPACT_MAX:
         return f"· {label}: terlalu besar ({len(old)} huruf, maks {COMPACT_MAX}), dilewati."
     msg, _u = llm.chat([{"role": "system", "content": COMPACT_PROMPT},
-                        {"role": "user", "content": f"<<<FILE {f.name}\n{old}\nFILE>>>"}], tools=[])
+                        {"role": "user", "content": f"<<<FILE {f.name}\n{old}\nFILE>>>"}], tools=[], **chat_kw)
     new = re.sub(r"^```\w*\n|\n```$", "", (msg.get("content") or "").strip()).strip()
     if not new:
         return f"· {label}: model tidak memberi hasil, file tidak diubah."
@@ -3541,12 +3646,15 @@ def compact_file(llm, label, f):
     if len(new) >= len(old) * 0.9:
         return f"· {label}: sudah cukup ringkas ({len(old)} huruf), tidak diubah."
     bak = f.with_name(f"{f.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
-    shutil.copy2(f, bak)
-    f.write_text(new.rstrip() + "\n")
+    with MEMORY_LOCK:
+        if not f.exists() or f.read_text() != old:        # ada catatan baru selagi model bekerja: jangan ditimpa
+            return f"· {label}: isinya berubah selagi dipadatkan, file tidak diubah."
+        shutil.copy2(f, bak)
+        f.write_text(new.rstrip() + "\n")
     return (f"✅ {label}: {len(old)} → {len(new)} huruf (±{_est_tokens(old)} → ±{_est_tokens(new)} token). "
             f"Cadangan: {bak}")
 
-def compact_command(llm, arg):
+def compact_command(llm, arg, **chat_kw):
     """/padatkan [memori|agents|semua]"""
     targets = compact_targets(arg)
     if targets is None:
@@ -3554,10 +3662,179 @@ def compact_command(llm, arg):
     lines = []
     for label, f in targets:
         try:
-            lines.append(compact_file(llm, label, f))
+            lines.append(compact_file(llm, label, f, **chat_kw))
         except (RuntimeError, OSError) as e:
             lines.append(f"· {label}: gagal ({e}), file tidak diubah.")
     return "Padatkan memori & aturan:\n" + "\n".join(lines)
+
+# ---- mode hemat otomatis (bawaan aktif): aturan di server, tanpa panggilan AI tambahan, yang memilih per pesan
+#   1. jawaban ringkas untuk pertanyaan ringan   2. model cepat/kuat sesuai pesan (bila modelnya diset)
+#   3. memori dipadatkan sendiri begitu catatan lama tidak lagi muat di prompt
+# Ragu → perilaku biasa: jawaban lengkap, model utama.
+SHORT_HINT = "(Jawab 1–3 kalimat; angka, daftar, dan peringatan tetap lengkap.)"
+AUTO_FAST_HIST = 16000       # huruf riwayat (±4.000 token): di atas ini cache model utama lebih murah daripada pindah model
+AUTO_MODEL_REST = 600        # detik: model cepat/kuat yang baru gagal tidak dicoba lagi, supaya tidak menunggu tiap pesan
+AUTO_MODEL_BAD = {}          # (base, model) → waktu gagal
+_SUFFIX = r"(?:kan|in|an|i)?(?:lah|nya|ya)?\b"
+_ASK_RE = re.compile(r"\?|\b(apa|apakah|siapa|kapan|berapa|mana|dimana|bisakah|bolehkah|what|who|when|where|which|is|are|does)\b")
+# butuh jawaban lengkap atau pekerjaan: tidak pernah dianggap ringan
+_FULL_RE = re.compile(
+    r"\b(?:(?:di|me|men|mem|meng|per)?(?:jelas|rinci|urai|banding|analis[ai]s?|rangkum|ringkas|kerja|periksa|cek|cari|buat|bikin|"
+    r"tulis|susun|rancang|perbaik|benar|bener|ubah|ganti|hapus|tambah|pasang|kirim|jalan|jadwal|baca|buka|unggah|simpan|"
+    r"catat|ingat|hitung|terjemah|tampil|lanjut|pindah|matikan|nyala|aktif|hubung)" + _SUFFIX +
+    r"|detail\w*|lengkap\w*|panjang|mendalam|langkah\w*|cara\w*|tutorial|panduan|kenapa|mengapa|bagaimana|gimana|gmn|"
+    r"laporan\w*|kode\w*|kodingan|coding|ngoding|code|script|skrip|fungsi|error|bug|debug|refactor|audit|review|riset|"
+    r"strategi|rencana|semua|setiap|contoh\w*|daftar\w*|list|tabel|draf\w*|caption|proposal|tolong|coba|bantu\w*|"
+    r"explain|why|how|write|build|create|make|fix|run|check|find|search|show|compare|delete|deploy|install|update|"
+    r"sakit|obat|dosis|darurat|hukum|pajak|bunuh|mati)\b")
+# butuh data terbaru, file, atau koneksi: boleh ringkas, tetapi tetap model utama yang memakai tool
+_DATA_RE = re.compile(
+    r"\b(stok|jual\w*|penjualan|omzet|omset|pendapatan|laba|rugi|pesanan|order\w*|transaksi|pelanggan|produk|toko|bisnis|"
+    r"projek|proyek|tugas|file|folder|repo\w*|server|vps|domain|database|log|status|versi|berita|cuaca|harga|kurs|skor|"
+    r"hari ini|sekarang|tadi|kemarin|besok|minggu|bulan|tahun|terbaru|terakhir|email|kalender|github|instagram|website|web|"
+    r"aplikasi|memori|today|now|latest|price|weather|news)\b")
+_HEAVY_VERB = re.compile(
+    r"\b(?:(?:di|me|men|mem|meng|per)?(?:buat|bikin|tulis|susun|rancang|kerja|perbaik|benar|bener|ubah|ganti|tambah|pindah|"
+    r"optimas|analis[ai]s?|migras|pasang)" + _SUFFIX + r"|buatkan|bikinkan|refactor\w*|debug\w*|audit\w*|review|riset|analyze|"
+    r"write|build|create|fix|implement\w*|deploy|migrate|design|optimi[sz]e)\b")
+_HEAVY_NOUN = re.compile(
+    r"\b(kode\w*|code|script|skrip|fitur\w*|aplikasi\w*|app|api|website|web|halaman|landing page|database|skema|repo\w*|bug|"
+    r"error|tes|test|unit test|server|sistem|arsitektur|modul|framework|fungsi|query|strategi|rencana|business plan|roadmap|"
+    r"proposal|kompetitor|pesaing|pasar|keamanan|keuangan|projek|proyek)\b")
+_GO_ON = re.compile(r"^(ok|oke|okay|ya|iya|yes|gas|lanjut\w*|terus\w*|boleh|setuju|kerjakan|siap|go|next|ulangi|coba lagi)\b")
+
+def auto_on():
+    return os.environ.get("ARVE_AUTO_HEMAT", "1").strip().lower() not in ("0", "false", "no", "off")
+
+def message_weight(text):
+    """'ringan' (pertanyaan pendek), 'berat' (coding/analisa/perencanaan), atau 'biasa'. Ragu → 'biasa'."""
+    t = (text or "").split("\n[Lampiran dari pengguna", 1)[0].strip().lower()
+    if not t:
+        return "biasa"
+    if "```" in t or "traceback (most recent" in t or (_HEAVY_VERB.search(t) and _HEAVY_NOUN.search(t)):
+        return "berat"
+    if len(t) > 120 or "\n" in t or re.search(r"[/\\`{}<>=@]|\.\w{1,5}\b", t):
+        return "biasa"                      # panjang, path, URL, kode, atau nama file
+    return "ringan" if _ASK_RE.search(t) and not _FULL_RE.search(t) else "biasa"
+
+def auto_plan(messages, user_text, images=None):
+    """(tingkat model, jawab ringkas?) untuk pesan ini. Dipanggil setelah pesan pengguna masuk ke messages."""
+    if (not auto_on() or CURRENT_ROLE not in (None, "", "ceo")
+            or isinstance(UI, (JobUI, CompanyUI, SubUI, BgUI))):
+        return "utama", False
+    prev = messages[0].get("_t") or "utama"
+    if images:
+        tier, short = "utama", False        # model utama yang dipilih pengguna untuk membaca gambar
+    elif prev == "kuat" and (user_text.startswith("[Catatan baru") or
+                             (len(user_text) <= 40 and _GO_ON.match(user_text.strip().lower()))):
+        tier, short = "kuat", False         # "lanjut" setelah pekerjaan berat: tetap model yang sama
+    else:
+        weight = message_weight(user_text)
+        last = next((m for m in reversed(messages[:-1]) if m.get("role") == "assistant"), None)
+        asked = bool(last) and "?" in str(last.get("content") or "")[-300:]
+        short = weight == "ringan" and not asked
+        chatty = short or light_chat_ok(messages, user_text)
+        worked = False                      # giliran sebelumnya memakai tool: pertanyaan ini mungkin tentang hasilnya
+        for m in reversed(messages[1:-1]):
+            if m.get("role") == "user":
+                break
+            worked = worked or m.get("role") == "tool"
+        size = sum(len(str(m.get("content") or "")) for m in messages[1:])
+        fast = chatty and not worked and size <= AUTO_FAST_HIST and not _DATA_RE.search(user_text.lower())
+        tier = "hemat" if fast else "kuat" if weight == "berat" else "utama"
+    messages[0]["_t"] = tier
+    return tier, short and not concise_on()
+
+def auto_model(llm, tier):
+    """LLM untuk tingkat ini, atau llm itu sendiri bila modelnya tidak diset, sama, dikunci, atau baru saja gagal."""
+    env = TIERS.get(tier)
+    if not env or not (os.environ.get(env) or "").strip() or getattr(llm, "pinned", False):
+        return llm
+    alt = llm.clone(tier)
+    if alt.model == llm.model or time.time() - AUTO_MODEL_BAD.get((alt.base, alt.model), 0) < AUTO_MODEL_REST:
+        return llm
+    alt.exclude, alt.retries, alt.timeout = llm.exclude, llm.retries, llm.timeout
+    if tier == "hemat":                     # model cepat yang lambat tidak ada gunanya: cepat menyerah, pakai utama
+        alt.retries, alt.timeout = 1, min(60, llm.timeout or _env_int("ARVE_LLM_TIMEOUT", 180))
+    return alt
+
+def auto_model_failed(alt, err):
+    AUTO_MODEL_BAD[(alt.base, alt.model)] = time.time()
+    UI.info(f"Model {alt.model} gagal ({str(err)[:120]}); memakai model utama.")
+
+def auto_compact_due():
+    """True bila memori melewati yang muat di prompt. Paling sering sekali sehari, dan hanya bila sudah tumbuh
+    minimal 20% sejak percobaan terakhir, jadi hasil yang ditolak tidak diulang terus."""
+    try:
+        if not auto_on() or not MEMORY_FILE.exists() or emergency_state() or over_budget():
+            return False
+        size = len(MEMORY_FILE.read_text())
+        if not MEMORY_PROMPT_MAX < size <= COMPACT_MAX:
+            return False
+        with contextlib.closing(DB.connect(db_path())) as con:
+            st = json.loads(DB.meta_get(con, "auto_compact") or "{}")
+        return time.time() - st.get("ts", 0) >= 86400 and size > st.get("size", 0) * 1.2
+    except Exception:
+        return False
+
+def _auto_compact_mark():
+    with DB.tx(db_path()) as con:
+        DB.meta_set(con, "auto_compact", json.dumps({"ts": time.time(), "size": len(MEMORY_FILE.read_text())}))
+
+def auto_compact(llm):
+    """Padatkan memori di belakang layar setelah jawaban terkirim (chat tidak menunggu). Kembalikan thread atau None.
+    AGENTS.md tidak disentuh: itu aturan yang ditulis pengguna, pemadatannya tetap lewat /padatkan."""
+    if not auto_compact_due():
+        return None
+    try:
+        _auto_compact_mark()                # ditandai dulu, supaya pesan berikutnya tidak memulai yang kedua
+    except Exception:
+        return None
+    alt, tid = llm.clone(), CURRENT_TASK
+    def run():
+        try:
+            out = compact_file(alt, "memori", MEMORY_FILE, stoppable=False, task_id=tid)
+            _auto_compact_mark()
+        except Exception as e:
+            out = f"· memori: gagal ({e}), file tidak diubah."
+        audit_log("memory.compact", "memori", "otomatis", result=out[:300])
+        activity("🗜 Memori otomatis: " + out)
+    th = _threading.Thread(target=run, daemon=True)
+    th.start()
+    return th
+
+def auto_command(arg):
+    """/hemat [on|off]: mode hemat otomatis (disimpan di .env, langsung berlaku)."""
+    a = (arg or "").strip().lower()
+    if a in ("on", "nyala", "aktif", "1", "ya"):
+        val = "1"
+    elif a in ("off", "mati", "nonaktif", "0", "tidak"):
+        val = "0"
+    elif not a:
+        name = lambda env: (os.environ.get(env) or "").strip() or "belum diset, memakai model utama"
+        size = len(MEMORY_FILE.read_text()) if MEMORY_FILE.exists() else 0
+        return (f"Mode hemat otomatis {'AKTIF' if auto_on() else 'mati'}.\n"
+                "- Pertanyaan ringan dijawab singkat; kode, laporan, dan \"jelaskan\" tetap lengkap.\n"
+                f"- Model cepat (ARVE_MODEL_ECONOMICAL): {name('ARVE_MODEL_ECONOMICAL')}\n"
+                f"- Model pintar (ARVE_MODEL_STRONG): {name('ARVE_MODEL_STRONG')}\n"
+                f"- Memori {size} huruf; dipadatkan sendiri di atas {MEMORY_PROMPT_MAX}.\n"
+                "Ubah: /hemat on · /hemat off")
+    else:
+        return "Pakai: /hemat on · /hemat off · /hemat (lihat status)"
+    env_write("ARVE_AUTO_HEMAT", val)
+    os.environ["ARVE_AUTO_HEMAT"] = val
+    return "✅ Mode hemat otomatis " + ("aktif." if val == "1" else "dimatikan: jawaban, model, dan memori seperti biasa.")
+
+def chat_command(llm, text):
+    """Perintah hemat yang juga berlaku di chat aplikasi dan dashboard. None = pesan biasa."""
+    cmd, _, arg = (text or "").strip().partition(" ")
+    if cmd == "/hemat":
+        return auto_command(arg)
+    if cmd == "/ringkas":
+        return concise_command(arg)
+    if cmd == "/padatkan":
+        return compact_command(llm, arg, stoppable=False)
+    return None
 
 def system_prompt(exclude=()):
     return "\n\n".join(t for _, t in _prompt_parts(exclude))
@@ -3619,6 +3896,7 @@ def trim_context(messages):
             m["content"] = m["content"][:300] + "\n…[dipangkas untuk hemat konteks]"
 
 import threading as _threading
+MEMORY_LOCK = _threading.Lock()
 STOP = _threading.Event()      # /stop dari pengguna: hentikan tugas yang sedang berjalan di langkah berikutnya
 STOP_WORDS = {"/stop", "stop", "berhenti", "hentikan", "stop dulu", "/batal", "batal", "cancel"}
 
@@ -3703,7 +3981,10 @@ def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude
     STOP.clear()
     PENDING_IMAGES.clear()
     try:
-        return _turn(llm, messages, user_text, extra_system, max_steps, images, auto_continue)
+        out = _turn(llm, messages, user_text, extra_system, max_steps, images, auto_continue)
+        if CURRENT_ROLE in (None, "", "ceo") and not isinstance(UI, (JobUI, CompanyUI, SubUI, BgUI)):
+            auto_compact(llm)
+        return out
     except RuntimeError as e:
         if any(isinstance(m.get("content"), list) for m in messages) and re.search(r"HTTP 4\d\d|image|vision|multimodal", str(e), re.I):
             raise RuntimeError(f"{e}\n\n💡 Model {llm.model} kemungkinan tidak bisa membaca gambar. "
@@ -3790,8 +4071,21 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
         messages.append({"role": "user", "content": parts + [part for _, part in images]})
     else:
         messages.append({"role": "user", "content": text})
-    if not images and light_chat_ok(messages, user_text) and _light_turn(llm, messages):
-        return
+    tier, short = auto_plan(messages, user_text, images)
+    main, llm = llm, auto_model(llm, tier)          # llm = model untuk pesan ini, main = model utama (cadangan)
+    if not images and light_chat_ok(messages, user_text):
+        try:
+            if _light_turn(llm, messages):
+                return
+        except RuntimeError as e:
+            if llm is main:
+                raise
+            auto_model_failed(llm, e)
+            if _light_turn(main, messages):
+                return
+        llm = main
+    if short:
+        messages[-1]["content"] += "\n" + SHORT_HINT      # di pesan, bukan di prompt sistem: cache awal prompt tetap kena
     steps = max_steps or MAX_STEPS
     budget, used, rounds = steps, 0, 0
     while True:
@@ -3814,8 +4108,19 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
             messages.append({"role": "user", "content": "[Catatan baru dari pengguna selagi kamu bekerja; ikuti] "
                                                         + "\n".join(notes)})
         UI.busy()
-        msg, usage = llm.chat(messages)
+        try:
+            msg, usage = llm.chat(messages)
+        except RuntimeError as e:
+            if llm is main:
+                raise
+            auto_model_failed(llm, e)
+            llm = main
+            msg, usage = llm.chat(messages)
         _check_stop()
+        if tier == "hemat" and llm is not main and (msg.get("tool_calls") or not msg.get("content")):
+            llm = main                   # ternyata butuh tool: bukan pesan ringan, model utama yang mengerjakan
+            msg, usage = llm.chat(messages)
+            _check_stop()
         msg = {k: v for k, v in msg.items() if k in ("role", "content", "tool_calls") and v is not None}
         msg.setdefault("content", "")
         msg["role"] = "assistant"
@@ -3832,7 +4137,8 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
         calls = msg.get("tool_calls") or []
         if not calls:
             if usage:
-                UI.info(f"[token: in {usage.get('prompt_tokens','?')} / out {usage.get('completion_tokens','?')}]")
+                UI.info(f"[token: in {usage.get('prompt_tokens','?')} / out {usage.get('completion_tokens','?')}"
+                        + ("" if llm is main else f" · {llm.model}") + "]")
             return
         for tc in calls:
             name, args = tc["function"]["name"], tc["function"].get("arguments", "{}")
@@ -4307,6 +4613,7 @@ def run_ceo(llm, text, ui, messages=None):
     co_init()
     r = co_roles().get("ceo", {})
     ceo = llm.clone(r.get("model") or "kuat")          # perencanaan: model kuat bila diset
+    ceo.pinned = bool(r.get("model"))
     ceo.exclude = role_exclude(r.get("tools") or ROLE_DEFAULT_TOOLS["ceo"].split(",")) - {"delegate"}   # CEO: tanpa tulis/shell
     saved = (UI, CURRENT_ROLE, ACTIVE_LLM)
     UI, CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS = ui, "ceo", llm, 0
@@ -4839,7 +5146,7 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/stop · /darurat · /status · /mode · /models · /usage · /ringkas · /padatkan · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/stop · /darurat · /status · /mode · /models · /usage · /hemat · /ringkas · /padatkan · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
                 elif cmd == "/undo":
                     bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
@@ -4885,6 +5192,8 @@ def run_telegram(llm):
                     bot.send_md(chat, status_text(llm))
                 elif cmd == "/usage":
                     bot.send(chat, usage_text())
+                elif cmd == "/hemat":
+                    bot.send(chat, auto_command(arg))
                 elif cmd == "/ringkas":
                     bot.send(chat, concise_command(arg))
                 elif cmd == "/padatkan":
@@ -5318,9 +5627,27 @@ def _conv_history(cid):
             CONV_MSGS.pop(next(iter(CONV_MSGS)))
     return h
 
+def chat_run_command(llm, cid, tid, text, stream):
+    """/hemat, /ringkas, /padatkan dari chat aplikasi/web: dijawab langsung, tanpa agent. False = bukan perintah itu."""
+    path = db_path()
+    try:
+        answer = chat_command(llm, text)
+    except Exception as e:
+        answer = f"⚠️ {type(e).__name__}: {e}"
+    if answer is None:
+        return False
+    DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
+    stream.emit("assistant.delta", text=answer)
+    DB.msg_add(path, cid, "assistant", answer, task_id=tid)
+    DB.task_update(path, tid, _now_label(), status=DB.COMPLETED, actor="agent", result=answer[:20000], force=True)
+    stream.emit("task.completed", text=answer, conversation_id=cid, files=[])
+    return True
+
 def chat_run(llm, cid, tid, text, mode, stream, files=None):
     """Jalankan satu pesan chat sebagai tugas. Dipanggil di thread terpisah."""
     global UI, CURRENT_TASK
+    if not files and (text or "").lstrip().startswith("/") and chat_run_command(llm, cid, tid, text, stream):
+        return
     if not AGENT_LOCK.acquire(timeout=side_wait()):
         # agent utama sibuk (tugas latar belakang, pesan lain, jadwal): jawab lewat chat samping. Pesan berlampiran
         # butuh agent utama, jadi masuk antrean dan tampil di bilah tugas; chat tetap bisa dipakai selama menunggu.
@@ -6098,7 +6425,7 @@ ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
 ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
             "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
-            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_MAX_STEPS", "ARVE_AUTO_CONTINUE", "ARVE_CONCISE", "ARVE_LIGHT_CHAT", "ARVE_LLM_STREAM", "ARVE_LLM_RETRIES", "ARVE_LLM_TIMEOUT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
+            "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_MAX_STEPS", "ARVE_AUTO_CONTINUE", "ARVE_AUTO_HEMAT", "ARVE_CONCISE", "ARVE_LIGHT_CHAT", "ARVE_LLM_STREAM", "ARVE_LLM_RETRIES", "ARVE_LLM_TIMEOUT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
             "ARVEPOS_REPORT_URL", "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_URL", "ARVEMART_REPORT_TOKEN"]
 
 def env_read():
@@ -6145,7 +6472,7 @@ def _tail(f, n=6000):
 V1_SETTINGS = {"ARVE_DAILY_TOKENS": r"\d{0,12}", "ARVE_MONTHLY_TOKENS": r"\d{0,13}",
                "ARVE_MODEL_ECONOMICAL": MODEL_RE, "ARVE_MODEL_STRONG": MODEL_RE,
                "ARVE_APPROVAL": r"manual|auto|coding|smart|all", "ARVE_APPROVAL_TTL_HOURS": r"\d{1,4}",
-               "ARVE_CONCISE": r"[01]", "ARVE_LIGHT_CHAT": r"[01]"}
+               "ARVE_CONCISE": r"[01]", "ARVE_LIGHT_CHAT": r"[01]", "ARVE_AUTO_HEMAT": r"[01]"}
 
 def _v1_task(t, events=False):
     out = {k: t[k] for k in ("id", "title", "owner", "status", "detail", "notes", "result", "created_ts", "updated_ts",
@@ -6344,6 +6671,12 @@ def api_v1(llm, method, path, q, body, actor="api"):
     if head == "skills":
         if rid is None and method == "GET":
             return 200, {"items": skill_list()}
+        if rid == "search" and len(parts) == 2 and method == "GET":
+            return skill_search((q.get("q") or [""])[0], _qi(q, "limit", 30, 1, 100))
+        if rid == "preview" and len(parts) == 2 and method == "GET":
+            return skill_preview((q.get("source") or [""])[0])
+        if rid == "install" and len(parts) == 2 and method == "POST":
+            return skill_add(g("source"), g("digest"), actor)
         if rid and sub == "update" and len(parts) == 3 and method == "POST":
             return skill_update(rid)
     if head == "system" and method == "GET":
@@ -7584,6 +7917,7 @@ HELP = """Perintah:
   /role      daftar divisi · /role <nama> <deskripsi> · /role <nama> model <id>
   /tasks     papan tugas · /approvals · /approve N · /reject N
   /usage     pemakaian token (hari ini & 7 hari) + rincian prompt chat baru
+  /hemat     mode hemat otomatis on/off (jawaban, model, dan memori diatur sendiri)
   /ringkas   mode ringkas on/off (jawaban lebih padat)
   /padatkan  padatkan memori/AGENTS.md (cadangan otomatis)
   /darurat   EMERGENCY STOP: hentikan semua tugas & jadwal (/darurat off untuk melanjutkan)
@@ -7652,7 +7986,7 @@ def main():
     ap.add_argument("--mcp", nargs="+", metavar="ARG",
                     help="kelola MCP: add <nama> <url> [token] · remove <nama> · off/on <nama> · list")
     ap.add_argument("--skill", nargs="+", metavar="ARG",
-                    help="kelola skill: add <github> · update <nama> · remove <nama> · list")
+                    help="kelola skill: cari <kata> · add <github> · update <nama> · remove <nama> · list")
     ap.add_argument("--reports", nargs="+", metavar="ARG",
                     help="penerima laporan projek: add <nama> [judul] · rotate <nama> · revoke <nama> · "
                          "remove <nama> · show <nama> · list")
@@ -7806,6 +8140,8 @@ def main():
                 CURRENT_CALL = None
             elif cmd == "/usage":
                 print(usage_text())
+            elif cmd == "/hemat":
+                print(auto_command(arg))
             elif cmd == "/ringkas":
                 print(concise_command(arg))
             elif cmd == "/padatkan":

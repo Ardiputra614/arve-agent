@@ -2420,7 +2420,7 @@ class TestPromptBudget(unittest.TestCase):
             def chat(self, messages, tools=None, **kw):
                 if tools is None:
                     tools = [t for t in A.tool_schemas() if t["function"]["name"] not in self.exclude]
-                msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h")} for m in messages]
+                msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h", "_t")} for m in messages]
                 seen.append((msgs, tools))
                 return {"role": "assistant", "content": "ok"}, {}
 
