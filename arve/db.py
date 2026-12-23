@@ -375,7 +375,9 @@ def approvals_clear(path):
 
 
 def convs_clear(path):
+    _topics_ready(path)
     with tx(path) as con:
+        con.execute("DELETE FROM topics")
         con.execute("UPDATE tasks SET conversation_id = NULL WHERE conversation_id IS NOT NULL")
         return con.execute("DELETE FROM conversations").rowcount
 
@@ -589,7 +591,55 @@ def convs(path, limit=50):
                       "FROM conversations c ORDER BY updated_ts DESC LIMIT ?", (int(limit),))
 
 
+# ---------------------------------------------------------------- topik
+# Topik = percakapan yang diberi nama dan catatan pendek. Tabel terpisah, dibuat bila belum ada, tanpa menaikkan
+# versi skema (sama seperti lampiran), jadi 'arve rollback' tetap bisa membuka database ini.
+_TOPICS_SQL = """
+    CREATE TABLE IF NOT EXISTS topics (
+        conversation_id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        created_ts REAL NOT NULL
+    );
+"""
+
+
+def _topics_ready(path):
+    with contextlib.closing(connect(path)) as con:
+        con.executescript(_TOPICS_SQL)
+
+
+def topics(path):
+    """Urut dibuat: letaknya di deretan topik tidak pindah-pindah."""
+    _topics_ready(path)
+    return rows(path, "SELECT t.conversation_id, t.name, t.note, c.updated_ts FROM topics t "
+                      "JOIN conversations c ON c.id = t.conversation_id ORDER BY t.created_ts, t.conversation_id")
+
+
+def topic_get(path, cid):
+    _topics_ready(path)
+    r = rows(path, "SELECT conversation_id, name, note FROM topics WHERE conversation_id = ?", (int(cid),))
+    return r[0] if r else None
+
+
+def topic_set(path, cid, name, note):
+    _topics_ready(path)
+    with tx(path) as con:
+        con.execute("INSERT OR IGNORE INTO topics(conversation_id, name, created_ts) VALUES(?,?,?)",
+                    (int(cid), name, time.time()))
+        con.execute("UPDATE topics SET name = ?, note = ? WHERE conversation_id = ?", (name, note, int(cid)))
+        con.execute("UPDATE conversations SET title = ? WHERE id = ?", (name, int(cid)))
+
+
+def topic_remove(path, cid):
+    """Lepas label topik. Percakapannya tetap ada di riwayat."""
+    _topics_ready(path)
+    with tx(path) as con:
+        return con.execute("DELETE FROM topics WHERE conversation_id = ?", (int(cid),)).rowcount > 0
+
+
 def conv_delete(path, cid):
+    topic_remove(path, cid)
     with tx(path) as con:
         con.execute("UPDATE tasks SET conversation_id = NULL WHERE conversation_id = ?", (int(cid),))
         return con.execute("DELETE FROM conversations WHERE id = ?", (int(cid),)).rowcount

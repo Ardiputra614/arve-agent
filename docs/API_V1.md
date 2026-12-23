@@ -111,6 +111,10 @@ GET  /conversations/{id}           detail + active_task_id (tugas yang masih ber
 GET  /conversations/{id}/messages?after=
 DELETE /conversations/{id}       hapus satu percakapan
 DELETE /conversations           hapus semua percakapan
+GET    /topics                  topik: {conversation_id, name, note, updated_ts}, urut dibuat
+POST   /topics                  {"name", "note"?, "conversation_id"?} → percakapan agent bernama (baru, atau yang sudah ada)
+PATCH  /topics/{id}             {"name"?, "note"?} (nama maks 40 huruf, catatan maks 600)
+DELETE /topics/{id}             lepas label topik; percakapannya tetap ada
 ```
 
 Hasil tugas terjadwal dan siklus perusahaan masuk sebagai pesan `assistant` di percakapan berjudul **⏰ Hasil jadwal** (dibuat otomatis, dan dibuat lagi bila dihapus). `meta.files` berisi file yang dikirim atau ditulis tugas itu.

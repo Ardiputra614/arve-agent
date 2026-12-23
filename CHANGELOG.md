@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Topik terpisah**
+- Buat topik (mis. Toko) dari deretan di atas Chat. Tiap topik punya riwayat dan catatan pendek sendiri; hanya itu yang ikut ke AI untuk topik tersebut. API baru `/api/v1/topics`. Perlu aplikasi 1.0.13 untuk di HP.
+
 **Daftar Tugas**
 - Obrolan biasa (mis. "halo bro") dan pertanyaan tidak lagi masuk daftar Tugas. Yang tampil hanya pekerjaan latar belakang, tugas yang kamu atau divisi buat, dan yang sedang menunggu izinmu. Catatan chat lama ikut dikeluarkan dari daftar saat server dimulai.
 

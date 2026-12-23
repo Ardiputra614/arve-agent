@@ -74,6 +74,25 @@ class TestApiV1(unittest.TestCase):
         summary = self.r("GET", "/api/v1/dashboard/summary")[1]["tasks"]
         self.assertEqual(sum(summary["by_status"].values()), len(listed))
 
+    def test_topics(self):
+        code, t = self.r("POST", "/api/v1/topics", {"name": "  Toko  ", "note": "jual kopi"})
+        self.assertEqual((code, t["name"], t["note"]), (201, "Toko", "jual kopi"), t)
+        cid = t["conversation_id"]
+        self.assertIn(cid, [x["conversation_id"] for x in self.r("GET", "/api/v1/topics")[1]["items"]])
+        self.assertEqual(self.r("GET", f"/api/v1/conversations/{cid}")[1]["title"], "Toko")
+        code, t = self.r("PATCH", f"/api/v1/topics/{cid}", {"note": "x" * 900})
+        self.assertEqual((code, t["name"], len(t["note"])), (200, "Toko", 600))
+        self.assertEqual(self.r("POST", "/api/v1/topics", {"name": " "})[0], 400)
+        self.assertEqual(self.r("POST", "/api/v1/topics", {"name": "a", "conversation_id": 999999})[0], 400)
+        self.assertEqual(self.r("PATCH", "/api/v1/topics/999999", {"name": "a"})[0], 404)
+        # lepas label: percakapannya tetap ada
+        self.assertEqual(self.r("DELETE", f"/api/v1/topics/{cid}")[0], 200)
+        self.assertEqual(self.r("GET", f"/api/v1/conversations/{cid}")[0], 200)
+        # hapus percakapan: topiknya ikut hilang
+        cid = self.r("POST", "/api/v1/topics", {"name": "Lirasa"})[1]["conversation_id"]
+        self.assertEqual(self.r("DELETE", f"/api/v1/conversations/{cid}")[0], 200)
+        self.assertNotIn(cid, [x["conversation_id"] for x in self.r("GET", "/api/v1/topics")[1]["items"]])
+
     def test_rules_and_free_mode(self):
         code, r = self.r("POST", "/api/v1/rules", {"action": "allow", "pattern": "github__create_branch"})
         self.assertEqual((code, r["pattern"], r["warning"]), (201, "github:create_branch", None))

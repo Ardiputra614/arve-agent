@@ -68,6 +68,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}tr.sel td{back
 .tabs button{background:none;border:0;padding:9px 14px;color:var(--muted);cursor:pointer;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
 .tabs button.on{color:var(--text);border-bottom-color:var(--accent)}
 .chat{display:flex;flex-direction:column;height:calc(100vh - 150px)}
+.topics{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.topics .btn.on{border-color:var(--accent);background:var(--hover)}.tnote{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);margin:0 0 6px}.tnote span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msgs{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:4px 4px 12px}
 .m{max-width:78%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;word-break:break-word}
 .m.user{align-self:flex-end;background:var(--grad);color:#fff;border-bottom-right-radius:4px}
@@ -219,7 +220,7 @@ async overview(){const [s,h,y,p]=await Promise.all([api("/dashboard/summary"),ap
     try{const r=await papi("/update",{});toast(r.message);setTimeout(()=>location.reload(),70000)}catch(x){b.disabled=false;b.textContent="Update sekarang";fail(x)}};
   timer=setInterval(()=>page==="overview"&&R.overview().catch(()=>{}),15000)},
 async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,bgKey="";
-  $("#content").innerHTML=`<div class="split"><div class="chat"><div id="freebar"></div><div class="msgs" id="msgs"><div class="empty">Mulai percakapan baru, atau pilih di kanan.</div></div>
+  $("#content").innerHTML=`<div class="split"><div class="chat"><div id="freebar"></div><div id="topics"></div><div class="msgs" id="msgs"><div class="empty">Mulai percakapan baru, atau pilih di kanan.</div></div>
   <div class="bgbar" id="bgbar"></div><form id="cf" class="composer"><div class="pend" id="pend"></div><div class="rowc"><button type="button" class="btn" id="attb" title="Lampirkan gambar atau dokumen">${ico("clip")}</button>
   <input type="file" id="fi" multiple hidden><select id="mode" title="Lawan bicara"><option value="agent">Agent</option><option value="ceo">CEO</option></select>
   <textarea id="txt" rows="2" placeholder="Tulis pesan… (Ctrl+Enter kirim; tarik atau tempel file untuk melampirkan)"></textarea><button class="btn pri" id="send">Kirim</button></div></form></div>
@@ -235,7 +236,18 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
   const cf=$("#cf");cf.ondragover=e=>{e.preventDefault();cf.classList.add("drag")};cf.ondragleave=()=>cf.classList.remove("drag");
   cf.ondrop=e=>{e.preventDefault();cf.classList.remove("drag");pick(e.dataTransfer.files)};
   $("#txt").onpaste=e=>{const fs=[...(e.clipboardData||{}).files||[]];if(fs.length){e.preventDefault();pick(fs)}};
-  async function open(id){cid=id;box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';
+  // topik: percakapan bernama dengan riwayat dan catatan pendek sendiri
+  let topics=[];
+  const fresh=()=>{cid=null;lastId=0;drawBg([]);ESS.forEach(x=>x.close());ESS.clear();box.innerHTML='<div class="empty">Percakapan baru.</div>';drawTopics()};
+  async function drawTopics(){try{topics=(await api("/topics")).items}catch(e){return}const el=$("#topics");if(!el)return;const t=topics.find(x=>x.conversation_id===cid);
+    el.innerHTML=`<div class="topics"><button type="button" class="btn sm ${t?"":"on"}" data-c="">Umum</button>${topics.map(x=>`<button type="button" class="btn sm ${x.conversation_id===cid?"on":""}" data-c="${x.conversation_id}">${esc(x.name)}</button>`).join("")}<button type="button" class="btn sm" data-new>+ Topik</button></div>`+
+      (t?`<div class="tnote"><span>Catatan topik: ${t.note?esc(t.note):"belum ada"}</span> <button type="button" class="btn sm" data-note>Ubah</button> <button type="button" class="btn sm" data-drop>Lepas topik</button></div>`:"");
+    el.querySelectorAll("[data-c]").forEach(b=>b.onclick=async()=>{try{if(b.dataset.c)return await open(+b.dataset.c);
+      const g=(await api("/conversations")).items.find(x=>x.mode==="agent"&&x.title!=="⏰ Hasil jadwal"&&!topics.some(y=>y.conversation_id===x.id));g?await open(g.id):fresh()}catch(e){fail(e)}});
+    el.querySelector("[data-new]").onclick=async()=>{const n=prompt("Nama topik baru (mis. Toko):");if(!n||!n.trim())return;try{const r=await api("/topics","POST",{name:n});await open(r.conversation_id)}catch(e){fail(e)}};
+    if(t){el.querySelector("[data-note]").onclick=async()=>{const n=prompt("Catatan pendek untuk topik ini (maks 600 huruf):",t.note);if(n===null)return;try{await api("/topics/"+cid,"PATCH",{note:n});drawTopics()}catch(e){fail(e)}};
+      el.querySelector("[data-drop]").onclick=async()=>{if(!confirm(`Lepas topik "${t.name}"? Percakapannya tetap ada di daftar.`))return;try{await api("/topics/"+cid,"DELETE");drawTopics()}catch(e){fail(e)}}}}
+  async function open(id){cid=id;drawTopics();box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';
     ESS.forEach(x=>x.close());ESS.clear();try{const c1=await api(`/conversations/${id}`);(c1.active_task_ids||[]).forEach(t=>follow(t,`/api/v1/chat/stream/${t}`,true))}catch(e){}bgPoll()}
   // tugas latar belakang: chat tetap bisa dipakai; hasilnya masuk sebagai pesan baru
   const drawBg=items=>{const el=$("#bgbar");if(!el)return;el.innerHTML=items.map(b=>`<div class="bgi">${b.running?"⏳":"🕒"}<span title="${esc(b.title)}">#${b.id} ${esc(b.title)} · ${b.running?`${b.kind==="chat"?"dikerjakan":"berjalan"}, langkah ${b.steps}${b.last_tool?" ("+esc(b.last_tool)+")":""}`:b.status==="approval_required"?"menunggu izin":b.status==="review"?"menunggu jawabanmu (balas di chat)":"antre ke-"+(b.queue_position||"?")}</span><button class="btn sm" data-n="${b.id}">Arahkan</button><button class="btn sm" data-x="${b.id}">Hentikan</button></div>`+(b.ask?`<div class="bga" data-a="${b.id}"></div>`:"")).join("");
@@ -247,7 +259,7 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
       const m=await api(`/conversations/${cid}/messages?after=${lastId}`);m.items.forEach(x=>{lastId=Math.max(lastId,x.id);if((x.meta||{}).background&&x.role==="assistant")add("assistant",x.content,(x.meta||{}).files)})}catch(e){}}
   timer=setInterval(()=>page==="chat"&&bgPoll(),4000);
   table($("#convs"),c.items,[["title","Judul"],["updated_ts","Terakhir",r=>fmt(r.updated_ts)]],{onRow:r=>open(r.id).catch(fail),per:10});
-  $("#newc").onclick=()=>{cid=null;lastId=0;drawBg([]);box.innerHTML='<div class="empty">Percakapan baru.</div>'};
+  $("#newc").onclick=fresh;drawTopics();
   $("#txt").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))cf.requestSubmit()};
   cf.onsubmit=async e=>{e.preventDefault();const t=$("#txt").value.trim();if(!t&&!pend.length)return;$("#send").disabled=true;
     try{const ups=[];for(let i=0;i<pend.length;i++){$("#send").textContent=`Mengunggah ${i+1}/${pend.length}…`;ups.push(await upload(pend[i].file,cid))}
