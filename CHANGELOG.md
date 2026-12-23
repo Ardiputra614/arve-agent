@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Hemat token**
+- **Riwayat obrolan dibatasi** di aplikasi, dashboard, dan Telegram: setelah 12 giliran, yang dikirim ke AI tinggal 8 giliran terakhir dari percakapan itu. Semua pesan tetap tersimpan. Setelan `ARVE_HISTORY_TURNS` (bawaan 12, `0` = tanpa batas).
+
 ## 2.19.0
 
 **Notifikasi HP lewat Firebase**
