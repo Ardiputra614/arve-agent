@@ -1,21 +1,25 @@
 # API v1
 
-Alamat dasar: `<alamat panel>/api/v1`, misalnya `http://127.0.0.1:8090/api/v1` (lewat SSH tunnel) atau domain HTTPS milikmu sendiri. Tidak ada domain yang ditanam di kode. API hidup bersama admin panel, jadi butuh `ARVE_PANEL_PASSWORD` (minimal 8 karakter).
+Alamat dasar: `<alamat panel>/api/v1`, misalnya `http://127.0.0.1:8090/api/v1` (lewat SSH tunnel) atau domain HTTPS milikmu sendiri. Tidak ada domain yang ditanam di kode. API hidup bersama admin panel, jadi butuh password panel (`arve panel-password`).
 
 API lama `/api/...` tetap jalan untuk panel yang sekarang.
 
 ## Autentikasi
 
 ```
-POST /auth/login     {"password": "...", "device": "HP Android"}  →  {"token": "arve_...", "token_type": "Bearer", "expires_ts": ...}
+POST /auth/login     {"password": "...", "code": "123456", "device": "HP Android"}  →  {"token": "arve_...", "token_type": "Bearer", "expires_ts": ...}
 POST /auth/refresh   (Bearer)  →  token baru, token lama dicabut
 POST /auth/logout    (Bearer)  →  token dicabut
 GET  /auth/tokens               daftar token aktif (tanpa isinya)
 DELETE /auth/tokens/{id}        cabut token
+DELETE /auth/tokens             cabut semua token dan sesi browser lain  →  {"revoked": 3}
+GET  /auth/security             {"two_factor", "password_short", "public"}
 GET  /me
 ```
 
-Kirim token di header `Authorization: Bearer arve_...`. Token berlaku 30 hari; database hanya menyimpan hash-nya. Gagal login 8 kali dari satu IP dikunci 15 menit (sama dengan panel).
+Kirim token di header `Authorization: Bearer arve_...`. Token berlaku 30 hari; database hanya menyimpan hash-nya. Gagal login 8 kali dari satu IP dikunci 15 menit (sama dengan panel). Semua token dicabut saat password panel atau kode autentikator diganti.
+
+`code` hanya perlu bila kode autentikator aktif (`arve 2fa on`). Tanpa kode, jawabannya 401 dengan `"need_code": true`. Klien yang belum punya kolom kode bisa mengirim password yang langsung diikuti 6 angka kodenya.
 
 Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X-Arve: 1` wajib (cegah CSRF).
 
@@ -53,7 +57,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | DELETE | `/usage` | kosongkan riwayat pemakaian token |
 | GET | `/emergency` | `{active, state}` |
 | POST | `/emergency` | `{"active": true\|false, "reason": "..."}`: hentikan atau lanjutkan semua kerja agent |
-| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL`, `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan), `ARVE_AUTO_HEMAT` (`0`/`1`, mode hemat otomatis), `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` (nama model, kosong = model utama) |
+| GET/PATCH | `/settings` | PATCH hanya `ARVE_DAILY_TOKENS`, `ARVE_MONTHLY_TOKENS`, `ARVE_APPROVAL` (hanya memperketat; melonggarkan → 403, lewat SSH `arve access mode …`), `ARVE_APPROVAL_TTL_HOURS`, `ARVE_CONCISE` (`0`/`1`, mode ringkas), `ARVE_LIGHT_CHAT` (`0`/`1`, jalur ringan), `ARVE_AUTO_HEMAT` (`0`/`1`, mode hemat otomatis), `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` (nama model, kosong = model utama) |
 | POST | `/memory/compact` | `{"target": "memori"\|"agents"\|"semua"}` → padatkan memori/`AGENTS.md` lewat AI. Hasil `{"items": [{label, result}]}`. File asli dicadangkan (`*.bak-<tanggal-jam>`); hasil yang membuang URL/path/kode/angka ditolak dan file tidak diubah. Dicatat di audit (`memory.compact`) |
 | GET | `/audit?limit=&before=` | log audit, terbaru dulu |
 | DELETE | `/audit` | kosongkan log audit; tersisa satu catatan `audit.cleared` beserta waktunya |

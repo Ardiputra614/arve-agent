@@ -431,6 +431,15 @@ HELP
         exit 0;;
       *) echo "tidak dikenal: \$1 — lihat: arve access"; exit 1;;
     esac;;
+  panel-password)
+    run_agent python3 "\$APP_DIR/arve_agent.py" --panel-password || exit 1
+    set -- restart;;
+  2fa)
+    case "\${2:-status}" in
+      on|off) run_agent python3 "\$APP_DIR/arve_agent.py" --panel-2fa "\$2" || exit 1; set -- restart;;
+      status) set -- --panel-2fa status;;
+      *) echo "pakai: arve 2fa on | off | status"; exit 1;;
+    esac;;
 esac
 case "\$1" in
   reinstall)      # terapkan perubahan akses: pasang ulang tanpa mengambil versi baru (konfigurasi tetap)
@@ -461,7 +470,9 @@ ARVE AGENT — perintah
   arve laporan add NAMA [JUDUL] token projek pengirim laporan · rotate · revoke · remove · show · list
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
-  arve hash-password    buat hash password panel untuk .env
+  arve panel-password   ganti password panel (min. 16 karakter), lalu restart; semua perangkat login ulang
+  arve 2fa on|off       kode autentikator untuk login panel dan aplikasi · arve 2fa = lihat status
+  arve hash-password    buat hash password panel untuk .env (tanpa menyimpannya)
   arve version          versi terpasang
 Di dalam chat / Telegram: /help, /models, /approvals, /jobs, /skills, /mcp
 HELP
@@ -679,9 +690,12 @@ PY2
   echo
   if yes_no "Aktifkan admin panel web (kelola semua dari browser)?" "Y"; then
     while :; do
-      v="$(ask "Password panel (min. 8 karakter)" "$(get_env ARVE_PANEL_PASSWORD)" secret)"
-      [ ${#v} -ge 8 ] && { set_env ARVE_PANEL_PASSWORD "$v"; break; }
-      [ "$INTERACTIVE" = "0" ] && break; warn "minimal 8 karakter"
+      old="$(get_env ARVE_PANEL_PASSWORD)"
+      v="$(ask "Password panel (min. 16 karakter)" "$old" secret)"
+      # Enter = password lama tetap dipakai (yang lama boleh 8 karakter; ganti dengan: arve panel-password)
+      if [ -n "$v" ] && [ "$v" = "$old" ]; then break; fi
+      [ ${#v} -ge 16 ] && { set_env ARVE_PANEL_PASSWORD "$v"; break; }
+      [ "$INTERACTIVE" = "0" ] && break; warn "minimal 16 karakter"
     done
     v="$(ask "Port panel" "$(get_env ARVE_PANEL_PORT || true)")"; set_env ARVE_PANEL_PORT "${v:-8090}"
   fi

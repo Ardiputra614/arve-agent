@@ -1,6 +1,8 @@
 """Dashboard web ARVE Agent (spesifikasi 14). Satu-satunya panel web: alamat / diarahkan ke /dashboard.
 Satu halaman statis tanpa langkah build (tidak perlu Node di server). Memakai /api/v1 dan API panel /api/*
 dengan cookie panel + header X-Arve (anti-CSRF)."""
+import base64
+import hashlib
 
 DASHBOARD_HTML = r"""<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -103,6 +105,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}tr.sel td{back
 </style></head><body>
 <div id="login" hidden><div class="card"><div class="brand" style="padding:0 0 18px"><span id="lg1"></span><div><b>ARVE Agent</b><small>Dashboard pemilik</small></div></div>
 <form id="lf"><label class="k">Password panel</label><input id="pw" type="password" autocomplete="current-password" style="margin:6px 0 14px">
+<div id="otpbox" hidden><label class="k">Kode autentikator (6 angka)</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" style="margin:6px 0 14px"></div>
 <button class="btn pri" style="width:100%;justify-content:center">Masuk</button><p id="lerr" class="s-failed" style="margin:10px 0 0"></p></form></div></div>
 <div class="app" id="app" hidden>
 <nav id="nav"></nav>
@@ -441,23 +444,27 @@ async audit(){const a=await api("/audit?limit=500");
   $("#content").innerHTML='<div class="card" id="lt"></div>';
   table($("#lt"),a.items,[["ts","Waktu",r=>fmt(r.ts)],["actor","Oleh"],["action","Aksi"],["target","Target"],["detail","Detail",r=>esc(JSON.stringify(r.detail)).slice(0,200)]],
    {filters:[["action","Aksi",[...new Set(a.items.map(x=>x.action))]]],per:25})},
-async settings(){const [s,t,e,p]=await Promise.all([api("/settings"),api("/auth/tokens"),papi("/env"),papi("/status")]);
+async settings(){const [s,t,e,p,sec]=await Promise.all([api("/settings"),api("/auth/tokens"),papi("/env"),papi("/status"),api("/auth/security")]);
   $("#content").innerHTML=`<div class="grid">
   <div class="card"><h3>Izin tulis file</h3><p class="hint">Selama 10 menit agent boleh menulis file tanpa bertanya. Shell tetap ditanya.</p><button class="btn ${p.grant?"bad":"pri"}" id="gr">${p.grant?"Cabut izin (aktif)":"Beri izin 10 menit"}</button></div>
   <div class="card"><h3>Mode perusahaan</h3><p class="hint">CEO + divisi. Mengubah ARVE_COMPANY lalu restart.</p><button class="btn" id="cm">${p.company?"Matikan mode perusahaan":"Nyalakan mode perusahaan"}</button></div>
   <div class="card"><h3>Restart agent</h3><p class="hint">Perlu setelah mengubah .env. Hidup lagi dalam ±10 detik.</p><button class="btn bad" id="rs">Restart</button></div></div>
+  <div class="card"><h3>Keamanan login</h3><p class="hint">Diatur lewat SSH di server, supaya login panel saja tidak cukup untuk mengubahnya.</p>
+  <p style="margin:0 0 6px"><span class="dot ${sec.two_factor?"":"bad"}" style="display:inline-block"></span> Kode autentikator ${sec.two_factor?"aktif":"mati. Nyalakan: <code>arve 2fa on</code>"}</p>
+  <p style="margin:0"><span class="dot ${sec.password_short?"bad":""}" style="display:inline-block"></span> ${sec.password_short?"Password kurang dari 16 karakter. Ganti: <code>arve panel-password</code>":"Password disimpan sebagai hash. Ganti: <code>arve panel-password</code>"}</p></div>
   <div class="card"><h3>Model & routing</h3><p class="hint">${esc(s.provider)} / ${esc(s.model)} · mode izin ${esc(s.approval_mode)}. Ganti di menu Model.</p><div class="k">${Object.entries(s.routing.workloads).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join(" · ")}</div></div>
   <form id="sf" class="card"><h3>Setelan langsung berlaku</h3><p class="hint">Tidak perlu restart.</p><div class="grid">${Object.entries(s.editable).map(([k,v])=>`<div><label class="k">${esc(k)}</label><input name="${esc(k)}" value="${esc(v)}" style="width:100%;margin-top:4px"></div>`).join("")}</div><br><button class="btn pri">Simpan</button></form>
-  <div class="card"><h3>File .env</h3><p class="hint">${esc(e.file)} · nilai rahasia disamarkan dan tidak pernah dikirim ke browser. Perubahan berlaku setelah Restart.</p><div id="ev"></div></div>
-  <div class="card"><h3>Perangkat yang login</h3><p class="hint">Token API aplikasi Android dan klien lain.</p><div id="tk"></div></div>`;
+  <div class="card"><h3>File .env</h3><p class="hint">${esc(e.file)} · nilai rahasia disamarkan dan tidak pernah dikirim ke browser. Perubahan berlaku setelah Restart. Setelan keamanan dan alamat server hanya lewat SSH (<code>arve config</code>).</p><div id="ev"></div></div>
+  <div class="card"><h3>Perangkat yang login</h3><p class="hint">Token API aplikasi Android dan klien lain. Semua token juga dicabut otomatis saat password panel diganti.</p><button class="btn bad sm" id="tka">Cabut semua</button><div id="tk"></div></div>`;
   $("#gr").onclick=async()=>{try{toast((await papi("/grant",{on:!p.grant})).info);go("settings")}catch(x){fail(x)}};
   $("#cm").onclick=async()=>{if(!confirm("Ubah mode perusahaan dan restart agent?"))return;try{await papi("/env",{key:"ARVE_COMPANY",value:p.company?"0":"1"});await papi("/restart",{});toast("Restart… muat ulang halaman dalam ±15 detik.")}catch(x){fail(x)}};
   $("#rs").onclick=async()=>{if(!confirm("Restart agent sekarang?"))return;try{toast((await papi("/restart",{})).info)}catch(x){fail(x)}};
   $("#sf").onsubmit=async ev=>{ev.preventDefault();const b={};new FormData($("#sf")).forEach((v,k)=>{if(v!==s.editable[k])b[k]=v});if(!Object.keys(b).length)return toast("Tidak ada yang berubah");try{await api("/settings","PATCH",b);toast("Tersimpan")}catch(x){fail(x)}};
-  table($("#ev"),e.env,[["key","Kunci",r=>`<code>${esc(r.key)}</code>`],["value","Nilai",r=>r.set?esc(r.value):'<span class="k">kosong</span>'],["x","",r=>`<button class="btn sm" data-k="${esc(r.key)}" data-s="${r.secret?1:""}">Ubah</button>`]],{per:20});
+  table($("#ev"),e.env,[["key","Kunci",r=>`<code>${esc(r.key)}</code>`],["value","Nilai",r=>r.set?esc(r.value):'<span class="k">kosong</span>'],["x","",r=>r.locked?'<span class="k">lewat SSH</span>':`<button class="btn sm" data-k="${esc(r.key)}" data-s="${r.secret?1:""}">Ubah</button>`]],{per:20});
   $("#ev").onclick=async ev=>{const k=ev.target.dataset.k;if(!k)return;const v=prompt(`Nilai baru untuk ${k}`+(ev.target.dataset.s?" (rahasia; kosongkan untuk menghapus)":""),"");if(v===null)return;
     try{toast((await papi("/env",{key:k,value:v})).info);go("settings")}catch(x){fail(x)}};
   table($("#tk"),t.items,[["label","Perangkat"],["created_ts","Dibuat",r=>fmt(r.created_ts)],["last_used_ts","Terakhir",r=>fmt(r.last_used_ts)],["x","",r=>`<button class="btn bad sm" data-t="${r.id}">Cabut</button>`]],{search:false});
+  $("#tka").onclick=async()=>{if(!confirm("Keluarkan semua perangkat dan browser lain? Browser ini tetap masuk."))return;try{const r=await api("/auth/tokens","DELETE");toast(r.revoked+" perangkat dikeluarkan");go("settings")}catch(x){fail(x)}};
   $("#tk").onclick=async ev=>{if(ev.target.dataset.t){try{await api("/auth/tokens/"+ev.target.dataset.t,"DELETE")}catch(x){fail(x)}go("settings")}}}};
 function chip(){$("#mchip").innerHTML=ST.model?`<span class="dot ${ST.emer?"bad":""}"></span>${esc(ST.model)}`:""}
 async function emer(){try{const e=await api("/emergency");ST.emer=e.active;$("#emer").hidden=!e.active;$("#emer").textContent=e.active?`EMERGENCY STOP AKTIF${e.state.reason?": "+e.state.reason:""}`:"";
@@ -469,10 +476,28 @@ $("#out").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"X
 $("#menu").onclick=()=>$("#nav").classList.toggle("open");
 function showLogin(){$("#app").hidden=true;$("#login").hidden=false;clearInterval(timer)}
 $("#lg1").innerHTML=LOGO(38);
-$("#lf").onsubmit=async e=>{e.preventDefault();const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json","X-Arve":"1"},body:JSON.stringify({password:$("#pw").value})});
-  if(r.ok){$("#pw").value="";$("#lerr").textContent="";start()}else $("#lerr").textContent=(await r.json().catch(()=>({}))).error||"Gagal masuk"};
+$("#lf").onsubmit=async e=>{e.preventDefault();const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json","X-Arve":"1"},body:JSON.stringify({password:$("#pw").value,code:$("#otp").value})});
+  if(r.ok){$("#pw").value=$("#otp").value="";$("#otpbox").hidden=true;$("#lerr").textContent="";start();return}
+  const j=await r.json().catch(()=>({})),first=j.need_code&&$("#otpbox").hidden;
+  if(j.need_code){$("#otpbox").hidden=false;$("#otp").value="";$("#otp").focus()}
+  $("#lerr").textContent=first?"":j.error||"Gagal masuk"};
 let started=false;
 async function start(){try{await api("/me")}catch(e){return}$("#login").hidden=true;$("#app").hidden=false;
   if(!started){started=true;setInterval(emer,20000);setInterval(head,30000)}emer();head();go(location.hash.slice(1)||"overview")}
 start();
 </script></body></html>"""
+
+
+def _csp(html):
+    """Content-Security-Policy tanpa 'unsafe-inline' untuk skrip dan <style>: hanya isi halaman ini (dikunci dengan
+    hash SHA-256) yang jalan, jadi skrip sisipan ditolak browser. Atribut style="" masih dipakai dashboard."""
+    h = {}
+    for tag in ("script", "style"):
+        body = html.split(f"<{tag}>", 1)[1].split(f"</{tag}>", 1)[0]
+        h[tag] = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+    return (f"default-src 'self'; script-src 'sha256-{h['script']}'; style-src 'sha256-{h['style']}'; "
+            "style-src-attr 'unsafe-inline'; img-src data:; object-src 'none'; base-uri 'none'; "
+            "form-action 'self'; frame-ancestors 'none'")
+
+
+CSP = _csp(DASHBOARD_HTML)

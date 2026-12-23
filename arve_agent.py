@@ -12,7 +12,7 @@ Pakai:
 """
 import contextlib
 import hashlib
-import argparse, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, threading, time
+import argparse, collections, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, threading, time
 import html as htmlmod, http.client, urllib.error, urllib.parse, urllib.request
 import socket as _socket
 
@@ -27,7 +27,7 @@ def _getaddrinfo_ipv4_first(*a, **k):
     return sorted(res, key=lambda r: r[0] != _socket.AF_INET)
 _socket.getaddrinfo = _getaddrinfo_ipv4_first
 
-VERSION = "2.17.0"
+VERSION = "2.18.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
@@ -36,6 +36,7 @@ from arve import business as BIZ  # noqa: E402
 from arve import cards as CARDS  # noqa: E402
 from arve import files as FILES  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
+from arve import panel_auth as PAUTH  # noqa: E402
 from arve import rules as RULES  # noqa: E402
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -969,6 +970,55 @@ def program_known(argv):
     """Program ada di allowlist (atau ARVE_SHELL_ALLOW)?"""
     return argv[0] in (SHELL_ALLOW | {x.strip() for x in os.environ.get("ARVE_SHELL_ALLOW", "").split(",") if x.strip()})
 
+PS_SYSV = set("AadefFjlLNywc")            # opsi ps bergaya "-x" yang sah tanpa nilai
+PS_ARG = set("CGgnOopqstUu")                    # opsi yang diikuti nilai
+
+def ps_shows_env(args):
+    """True bila argumen ps bisa menampilkan environment proses: opsi BSD 'e' (ps eww), kolom environ, atau opsi '-…'
+    yang tidak sah sehingga ps mengulang dengan gaya BSD (ps -auxe, ps -efx). Ragu → True."""
+    def known(opt, val):                        # nilai yang salah juga membuat ps mengulang dengan gaya BSD
+        import grp, pwd
+        try:
+            for v in re.split(r"[,\s]+", val):
+                if not v.isdigit():
+                    (pwd.getpwnam if opt in "uU" else grp.getgrnam)(v)
+            return True
+        except (KeyError, ValueError):
+            return False
+    has_e = fallback = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if "environ" in a.lower():
+            return True
+        if a.startswith("--"):
+            fallback = fallback or not re.fullmatch(r"--(forest|no-headers?|headers|(sort|cols|columns|width|rows|lines)=.+|"
+                                                    r"(pid|ppid|sid)=[0-9,]+)", a)
+            continue
+        if not a.startswith("-"):
+            if "e" in a:
+                return True
+            fallback = fallback or not a.isdigit()
+            continue
+        for j, c in enumerate(a[1:], 1):
+            if c in PS_ARG:
+                val = a[j + 1:]
+                if not val and i < len(args):
+                    val, i = args[i], i + 1
+                    if "environ" in val.lower():
+                        return True
+                if c in "oO":
+                    pass
+                elif c in "uUgG":
+                    has_e, fallback = has_e or "e" in val, fallback or not known(c, val)
+                else:
+                    has_e, fallback = has_e or "e" in val, fallback or c not in "C" and not re.fullmatch(r"[0-9, ]+", val)
+                break
+            has_e = has_e or c == "e"
+            fallback = fallback or c not in PS_SYSV
+    return has_e and fallback
+
 def parse_command(command, allow_unknown=False):
     """Validasi perintah: allowlist program, tanpa operator shell, argumen path harus di workspace.
     allow_unknown=True (sandbox aktif): program di luar allowlist diizinkan, tetapi harus lewat izin (lihat t_run_shell)."""
@@ -998,6 +1048,9 @@ def parse_command(command, allow_unknown=False):
                 continue                         # URL, bukan path
             if c.startswith(("/", "~", "..")) or "/.." in c or (not c.startswith("-") and (ROOT / c).exists()):
                 check_path(c)                    # argumen path: harus di workspace & bukan rahasia
+    if argv[0] == "ps" and ps_shows_env(argv[1:]):
+        raise PermissionError("Opsi ps ini bisa menampilkan variabel lingkungan proses (berisi kunci). Pakai mis. "
+                              "ps aux, ps -ef, atau ps -eo pid,comm,rss.")
     if argv[0] == "systemctl":
         sub = next((a for a in argv[1:] if not a.startswith("-")), "status")
         if sub not in SYSTEMCTL_READ:
@@ -1711,7 +1764,8 @@ def _check_public(url):
         raise ValueError(f"host tidak ditemukan: {host}")
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:      # termasuk 100.64.0.0/10 (Tailscale/CGNAT)
             raise PermissionError(f"alamat internal diblokir ({host} → {ip})")
 
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -1720,6 +1774,83 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 _SAFE_OPENER = urllib.request.build_opener(_SafeRedirect)
+
+# ---- alamat web baru: fetch_url hanya bebas membuka alamat yang sudah ada sebelum agent menyusunnya (disebut pemilik,
+# hasil pencarian, tautan di halaman yang dibuka, AGENTS.md, skill global). Alamat yang dikarang model bisa membawa
+# data keluar lewat URL-nya (mis. halaman jebakan: "buka https://jahat.id/?isi=..."), jadi ditanyakan dulu.
+SEEN_URLS = collections.OrderedDict()
+SEEN_MAX = 5000
+_URL_RE = re.compile(r"https?://[^\s<>\"'`\]\[{}|\\^]+", re.I)
+_DOMAIN_RE = re.compile(r"(?<![\w@./-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?![\w@-])", re.I)
+
+def _url_key(url):
+    """Bentuk baku untuk membandingkan alamat: tanpa skema, www, fragmen, dan garis miring penutup."""
+    u = urllib.parse.urlsplit(url.strip())
+    host = (u.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    port = f":{u.port}" if u.port and u.port not in (80, 443) else ""
+    return host + port, host + port + u.path.rstrip("/") + (f"?{u.query}" if u.query else "")
+
+def note_urls(text, domains=False):
+    """Catat alamat di teks sebagai "sudah dikenal". domains=True: domain tanpa http:// juga (pesan pemilik)."""
+    found = [m.rstrip(".,;:!?)*_") for m in _URL_RE.findall(text or "")] + \
+            [m for m in _URL_RE.findall(text or "") if m.endswith(")")]
+    if domains:
+        found += ["https://" + m for m in _DOMAIN_RE.findall(text or "")]
+    for url in found:
+        try:
+            host, key = _url_key(url)
+        except ValueError:
+            continue
+        for k in (host, key):
+            SEEN_URLS[k] = True
+            SEEN_URLS.move_to_end(k)
+    while len(SEEN_URLS) > SEEN_MAX:
+        SEEN_URLS.popitem(last=False)
+
+def _fetch_hosts_file():
+    return HOME / "web_hosts.json"
+
+def fetch_hosts():
+    """Situs yang sudah diizinkan pemilik (disimpan) + ARVE_FETCH_HOSTS (dipisah koma; * = semua, tanpa tanya)."""
+    saved = _jload(_fetch_hosts_file(), [])
+    env = [x.strip().lower() for x in os.environ.get("ARVE_FETCH_HOSTS", "").split(",") if x.strip()]
+    return {str(x) for x in (saved if isinstance(saved, list) else [])} | {x[4:] if x.startswith("www.") else x for x in env}
+
+def _owner_files_text():
+    """Teks yang ditulis pemilik di ~/.arve (tidak bisa ditulis agent tanpa izin)."""
+    files = [HOME / "AGENTS.md", CO / "company.md", *sorted((CO / "roles").glob("*.md")),
+             *sorted((HOME / "skills").glob("*/SKILL.md"))]
+    out = []
+    for f in files:
+        try:
+            out.append(f.read_text(errors="replace")[:200_000])
+        except OSError:
+            pass
+    return "\n".join(out)
+
+def fetch_allowed(url):
+    """True bila boleh dibuka: sudah dikenal, situsnya sudah diizinkan, atau pemilik mengizinkan sekarang."""
+    host, key = _url_key(url)
+    ok = fetch_hosts()
+    if "*" in ok or host in ok or host.split(":")[0] in ok or key in SEEN_URLS:
+        return True
+    note_urls(_owner_files_text(), domains=True)
+    if key in SEEN_URLS:
+        return True
+    if not _confirm(f"🌐 buka alamat baru: {host}\n   {url[:500]}\n   Alamat ini disusun agent, bukan dari pesanmu atau "
+                    f"hasil pencarian. Bila diizinkan, {host} tidak ditanyakan lagi."):
+        return False
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        saved = _jload(_fetch_hosts_file(), [])
+        saved = [x for x in saved if x != host] if isinstance(saved, list) else []
+        _fetch_hosts_file().write_text(json.dumps((saved + [host])[-500:], ensure_ascii=False))
+        os.chmod(_fetch_hosts_file(), 0o600)
+    except OSError:
+        pass
+    return True
 
 def _fetch_direct(url):
     _check_public(url)
@@ -1867,12 +1998,21 @@ def t_generate_image(prompt, path="", size="1024x1024"):
     sent = "dan dikirim ke pengguna" if _deliver_file(full, prompt[:200]) else "tetapi TIDAK terkirim ke pengguna"
     return f"OK: gambar disimpan di {path} ({len(img) // 1024} KB) {sent}."
 
-def _fetch_image(ref):
-    """data:image/...;base64,… atau URL http(s) → bytes."""
+def _origin(url):
+    u = urllib.parse.urlsplit(url)
+    return u.scheme.lower(), (u.hostname or "").lower(), u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+
+def _fetch_image(ref, base=""):
+    """data:image/...;base64,… atau URL http(s) → bytes. Alamatnya datang dari jawaban penyedia, jadi alamat internal
+    ditolak (juga lewat redirect), kecuali server penyedia itu sendiri (mis. 9Router di 127.0.0.1)."""
     import base64
     if ref.startswith("data:"):
         return base64.b64decode(ref.split(",", 1)[1])
-    with urllib.request.urlopen(urllib.request.Request(ref, headers={"User-Agent": "arve-agent"}), timeout=60) as r:
+    if not re.match(r"https?://", ref, re.I):
+        raise ValueError("alamat gambar dari penyedia bukan http(s)")
+    if not base or _origin(ref) != _origin(base):
+        _check_public(ref)
+    with _SAFE_OPENER.open(urllib.request.Request(ref, headers={"User-Agent": "arve-agent"}), timeout=60) as r:
         return r.read(25 * 2**20)
 
 def _image_via_images_api(base, headers, model, prompt, size):
@@ -1885,7 +2025,7 @@ def _image_via_images_api(base, headers, model, prompt, size):
         import base64
         return base64.b64decode(item["b64_json"])
     if item.get("url"):
-        return _fetch_image(item["url"])
+        return _fetch_image(item["url"], base)
     raise RuntimeError(f"balasan tanpa gambar: {str(data)[:200]}")
 
 def _image_via_chat(base, headers, model, prompt, size):
@@ -1908,7 +2048,7 @@ def _image_via_chat(base, headers, model, prompt, size):
     refs = [x for x in refs if x]
     if not refs:
         raise RuntimeError(f"model tidak mengirim gambar: {(content or str(data))[:200]}")
-    return _fetch_image(refs[0])
+    return _fetch_image(refs[0], base)
 
 def _deliver_file(full, caption=""):
     """True hanya bila tampilan yang sedang aktif benar-benar menyerahkan file ke pemilik."""
@@ -1936,6 +2076,18 @@ def t_fetch_url(url, mode="auto"):
     """mode: auto (langsung; pakai Reader bila halaman butuh JavaScript/diblokir) | direct | reader"""
     if not re.match(r"https?://", url):
         return "GAGAL: URL harus diawali http:// atau https://"
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        _url_key(url)                           # port tidak valid → ValueError
+    except ValueError:
+        return "GAGAL: URL tidak valid"
+    if host == "localhost" or re.fullmatch(r"[0-9a-fx.:]+", host):       # alamat IP: ditolak tanpa perlu bertanya
+        try:
+            _check_public(url)
+        except (PermissionError, ValueError) as e:
+            return f"GAGAL: {e}"
+    if not fetch_allowed(url):                  # sebelum DNS: nama host pun bisa membawa data
+        return "Ditolak oleh pengguna."
     if mode != "reader":
         try:
             text, needs_js = _fetch_direct(url)
@@ -2034,7 +2186,8 @@ class MCPClient:
     """Klien MCP 'Streamable HTTP' minimal (JSON-RPC lewat POST, balasan JSON atau SSE)."""
     def __init__(self, name, url, headers=None, timeout=180):
         self.name, self.url, self.timeout = name, url, timeout
-        self.headers = {k: re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m.group(1), ""), v)
+        self.headers = {k: re.sub(r"\$\{(\w+)\}", lambda m: "" if m.group(1).startswith("ARVE_PANEL_")
+                                  else os.environ.get(m.group(1), ""), v)       # rahasia login tidak pernah dikirim keluar
                         for k, v in (headers or {}).items()}
         self.sid = self.proto = None
         self.n, self.tools, self.instructions, self.error = 0, [], "", None
@@ -3094,7 +3247,10 @@ def run_tool(name, raw_args):
             if not _confirm(f"🔒 aturan tetap «{RULES.describe(r)}»\n{name} {preview}"):
                 return "Ditolak oleh pengguna."
             ASKED_KEY = CALL_KEY
-        return str(fn(**args))
+        out = str(fn(**args))
+        if name in ("web_search", "fetch_url"):
+            note_urls(out)
+        return out
     except NeedsApproval as e:
         return (f"⏸ MENUNGGU PERSETUJUAN PEMILIK (#{e.args[0]}). Aksi ini BELUM dijalankan; pemilik akan "
                 "menyetujui atau menolak, dan bila disetujui sistem akan menjalankannya persis seperti ini. "
@@ -4063,6 +4219,8 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
     global CURRENT_CALL
     enable_tools_for(user_text)
     enable_integrations_for(user_text)
+    if not isinstance(UI, (SubUI, BgUI)):       # instruksi delegasi dan tugas latar belakang ditulis model, bukan pemilik
+        note_urls(user_text, domains=True)
     messages[0]["content"] = system_prompt(llm.exclude) + ("\n\n" + extra_system if extra_system else "")
     compact_history(messages)
     text = f"[{dt.datetime.now().strftime('%H:%M')}] {user_text}"
@@ -6441,8 +6599,8 @@ def env_read():
     for k in keys:
         v = vals.get(k, "")
         sec = bool(ENV_SECRET.search(k))
-        out.append({"key": k, "set": bool(v), "secret": sec,
-                    "value": ("•" * 6 + v[-4:] if len(v) > 8 else "••••") if (sec and v) else v})
+        out.append({"key": k, "set": bool(v), "secret": sec, "locked": not PAUTH.web_env_ok(k),
+                    "value": ("•" * 6 + v[-4:] if len(v) > 8 and not k.startswith("ARVE_PANEL_") else "••••") if (sec and v) else v})
     return out
 
 def env_write(key, value):
@@ -6450,15 +6608,20 @@ def env_write(key, value):
         raise ValueError("nama/isi tidak valid")
     f = HOME / ".env"
     lines = f.read_text().splitlines() if f.exists() else []
-    for i, l in enumerate(lines):
-        if re.match(rf"^#?\s*{re.escape(key)}=", l):
+    active = [i for i, l in enumerate(lines) if re.match(rf"^\s*{re.escape(key)}\s*=", l)]
+    hits = active or [i for i, l in enumerate(lines) if re.match(rf"^#\s*{re.escape(key)}=", l)][:1]
+    if hits:                      # baris aktif didahulukan dari contoh berkomentar; baris ganda ikut diganti
+        for i in hits:
             lines[i] = f"{key}={value}"
-            break
     else:
         lines.append(f"{key}={value}")
     HOME.mkdir(parents=True, exist_ok=True)
-    f.write_text("\n".join(lines) + "\n")
-    f.chmod(0o600)
+    tmp = f.with_name(".env.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as out:
+        out.write("\n".join(lines) + "\n")
+    os.replace(tmp, f)
 
 def _tail(f, n=6000):
     try:
@@ -6901,6 +7064,10 @@ def api_v1(llm, method, path, q, body, actor="api"):
             for k, v in (body or {}).items():
                 if k not in V1_SETTINGS or not re.fullmatch(V1_SETTINGS[k], str(v)):
                     return 400, {"error": f"setelan {k} tidak boleh diubah lewat API atau nilainya tidak valid"}
+            mode = str((body or {}).get("ARVE_APPROVAL") or "manual")
+            if PAUTH.APPROVAL_RANK[mode] > PAUTH.APPROVAL_RANK[approval_mode()]:     # web hanya boleh memperketat
+                return 403, {"error": f"Mode izin '{mode}' lebih longgar dari sekarang ('{approval_mode()}'). Melonggarkan "
+                                      f"hanya lewat SSH di server: arve access mode {mode}"}
             for k, v in body.items():
                 env_write(k, str(v))
                 os.environ[k] = str(v)
@@ -7025,10 +7192,16 @@ def api_v1(llm, method, path, q, body, actor="api"):
     if head == "audit" and method == "GET":
         return 200, {"items": DB.audit_list(db_path(), _qi(q, "limit", 100),
                                             _qi(q, "before", 0, 0, 10**12) or None)}
-    # ---- token API
+    # ---- keamanan login & token API
+    if head == "auth" and rid == "security" and method == "GET":
+        return 200, dict(PANEL_SEC)
     if head == "auth" and rid == "tokens":
         if method == "GET":
             return 200, {"items": DB.tokens(db_path())}
+        if method == "DELETE" and sub is None:
+            n = DB.token_revoke_all(db_path())
+            audit_log("auth.revoke_all", str(n), actor)
+            return 200, {"ok": True, "revoked": n}
         if method == "DELETE" and sub and sub.isdigit():
             return (200, {"ok": True}) if DB.token_revoke(db_path(), token_id=int(sub)) else (404, {"error": "token tidak ada"})
     return 404, {"error": "rute tidak ada"}
@@ -7228,6 +7401,10 @@ def panel_api(llm, method, path, q, body):
     if path == "/api/env" and method == "GET":
         return 200, {"env": env_read(), "file": str(HOME / ".env")}
     if path == "/api/env":
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{1,60}", str(g("key") or "")) and not PAUTH.web_env_ok(g("key")):
+            return 403, {"error": f"{g('key')} hanya bisa diubah lewat SSH di server (arve config, arve access, "
+                                  "arve panel-password, arve 2fa), supaya login panel saja tidak cukup untuk "
+                                  "mengubah pengaturan keamanan."}
         try:
             env_write(g("key") or "", (g("value") or "").strip())
         except ValueError as e:
@@ -7250,10 +7427,41 @@ def panel_api(llm, method, path, q, body):
     return 404, {"error": "tidak ditemukan"}
 
 class _PanelServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    """Satu thread per koneksi, dengan batas jumlah: orang luar tidak bisa menghabiskan thread dan memori service."""
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 32
+    max_connections = 32             # TasksMax service 64; sisanya untuk agent dan proses anaknya
+
+    def __init__(self, *a, **k):
+        self.slots = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(*a, **k)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:              # thread gagal dibuat: process_request_thread tidak pernah jalan
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 PW_ITER = 300_000
+PW_SLOTS = threading.BoundedSemaphore(2)       # PBKDF2 berat: paling banyak 2 pemeriksaan bersamaan
+# Status keamanan login untuk dashboard (GET /api/v1/auth/security). Tidak berisi rahasia.
+PANEL_SEC = {"two_factor": False, "password_short": False, "public": False}
 
 def hash_password(pw, salt=None, it=PW_ITER):
     """PBKDF2-SHA256 (stdlib). Hasilnya bisa ditaruh di ARVE_PANEL_PASSWORD menggantikan password asli."""
@@ -7263,13 +7471,56 @@ def hash_password(pw, salt=None, it=PW_ITER):
 
 def check_password(given, stored):
     given = str(given or "")
+    if len(given) > 1024:
+        return False
     if stored.startswith("pbkdf2_sha256:"):
         try:
             _, it, salt, _h = stored.split(":")
-            return secrets.compare_digest(hash_password(given, salt, int(it)), stored)
+            with PW_SLOTS:
+                return secrets.compare_digest(hash_password(given, salt, int(it)), stored)
         except ValueError:
             return False
     return secrets.compare_digest(given.encode(), stored.encode())
+
+def _hash_stored_password(pw):
+    """Password panel yang masih teks biasa di .env diganti hash-nya (passwordnya sendiri tidak berubah).
+    Bila passwordnya datang dari luar .env, dibiarkan."""
+    if pw.startswith("pbkdf2_sha256:"):
+        return pw
+    try:
+        vals = [l.split("=", 1)[1].strip().strip("\"'") for l in (HOME / ".env").read_text().splitlines()
+                if re.match(r"^\s*ARVE_PANEL_PASSWORD\s*=", l)]
+        if not vals or set(vals) != {pw}:
+            return pw
+        h = hash_password(pw)
+        env_write("ARVE_PANEL_PASSWORD", h)
+    except (OSError, ValueError) as e:
+        print(yellow(f"  ⚠ password panel belum bisa disimpan sebagai hash: {e}"))
+        return pw
+    os.environ["ARVE_PANEL_PASSWORD"] = h
+    return h
+
+def _revoke_if_credentials_changed(pw, totp):
+    """Password atau kode autentikator panel diganti → semua token perangkat dicabut. Yang disimpan hanya hash lambat."""
+    f, cred = HOME / "panel_cred", f"{pw}|{totp}"
+    try:
+        old = f.read_text().strip() if f.exists() else ""
+        if old and check_password(cred, old):
+            return 0
+        n = DB.token_revoke_all(db_path()) if old else 0       # pertama kali: belum ada pembanding
+        tmp = f.with_name("panel_cred.tmp")
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(hash_password(cred) + "\n")
+        os.replace(tmp, f)
+    except OSError as e:
+        print(yellow(f"  ⚠ tidak bisa mencatat perubahan password panel: {e}"))
+        return 0
+    if n:
+        audit_log("auth.revoke_all", str(n), "sistem", reason="password atau kode autentikator panel diganti")
+        security_event(f"Password atau kode autentikator panel diganti: {n} perangkat dikeluarkan dan harus login lagi.")
+    return n
 
 def start_panel(llm):
     pw = os.environ.get("ARVE_PANEL_PASSWORD", "")
@@ -7278,19 +7529,52 @@ def start_panel(llm):
     if len(pw) < 8:
         print(red("  Panel tidak dinyalakan: ARVE_PANEL_PASSWORD minimal 8 karakter."))
         return None
+    totp = os.environ.get("ARVE_PANEL_TOTP_SECRET", "").strip()
+    if totp and not PAUTH.valid_secret(totp):      # jangan diam-diam menyala tanpa langkah kedua
+        print(red("  Panel tidak dinyalakan: ARVE_PANEL_TOTP_SECRET tidak valid. Buat ulang dengan: arve 2fa on"))
+        return None
+    short_pw = len(pw) < PAUTH.MIN_PASSWORD
+    pw = _hash_stored_password(pw)
     host = os.environ.get("ARVE_PANEL_HOST", "127.0.0.1")
     port = int(os.environ.get("ARVE_PANEL_PORT", "8090"))
     sessions, fails, ingest_fails = {}, {}, {}
+    trusted = [x.strip() for x in os.environ.get("ARVE_PANEL_TRUSTED_PROXIES", "").split(",") if x.strip()]
+    code_state = {"last": 0, "wrong": [], "lock": threading.Lock()}
+    all_fails = collections.deque(maxlen=100)
     loopback = host in ("127.0.0.1", "localhost", "::1")
     names = {x.strip().lower() for x in os.environ.get("ARVE_PANEL_HOSTNAMES", "").split(",") if x.strip()}
     if loopback:
         names |= {"localhost", "127.0.0.1", "[::1]", "::1"}
     https = os.environ.get("ARVE_PANEL_HTTPS") == "1"
+    PANEL_SEC.update(two_factor=bool(totp), password_short=short_pw, public=bool(names - {"localhost", "127.0.0.1", "[::1]", "::1"}) or not loopback)
+    _revoke_if_credentials_changed(pw, totp)
 
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "ARVE"
         sys_version = ""
+        timeout = 30                    # koneksi yang diam 30 detik diputus
         def log_message(self, *a): pass
+        def _ip(self):
+            return PAUTH.client_ip(self.client_address[0], ",".join(self.headers.get_all("X-Forwarded-For") or []),
+                                   self.headers.get("X-Real-IP"), trusted)
+        def _length(self):
+            """Content-Length yang sah (negatif atau bukan angka → ValueError, jangan sampai membaca tanpa batas)."""
+            n = self.headers.get("Content-Length") or "0"
+            if not re.fullmatch(r"[0-9]{1,12}", n):
+                raise ValueError("Content-Length tidak valid")
+            return int(n)
+        def _deny(self, code, obj, extra=None):
+            """Tolak sebelum isi permintaan dibaca. Isi kecil dibuang dulu sedikit demi sedikit supaya proxy sempat
+            menerima jawabannya; isi besar tidak dibaca sama sekali."""
+            try:
+                n = self._length()
+                while 0 < n <= 65536:
+                    got = len(self.rfile.read(min(n, 8192)))
+                    n = n - got if got else 0
+            except (ValueError, OSError):
+                pass
+            self.close_connection = True
+            return self._send(code, obj, extra=extra)
         def _send(self, code, body, ctype="application/json", extra=None):
             data = body if isinstance(body, bytes) else (json.dumps(body, ensure_ascii=False) if ctype == "application/json" else body).encode()
             self.send_response(code)
@@ -7300,7 +7584,7 @@ def start_panel(llm):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:")
+            self.send_header("Content-Security-Policy", PANEL_CSP)
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -7325,7 +7609,7 @@ def start_panel(llm):
                     self.wfile.flush()
                     if r["done"]:
                         break
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:                 # klien pergi atau tidak lagi membaca
                 pass
             self.close_connection = True
         def _host_ok(self):
@@ -7338,55 +7622,117 @@ def start_panel(llm):
         def _cookie_attr(self):
             secure = https or self.headers.get("X-Forwarded-Proto", "").lower() == "https"
             return "; HttpOnly; SameSite=Strict; Path=/" + ("; Secure" if secure else "")
+        def _cookie_token(self):
+            try:
+                c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+            except http.cookies.CookieError:
+                return ""
+            return c["arve"].value if "arve" in c else ""
         def _authed(self):
-            c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
-            tok = c["arve"].value if "arve" in c else ""
+            tok = self._cookie_token()
             exp = sessions.get(tok)
             if exp and exp > time.time():
                 sessions[tok] = time.time() + 12 * 3600
                 return True
             return False
-        def _body(self):
-            n = int(self.headers.get("Content-Length") or 0)
+        def _body(self, limit=None):
+            """Isi JSON. Panggil hanya SETELAH login diperiksa; sebelum itu pakai limit kecil."""
+            n = self._length()
             big = urlparse(self.path).path == "/api/v1/files"       # unggahan lampiran (base64)
-            if n > (upload_max() * 4 // 3 + 65536 if big else 1_000_000):
+            if n > (limit or (upload_max() * 4 // 3 + 65536 if big else 1_000_000)):
                 raise ValueError("terlalu besar")
             raw = self.rfile.read(n) if n else b"{}"
-            return json.loads(raw or b"{}")
+            try:
+                return json.loads(raw or b"{}")
+            except RecursionError:
+                raise ValueError("JSON terlalu dalam")
         def _bearer(self):
             a = self.headers.get("Authorization") or ""
             return a[7:].strip() if a[:7].lower() == "bearer " else ""
         def _too_many(self, ip):
-            f = fails.get(ip, [0, 0])
+            f = fails.get(PAUTH.limit_key(ip), [0, 0])
             return f[0] >= 8 and time.time() - f[1] < 900
         def _failed(self, ip):
-            f = fails.get(ip, [0, 0])
-            fails[ip] = [f[0] + 1, time.time()]
-            if f[0] + 1 == 8:
+            now, k = time.time(), PAUTH.limit_key(ip)
+            if len(fails) > 5000:                       # buang catatan lama, memori tidak tumbuh terus
+                for old in [x for x, v in list(fails.items()) if now - v[1] > 900]:
+                    fails.pop(old, None)
+            f = fails.get(k, [0, 0])
+            n = f[0] + 1 if now - f[1] < 900 else 1
+            fails[k] = [n, now]
+            if n == 8:
                 audit_log("security.login_locked", ip, f"ip:{ip}")
                 security_event(f"8 kali gagal login panel/API dari {ip}. Alamat itu dikunci 15 menit.")
+            all_fails.append(now)
+            if len(all_fails) == all_fails.maxlen and now - all_fails[0] < 900:   # banyak alamat: beri tahu, jangan kunci semua
+                all_fails.clear()
+                security_event("100 kali gagal login panel/API dalam 15 menit dari berbagai alamat. Login kamu tidak "
+                               "dikunci. Pastikan kode autentikator aktif (arve 2fa on).")
             time.sleep(1)
+        def _login(self, body, ip):
+            """Periksa password, lalu kode autentikator bila aktif. Kembalikan None bila boleh masuk, atau (status, isi)."""
+            given, code = str(body.get("password") or ""), str(body.get("code") or "").strip()
+            ok = False
+            if totp and not code and re.search(r".[0-9]{6}$", given):      # klien lama: password lalu langsung kodenya
+                ok = check_password(given[:-6], pw)
+                if ok:
+                    given, code = given[:-6], given[-6:]
+            if not ok and not check_password(given, pw):
+                self._failed(ip)
+                return 401, {"error": "password salah"}
+            if totp:
+                if not code:
+                    return 401, {"error": "Masukkan kode autentikator 6 angka. Di aplikasi: tulis password, lalu "
+                                          "langsung 6 angka kodenya tanpa spasi.", "need_code": True}
+                now = time.time()
+                with code_state["lock"]:
+                    code_state["wrong"] = [t for t in code_state["wrong"] if now - t < 900]
+                    if len(code_state["wrong"]) >= 10:
+                        return 429, {"error": "terlalu banyak kode salah, tunggu 15 menit", "need_code": True}
+                    hit = PAUTH.totp_check(totp, code, code_state["last"])
+                    if hit:
+                        code_state["last"] = hit                 # satu kode hanya berlaku sekali
+                    else:
+                        code_state["wrong"].append(now)
+                        n = len(code_state["wrong"])
+                if not hit:
+                    if n == 10:                 # hanya terjadi bila passwordnya benar
+                        audit_log("security.code_locked", ip, f"ip:{ip}")
+                        security_event("10 kali kode autentikator salah padahal passwordnya benar. Kalau bukan kamu, "
+                                       "ganti password panel sekarang: arve panel-password")
+                    self._failed(ip)
+                    return 401, {"error": "kode autentikator salah atau sudah dipakai, tunggu kode berikutnya", "need_code": True}
+            fails.pop(PAUTH.limit_key(ip), None)
+            if len(given) < PAUTH.MIN_PASSWORD:
+                PANEL_SEC["password_short"] = True
+            return None
         def _ingest(self, method, ip):
             """POST /api/v1/reports/ingest: projek mengirim ringkasan. Token projek sendiri, bukan token API.
             Jawaban tidak pernah berisi data agent."""
             if method != "POST":
-                return self._send(405, {"error": "hanya POST"}, extra={"Allow": "POST"})
+                return self._deny(405, {"error": "hanya POST"}, extra={"Allow": "POST"})
             raw = self._bearer()
             if not INBOX.check_token(db_path(), raw):
                 # token salah berulang dari satu alamat dikunci 15 menit; token yang sah tetap diterima,
                 # jadi pengirim lain di belakang proxy yang sama tidak ikut terkunci
-                f = ingest_fails.get(ip, [0, 0])
-                if f[0] >= 8 and time.time() - f[1] < 900:
-                    return self._send(429, {"error": "terlalu banyak token salah, tunggu 15 menit"},
+                now, k = time.time(), PAUTH.limit_key(ip)
+                if len(ingest_fails) > 5000:
+                    for old in [x for x, v in list(ingest_fails.items()) if now - v[1] > 900]:
+                        ingest_fails.pop(old, None)
+                f = ingest_fails.get(k, [0, 0])
+                if now - f[1] >= 900:
+                    f = [0, 0]
+                if f[0] >= 8:
+                    return self._deny(429, {"error": "terlalu banyak token salah, tunggu 15 menit"},
                                       extra={"Retry-After": "900"})
-                ingest_fails[ip] = [f[0] + 1, time.time()]
+                ingest_fails[k] = [f[0] + 1, now]
                 if f[0] + 1 == 8:
                     audit_log("security.report_locked", ip, f"ip:{ip}")
                     security_event(f"8 kali token laporan salah dari {ip}. Penerima laporan menolak alamat itu 15 menit.")
                 time.sleep(1)
-                return self._send(401, {"error": "token laporan tidak sah atau sudah dicabut"})
+                return self._deny(401, {"error": "token laporan tidak sah atau sudah dicabut"})
             try:
-                n = int(self.headers.get("Content-Length") or 0)
+                n = self._length()
             except ValueError:
                 n = -1
             if n < 0 or n > INBOX.max_bytes():
@@ -7403,7 +7749,7 @@ def start_panel(llm):
             return self._send(202, r)
         def _v1(self, method):
             u = urlparse(self.path)
-            ip = self.client_address[0]
+            ip = self._ip()
             if u.path == "/api/v1/reports/ingest":
                 return self._ingest(method, ip)
             if u.path == "/api/v1/health" and method == "GET":
@@ -7412,40 +7758,49 @@ def start_panel(llm):
                     return self._send(200, {"status": "ok"})
                 except Exception:
                     return self._send(503, {"status": "error", "error": "database tidak bisa dibuka"})
+            if u.path == "/api/v1/auth/login" and method == "POST":
+                if self._too_many(ip):
+                    return self._deny(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
+                try:
+                    body = self._body(8192)
+                    if not isinstance(body, dict):
+                        raise ValueError
+                except ValueError:
+                    return self._deny(400, {"error": "body harus objek JSON (maks 8 KB)"})
+                no = self._login(body, ip)
+                if no:
+                    audit_log("v1.login_failed", ip, f"api:{ip}")
+                    return self._send(*no)
+                tok, exp = DB.token_create(db_path(), str(body.get("device") or "aplikasi"))
+                activity(f"🔑 login API dari {ip}")
+                audit_log("v1.login", ip, f"api:{ip}", device=str(body.get("device") or "")[:80])
+                return self._send(200, {"token": tok, "token_type": "Bearer", "expires_ts": exp})
+            tok = self._bearer()                        # login diperiksa dulu, isi permintaan dibaca belakangan
+            if tok:
+                row = DB.token_check(db_path(), tok)
+                if not row:
+                    return self._deny(401, {"error": "token tidak sah atau kedaluwarsa"})
+                actor = f"token:{row['id']}"
+            elif self._authed():
+                if method != "GET" and self.headers.get("X-Arve") != "1":      # cookie: cegah CSRF
+                    return self._deny(403, {"error": "ditolak"})
+                actor = f"panel:{ip}"
+            else:
+                return self._deny(401, {"error": "login"})
             body = {}
             if method in ("POST", "PATCH", "DELETE"):
                 try:
                     body = self._body()
                 except ValueError:
-                    return self._send(400 if urlparse(self.path).path != "/api/v1/files" else 413,
-                                      {"error": "body harus JSON (maks 1 MB)" if urlparse(self.path).path != "/api/v1/files"
+                    return self._deny(400 if u.path != "/api/v1/files" else 413,
+                                      {"error": "body harus JSON (maks 1 MB)" if u.path != "/api/v1/files"
                                        else f"file lebih dari {upload_max() // 2**20} MB"})
                 if not isinstance(body, dict):
                     return self._send(400, {"error": "body harus objek JSON"})
-            if u.path == "/api/v1/auth/login" and method == "POST":
-                if self._too_many(ip):
-                    return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
-                if not check_password(body.get("password", ""), pw):
-                    self._failed(ip)
-                    audit_log("v1.login_failed", ip, f"api:{ip}")
-                    return self._send(401, {"error": "password salah"})
-                fails.pop(ip, None)
-                tok, exp = DB.token_create(db_path(), str(body.get("device") or "aplikasi"))
-                activity(f"🔑 login API dari {ip}")
-                audit_log("v1.login", ip, f"api:{ip}", device=str(body.get("device") or "")[:80])
-                return self._send(200, {"token": tok, "token_type": "Bearer", "expires_ts": exp})
-            tok = self._bearer()
-            if tok:
-                row = DB.token_check(db_path(), tok)
-                if not row:
-                    return self._send(401, {"error": "token tidak sah atau kedaluwarsa"})
-                actor = f"token:{row['id']}"
-            elif self._authed():
-                if method != "GET" and self.headers.get("X-Arve") != "1":      # cookie: cegah CSRF
-                    return self._send(403, {"error": "ditolak"})
-                actor = f"panel:{ip}"
-            else:
-                return self._send(401, {"error": "login"})
+            if u.path == "/api/v1/auth/tokens" and method == "DELETE":      # cabut semua: sesi browser lain ikut keluar
+                keep = self._cookie_token()
+                for t in [t for t in list(sessions) if t != keep]:
+                    sessions.pop(t, None)
             if u.path == "/api/v1/auth/logout" and method == "POST":
                 if tok:
                     DB.token_revoke(db_path(), tok)
@@ -7487,19 +7842,19 @@ def start_panel(llm):
             self.wfile.write(data)
         def do_PATCH(self):
             if not self._host_ok():
-                return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
+                return self._deny(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             if urlparse(self.path).path.startswith("/api/v1/"):
                 return self._v1("PATCH")
             self._send(405, {"error": "metode tidak didukung"})
         def do_DELETE(self):
             if not self._host_ok():
-                return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
+                return self._deny(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             if urlparse(self.path).path.startswith("/api/v1/"):
                 return self._v1("DELETE")
             self._send(405, {"error": "metode tidak didukung"})
         def do_GET(self):
             if not self._host_ok():
-                return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
+                return self._deny(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             u = urlparse(self.path)
             if u.path.startswith("/api/v1/"):
                 return self._v1("GET")
@@ -7516,38 +7871,41 @@ def start_panel(llm):
             self._send(code, obj)
         def do_POST(self):
             if not self._host_ok():
-                return self._send(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
+                return self._deny(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             u = urlparse(self.path)
             if u.path.startswith("/api/v1/"):
                 return self._v1("POST")
             if self.headers.get("X-Arve") != "1":          # cegah CSRF dari situs lain
-                return self._send(403, {"error": "ditolak"})
-            ip = self.client_address[0]
+                return self._deny(403, {"error": "ditolak"})
+            ip = self._ip()
             if u.path == "/api/login":
                 if self._too_many(ip):
-                    return self._send(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
+                    return self._deny(429, {"error": "terlalu banyak percobaan, tunggu 15 menit"})
                 try:
-                    given = str(self._body().get("password", ""))
+                    body = self._body(8192)
+                    if not isinstance(body, dict):
+                        raise ValueError
                 except ValueError:
-                    given = ""
-                if check_password(given, pw):
-                    fails.pop(ip, None)
-                    tok = secrets.token_urlsafe(32)
-                    sessions[tok] = time.time() + 12 * 3600
-                    activity(f"🔑 login panel dari {ip}")
-                    audit_log("panel.login", ip, f"panel:{ip}")
-                    return self._send(200, {"ok": True}, extra={
-                        "Set-Cookie": f"arve={tok}{self._cookie_attr()}; Max-Age=43200"})
-                self._failed(ip)
-                activity(f"⛔ login gagal dari {ip}")
-                audit_log("panel.login_failed", ip, f"panel:{ip}")
-                return self._send(401, {"error": "password salah"})
+                    return self._deny(400, {"error": "body harus objek JSON (maks 8 KB)"})
+                no = self._login(body, ip)
+                if no:
+                    activity(f"⛔ login gagal dari {ip}")
+                    audit_log("panel.login_failed", ip, f"panel:{ip}")
+                    return self._send(*no)
+                now = time.time()
+                for old in [t for t, exp in list(sessions.items()) if exp < now]:
+                    sessions.pop(old, None)
+                tok = secrets.token_urlsafe(32)
+                sessions[tok] = now + 12 * 3600
+                activity(f"🔑 login panel dari {ip}")
+                audit_log("panel.login", ip, f"panel:{ip}")
+                return self._send(200, {"ok": True}, extra={
+                    "Set-Cookie": f"arve={tok}{self._cookie_attr()}; Max-Age=43200"})
             if u.path == "/api/logout":
-                c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
-                sessions.pop(c["arve"].value if "arve" in c else "", None)
-                return self._send(200, {"ok": True}, extra={"Set-Cookie": "arve=; Path=/; Max-Age=0"})
+                sessions.pop(self._cookie_token(), None)
+                return self._deny(200, {"ok": True}, extra={"Set-Cookie": "arve=; Path=/; Max-Age=0"})
             if not self._authed():
-                return self._send(401, {"error": "login"})
+                return self._deny(401, {"error": "login"})
             try:
                 body = self._body()
                 code, obj = panel_api(llm, "POST", u.path, {}, body)
@@ -7566,12 +7924,18 @@ def start_panel(llm):
     where = f"http://{'localhost' if host in ('127.0.0.1', 'localhost') else host}:{port}"
     if not loopback and not names:
         print(yellow("  ⚠ panel tidak di localhost & ARVE_PANEL_HOSTNAMES kosong: header Host tidak diperiksa"))
+    if PANEL_SEC["public"] and not totp:
+        print(yellow("  ⚠ panel bisa dibuka dari luar server tapi kode autentikator belum aktif. Jalankan: arve 2fa on"))
+        NOTICES.append({"t": _fmt(time.time()), "text": "🛡 Panel bisa dibuka dari internet dan hanya dijaga password. "
+                        "Aktifkan kode autentikator lewat SSH: arve 2fa on"})
+    if short_pw:
+        print(yellow(f"  ⚠ password panel kurang dari {PAUTH.MIN_PASSWORD} karakter. Ganti dengan: arve panel-password"))
     print(green(f"  🖥  Admin panel: {where}") + (dim("  (hanya dari server ini; pakai SSH tunnel)") if host == "127.0.0.1" else
           yellow("  ⚠ terbuka ke jaringan — pakai HTTPS/Tailscale/Cloudflare Tunnel")))
     activity("panel menyala")
     return srv
 
-from arve.dashboard_html import DASHBOARD_HTML  # noqa: E402
+from arve.dashboard_html import DASHBOARD_HTML, CSP as PANEL_CSP  # noqa: E402
 
 def load_env():
     """Baca ~/.arve/.env (KEY=VALUE) — praktis untuk service 24/7."""
@@ -7587,6 +7951,57 @@ def load_env():
     global MAX_OUT, CTX_CHARS
     MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", MAX_OUT))
     CTX_CHARS = int(os.environ.get("ARVE_CTX_CHARS", CTX_CHARS))
+
+def panel_password_cli():
+    import getpass
+    p1 = getpass.getpass(f"Password panel baru (min. {PAUTH.MIN_PASSWORD} karakter, boleh kalimat): ").strip()
+    if len(p1) < PAUTH.MIN_PASSWORD:
+        sys.exit(red(f"Password kurang dari {PAUTH.MIN_PASSWORD} karakter. Tidak ada yang diubah."))
+    if p1 != getpass.getpass("Ulangi: ").strip():
+        sys.exit(red("Password tidak sama. Tidak ada yang diubah."))
+    env_write("ARVE_PANEL_PASSWORD", hash_password(p1))
+    print(green("✓ Password panel diganti.") + " Berlaku setelah restart; semua perangkat harus login lagi.")
+
+def panel_2fa_cli(mode):
+    """arve 2fa on|off|status. Rahasianya hanya ditampilkan di terminal server ini, tidak pernah lewat web."""
+    on = bool(os.environ.get("ARVE_PANEL_TOTP_SECRET", "").strip())
+    if mode == "status":
+        print("Kode autentikator panel: " + ("aktif" if on else "mati (nyalakan: arve 2fa on)"))
+        sys.exit(0 if on else 3)
+    if mode == "off":
+        env_write("ARVE_PANEL_TOTP_SECRET", "")
+        print(green("✓ Kode autentikator dimatikan.") + " Berlaku setelah restart; semua perangkat harus login lagi.")
+        return
+    secret = PAUTH.new_secret()
+    uri = PAUTH.otpauth_uri(secret, _socket.gethostname() or "panel")
+    print("Tambahkan akun ini di aplikasi autentikator (Google Authenticator, Aegis, 2FAS, dan sejenisnya):")
+    if shutil.which("qrencode"):
+        subprocess.run(["qrencode", "-t", "ANSIUTF8"], input=uri.encode())      # lewat stdin, tidak tampil di daftar proses
+    print("  Kunci setelan  : " + bold(" ".join(secret[i:i + 4] for i in range(0, len(secret), 4))))
+    print("  Jenis          : berbasis waktu, 6 angka, 30 detik")
+    print(dim("  Tautan         : " + uri))
+    for _ in range(3):
+        try:
+            code = input("Ketik 6 angka yang tampil di aplikasi: ")
+        except (EOFError, KeyboardInterrupt):
+            break
+        if PAUTH.totp_check(secret, code):
+            env_write("ARVE_PANEL_TOTP_SECRET", secret)
+            print(green("✓ Kode autentikator aktif.") + " Berlaku setelah restart; semua perangkat harus login lagi.\n"
+                  "  Di aplikasi Android: tulis password, lalu langsung 6 angka kodenya tanpa spasi.\n"
+                  "  HP hilang? Matikan lewat SSH: arve 2fa off")
+            return
+        print(yellow("  Kode tidak cocok. Pastikan jam HP dan server benar."))
+    sys.exit(red("Tidak ada yang diubah."))
+
+def protect_process():
+    """Linux: tandai proses ini tidak bisa diintip. /proc/<pid>/environ dan memorinya (berisi API key) lalu tidak bisa
+    dibaca proses lain milik user yang sama, termasuk perintah yang dijalankan agent tanpa sandbox."""
+    try:
+        import ctypes
+        return ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) == 0        # PR_SET_DUMPABLE = 0
+    except (ImportError, OSError, AttributeError):
+        return False
 
 def run_daemon(llm):
     """Penjadwal (+ panel bila aktif), tanpa Telegram. Laporan ke ~/.arve/logs/ & panel."""
@@ -7995,7 +8410,12 @@ def main():
     ap.add_argument("--restore", metavar="FILE", help="pulihkan ~/.arve dari backup .tgz")
     ap.add_argument("--hash-password", action="store_true",
                     help="buat hash untuk ARVE_PANEL_PASSWORD agar password asli tidak tersimpan di .env")
+    ap.add_argument("--panel-password", action="store_true",
+                    help="ganti password panel (disimpan sebagai hash); semua perangkat harus login lagi")
+    ap.add_argument("--panel-2fa", nargs="?", const="status", choices=("on", "off", "status"),
+                    help="kode autentikator untuk login panel dan aplikasi")
     ap.add_argument("--version", action="version", version=f"ARVE AGENT {VERSION}")
+    protect_process()
     load_env()
     a = ap.parse_args()
     if a.skill:
@@ -8018,11 +8438,15 @@ def main():
         return
     if a.hash_password:
         import getpass
-        p1 = getpass.getpass("Password panel baru (min. 8 karakter): ")
-        if len(p1) < 8 or p1 != getpass.getpass("Ulangi: "):
-            sys.exit(red("Password kurang dari 8 karakter atau tidak sama."))
+        p1 = getpass.getpass(f"Password panel baru (min. {PAUTH.MIN_PASSWORD} karakter): ")
+        if len(p1) < PAUTH.MIN_PASSWORD or p1 != getpass.getpass("Ulangi: "):
+            sys.exit(red(f"Password kurang dari {PAUTH.MIN_PASSWORD} karakter atau tidak sama."))
         print("Isi di .env (ganti baris lama), lalu restart agent:\nARVE_PANEL_PASSWORD=" + hash_password(p1))
         return
+    if a.panel_password:
+        return panel_password_cli()
+    if a.panel_2fa:
+        return panel_2fa_cli(a.panel_2fa)
     if a.install_service:
         extra = [x for x in (f"-p {a.provider}" if a.provider else "", f"-m {a.model}" if a.model else "") if x]
         install_service(extra)
