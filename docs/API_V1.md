@@ -30,7 +30,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET | `/health` | tanpa login: `{"status": "ok"}` |
 | GET | `/system` | memori proses, thread, ukuran database, disk, beban CPU |
 | GET | `/dashboard/summary` | versi, model, jumlah tugas per status, persetujuan menunggu, pemakaian, notifikasi terbaru |
-| GET | `/tasks?status=&owner=&limit=` | daftar tugas, terbaru dulu |
+| GET | `/tasks?status=&owner=&limit=` | daftar tugas, terbaru dulu. Giliran chat biasa tidak ikut (juga tidak dihitung di ringkasan), kecuali yang sedang menunggu izin; `owner=chat` untuk melihat catatannya |
 | POST | `/tasks` | `{"title", "owner", "detail"}` → tugas `pending` |
 | GET | `/tasks/{id}` | tugas + riwayat (`events`) + pemakaian token |
 | GET | `/tasks/{id}/events?after=` | riwayat sejak id tertentu (untuk polling) |
@@ -115,7 +115,7 @@ DELETE /conversations           hapus semua percakapan
 
 Hasil tugas terjadwal dan siklus perusahaan masuk sebagai pesan `assistant` di percakapan berjudul **⏰ Hasil jadwal** (dibuat otomatis, dan dibuat lagi bila dihapus). `meta.files` berisi file yang dikirim atau ditulis tugas itu.
 
-Setiap pesan jadi satu tugas (pemakaian token tercatat pada tugas itu). Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
+Setiap pesan punya catatan giliran (`owner` = `chat`) untuk streaming, batal, dan pemakaian token; `task_id` menunjuk ke situ. Tanpa `conversation_id`, percakapan baru dibuat. Saat emergency stop aktif, `POST /chat` menjawab 423.
 
 Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
 

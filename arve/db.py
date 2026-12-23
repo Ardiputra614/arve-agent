@@ -267,6 +267,14 @@ def tasks(path):
         return [_task(r) for r in con.execute("SELECT * FROM tasks ORDER BY id")]
 
 
+def tasks_mark_chat(path, owner):
+    """Sampai 2.18.0 tiap pesan chat tercatat sebagai tugas milik 'agent'/'ceo'. Tandai sebagai catatan chat.
+    Giliran chat dikenali dari pembuatnya (sesi API/panel); tugas papan dibuat 'pemilik' atau nama divisi."""
+    with tx(path) as con:
+        return con.execute("UPDATE tasks SET owner = ? WHERE owner IN ('agent', 'ceo') AND (created_by = 'api' "
+                           "OR created_by LIKE 'token:%' OR created_by LIKE 'panel:%')", (owner,)).rowcount
+
+
 def task_get(path, tid):
     with contextlib.closing(connect(path)) as con:
         r = con.execute("SELECT * FROM tasks WHERE id = ?", (int(tid),)).fetchone()

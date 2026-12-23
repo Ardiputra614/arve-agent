@@ -621,6 +621,7 @@ Sudah otomatis:
 ### Ngobrol selagi tugas berjalan
 
 Semua pekerjaan agent berjalan di latar belakang, jadi chat tidak pernah terkunci, di aplikasi, dashboard web, maupun Telegram:
+- **Daftar Tugas hanya untuk pekerjaan:** obrolan biasa dan pertanyaan dijawab di chat saja. Yang masuk Tugas: pekerjaan latar belakang, tugas yang kamu atau divisi buat, dan apa pun yang menunggu izinmu.
 - Setiap pesan langsung dikerjakan, dan kamu boleh mengirim pesan berikutnya kapan saja tanpa menunggu jawaban sebelumnya. Pekerjaan yang sedang jalan (pesan chat maupun tugas latar belakang) tampil di atas kolom chat dengan tombol **Arahkan** dan **Hentikan**.
 - Minta pekerjaan panjang (riset, coding beberapa file, laporan), dan agent menjalankannya sebagai **tugas latar belakang** lalu langsung menjawab. Hasilnya masuk ke chat yang sama saat selesai.
 - **Kartu tugas** (aplikasi 1.0.10+, server 2.17.0+): tiap tugas latar belakang tampil sebagai kartu di chat dengan status dan progres langkah. Bila tugas butuh keputusanmu, kartunya menampilkan pilihan jawaban (atau **Tolak**/**Izinkan**), dan **Buka obrolan tugas** membuka percakapan khusus tugas itu. Di dashboard dan Telegram, jawab saja dengan membalas di chat. Mode CEO belum membuat kartu tugas.

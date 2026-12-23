@@ -4540,18 +4540,25 @@ def co_unfilled():
     return [f.stem for f in files if f.exists() and PLACEHOLDER in f.read_text()]
 
 # ---- papan tugas
+CHAT_OWNER = "chat"    # catatan giliran chat (untuk stream, batal, pemakaian): bukan tugas
+
+def task_listed(t):
+    """Masuk daftar Tugas? Obrolan biasa tidak, kecuali sedang menunggu izin pemilik."""
+    return t["owner"] != CHAT_OWNER or t["status"] == DB.APPROVAL_REQUIRED
+
 def _board():
-    return DB.tasks(db_path())
+    return [t for t in DB.tasks(db_path()) if task_listed(t)]
 
 def _same_title(a, b):
     norm = lambda x: re.sub(r"\W+", " ", str(x or "").lower()).strip()
     return norm(a) == norm(b)
 
 def t_task_add(title, owner, detail=""):
-    # Jangan dobel: permintaan chat yang sedang dikerjakan sudah tercatat sebagai tugas, dan tugas terbuka dengan
-    # judul yang sama untuk pemilik yang sama dipakai ulang (model sering mencatat ulang permintaan yang sama).
+    # Jangan dobel: tugas latar belakang yang sedang dikerjakan sudah tercatat, dan tugas terbuka dengan judul yang
+    # sama untuk pemilik yang sama dipakai ulang (model sering mencatat ulang permintaan yang sama). Giliran chat
+    # tidak dihitung: ia tidak tampil di daftar Tugas, jadi pekerjaan yang perlu dipantau harus dicatat sendiri.
     for t in DB.tasks(db_path()):
-        if t["status"] in DB.FINAL or not _same_title(t["title"], title):
+        if t["owner"] == CHAT_OWNER or t["status"] in DB.FINAL or not _same_title(t["title"], title):
             continue
         if t["id"] == CURRENT_TASK or t["owner"] == owner:
             return f"OK: tugas ini sudah tercatat sebagai T{t['id']} (tidak dibuat dobel)."
@@ -5794,6 +5801,7 @@ def chat_recover():
         files_cleanup()
     except Exception as e:
         print(dim(f"  pembersihan lampiran gagal: {e}"), file=sys.stderr)
+    DB.tasks_mark_chat(path, CHAT_OWNER)      # catatan chat versi lama keluar dari daftar Tugas
     for t in DB.tasks(path):
         if (t.get("conversation_id") and t["status"] not in DB.FINAL and t["id"] not in TaskStream.LIVE
                 and not (t["owner"] == BG_OWNER and t["status"] == DB.REVIEW)):     # menunggu jawaban: dibiarkan
@@ -5968,8 +5976,7 @@ def chat_start(llm, text, cid=None, mode="agent", actor="api", files=None):
         if not c:
             return 404, {"error": "percakapan tidak ada"}
         mode = c["mode"]
-    tid = DB.task_add(path, text.splitlines()[0][:120], "ceo" if mode == "ceo" else "agent", DB.PENDING,
-                      text[:4000], actor, _now_label())
+    tid = DB.task_add(path, text.splitlines()[0][:120], CHAT_OWNER, DB.PENDING, text[:4000], actor, _now_label())
     DB.task_link(path, tid, cid)
     for f in found:
         DB.file_set(path, f["id"], conversation_id=cid, task_id=tid)
@@ -6907,7 +6914,9 @@ def api_v1(llm, method, path, q, body, actor="api"):
     if head == "me" and method == "GET":
         return 200, {"name": "pemilik", "role": "owner", "auth": actor.split(":")[0]}
     if head == "dashboard" and rid == "summary" and method == "GET":
-        counts = DB.task_counts(db_path())
+        counts = {}
+        for t in _board():
+            counts[t["status"]] = counts.get(t["status"], 0) + 1
         return 200, {"version": VERSION, "model": llm.label, "provider": llm.provider, "uptime": int(time.time() - STARTED),
                      "busy": bool(PANEL.get("busy")), "company": company_on(), "approval_mode": approval_mode(),
                      "free_mode": RULES.free_get(HOME),
@@ -6921,7 +6930,8 @@ def api_v1(llm, method, path, q, body, actor="api"):
         if rid is None and method == "GET":
             st = DB.norm_status((q.get("status") or [""])[0])
             owner = (q.get("owner") or [""])[0]
-            rows = [t for t in _board()[::-1] if (not st or t["status"] == st) and (not owner or t["owner"] == owner)]
+            pool = DB.tasks(db_path()) if owner == CHAT_OWNER else _board()      # ?owner=chat: catatan giliran chat
+            rows = [t for t in pool[::-1] if (not st or t["status"] == st) and (not owner or t["owner"] == owner)]
             return 200, {"items": [_v1_task(t) for t in rows[:_qi(q, "limit", 100)]], "total": len(rows)}
         if rid is None and method == "POST":
             title = (g("title") or "").strip()

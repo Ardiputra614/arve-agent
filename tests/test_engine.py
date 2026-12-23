@@ -246,3 +246,18 @@ class TestHistoryLimit(unittest.TestCase):
             h = self._chat(40)
             A.limit_history(h)
             self.assertEqual(len(h), 161)
+
+
+class TestChatTurnsNotTasks(unittest.TestCase):
+    def test_old_chat_records_leave_task_list(self):
+        path = A.db_path()
+        old_chat = A.DB.task_add(path, "halo bro", "agent", "completed", "", "token:1", "")
+        board = A.DB.task_add(path, "riset pasar", "ceo", "pending", "", "pemilik", "")
+        A.DB.tasks_mark_chat(path, A.CHAT_OWNER)
+        ids = [t["id"] for t in A._board()]
+        self.assertNotIn(old_chat, ids)
+        self.assertIn(board, ids)
+        A.DB.task_update(path, old_chat, "", status="approval_required", force=True)
+        self.assertIn(old_chat, [t["id"] for t in A._board()])        # menunggu izin tetap tampil
+        A.DB.task_delete(path, old_chat)
+        A.DB.task_delete(path, board)
