@@ -34,6 +34,7 @@ from arve import db as DB  # noqa: E402
 from arve import skill_search as SKILLCAT  # noqa: E402
 from arve import business as BIZ  # noqa: E402
 from arve import cards as CARDS  # noqa: E402
+from arve import chatgpt as CHATGPT  # noqa: E402
 from arve import combo as COMBO  # noqa: E402
 from arve import files as FILES  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
@@ -53,6 +54,8 @@ PROVIDERS = {
     "gemini":     ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-2.5-flash"),
     "groq":       ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
     "deepseek":   ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
+    # kuota paket ChatGPT lewat login resmi (arve chatgpt login), bukan API key
+    "chatgpt":    (CHATGPT.API, None, ""),
     "ollama":     ("http://localhost:11434/v1", None, "qwen2.5-coder:7b"),
     # beberapa model jadi satu nama (lihat /combo); nama model = nama combo
     "combo":      ("", None, ""),
@@ -1264,7 +1267,7 @@ def smart_blocked(cmd):
 def smart_judge(cmd):
     """Minta penilai. Mengembalikan dict {'decision','reason'} atau None bila gagal (=> minta izin)."""
     llm = _concrete(ACTIVE_LLM)
-    if llm is None or not llm.base:
+    if llm is None or not llm.base or llm.provider == "chatgpt":      # penilai hanya lewat chat/completions
         return None
     body = json.dumps({"model": os.environ.get("ARVE_SMART_MODEL") or model_for("classification", llm.model),
                        "stream": False, "temperature": 0,
@@ -1940,7 +1943,7 @@ def image_config():
     key = os.environ.get("ARVE_IMAGE_API_KEY")
     model = os.environ.get("ARVE_IMAGE_MODEL", "").strip()
     chat = _concrete(ACTIVE_LLM)
-    if not base and chat is not None and chat.provider not in ("anthropic", "ollama"):
+    if not base and chat is not None and chat.provider not in ("anthropic", "ollama", "chatgpt"):
         base, key = chat.base, key or chat.key        # sama dengan URL provider chat
         if not model:
             model = _auto_image_model(chat)
@@ -3461,6 +3464,10 @@ class LLM:
             if not combos():
                 raise RuntimeError("Belum ada combo. Buat dulu: /combo simpan <nama> <penyedia:model>, <penyedia:model>")
             default_model = sorted(combos())[0]
+        elif prov == "chatgpt":
+            default_model = (CHATGPT.models(CHATGPT_FILE) or [""])[0]
+            if not default_model:
+                raise RuntimeError("Akun ChatGPT ini tidak punya model yang bisa dipakai.")
         elif env and not key:
             raise RuntimeError(f"{env} belum diset di .env, jadi tidak bisa pindah ke {prov}.")
         self.base, self.key, self.provider, self.model = base, key, prov, default_model
@@ -3468,6 +3475,8 @@ class LLM:
     def models(self):
         if self.provider == "combo":
             return sorted(combos())
+        if self.provider == "chatgpt":
+            return CHATGPT.models(CHATGPT_FILE)
         h = {"User-Agent": f"arve-agent/{VERSION}"}
         if self.key:
             h["Authorization"] = f"Bearer {self.key}"
@@ -3519,19 +3528,26 @@ class LLM:
         headers = {"Content-Type": "application/json", "User-Agent": f"arve-agent/{VERSION}"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
+        url, chatgpt, token = self.base + "/chat/completions", self.provider == "chatgpt", None
+        if chatgpt:          # Responses API; alamatnya tetap, supaya token tidak pernah terkirim ke tempat lain
+            req_body = CHATGPT.request_body(self.model, msgs, tools)
+            url = CHATGPT.API + "/responses"
+            token = CHATGPT.access_token(CHATGPT_FILE)
+            headers.update({"Authorization": f"Bearer {token}", "Accept": "text/event-stream"})
         note = _retry_notice if stoppable else (lambda text: None)
         tries = max(1, self.retries if self.retries is not None else _env_int("ARVE_LLM_RETRIES", 3))
         timeout = self.timeout or _env_int("ARVE_LLM_TIMEOUT", 180)
         # Jawaban dialirkan (SSE) supaya byte pertama datang cepat: proxy seperti Cloudflare memutus
         # permintaan yang diam >100 detik (HTTP 524). Penyedia yang menolak stream → otomatis non-stream.
-        stream = _llm_stream_on() and (self.base, self.model) not in NO_STREAM
-        fell_back = False
+        stream = chatgpt or (_llm_stream_on() and (self.base, self.model) not in NO_STREAM)
+        fell_back = renewed = False
         attempt = 0
         while attempt < tries:
             last = attempt == tries - 1
-            body = json.dumps({**req_body, "stream": True, "stream_options": {"include_usage": True}}
+            body = json.dumps(req_body if chatgpt else
+                              {**req_body, "stream": True, "stream_options": {"include_usage": True}}
                               if stream else {**req_body, "stream": False}).encode()
-            req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
+            req = urllib.request.Request(url, data=body, headers=headers)
             try:
                 gone = threading.Event()         # dihentikan / gagal: thread pembaca berhenti dan tidak menulis lagi
                 def _fetch(req=req, gone=gone):
@@ -3545,7 +3561,7 @@ class LLM:
                 except BaseException:
                     gone.set()
                     raise
-                data = _parse_completion(raw, ctype)
+                data = CHATGPT.parse_response(raw) if chatgpt else _parse_completion(raw, ctype)
                 if not isinstance(data, dict) or not data.get("choices"):
                     err = data.get("error") if isinstance(data, dict) else None
                     msg = (err.get("message") if isinstance(err, dict) else err) or str(data)[:300]
@@ -3563,7 +3579,11 @@ class LLM:
                 return data["choices"][0]["message"], u
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]
-                if stream and e.code in NO_STREAM_CODES:
+                if chatgpt and e.code == 401 and not renewed:      # token dicabut lebih awal: perbarui sekali
+                    renewed, token = True, CHATGPT.access_token(CHATGPT_FILE, stale=token)
+                    headers["Authorization"] = f"Bearer {token}"
+                    continue
+                if stream and not chatgpt and e.code in NO_STREAM_CODES:
                     # penyedia tidak kenal stream/stream_options → ulangi tanpa stream (tidak dihitung percobaan)
                     stream, fell_back = False, True
                     continue
@@ -3627,6 +3647,25 @@ NO_STREAM = set()
 def _llm_stream_on():
     return os.environ.get("ARVE_LLM_STREAM", "1").strip().lower() not in ("0", "false", "no", "off")
 
+CHATGPT_FILE = HOME / "chatgpt.json"     # token Sign in with ChatGPT (izin 600, tidak bisa dibaca tool agent)
+
+def chatgpt_command(action):
+    """arve chatgpt login | logout | status"""
+    if action == "login":
+        try:
+            CHATGPT.login(CHATGPT_FILE)
+            names = CHATGPT.models(CHATGPT_FILE)
+        except (RuntimeError, ValueError, EOFError) as e:
+            return f"Gagal masuk ChatGPT: {e}"
+        audit_log("chatgpt.login")
+        first = names[0] if names else "?"
+        return (f"✅ Masuk ChatGPT. Model: {', '.join(names) or '-'}\n"
+                f"Pakai di chat: /models chatgpt · di combo: /combo simpan kerja chatgpt:{first}, groq")
+    if action == "logout":
+        audit_log("chatgpt.logout")
+        return CHATGPT.logout(CHATGPT_FILE)
+    return "Sudah masuk ChatGPT." if CHATGPT.signed_in(CHATGPT_FILE) else CHATGPT.LOGIN_HINT
+
 # ---- combo: beberapa model jadi satu nama
 COMBO_FILE = HOME / "combos.json"
 
@@ -3646,6 +3685,8 @@ def member_llm(entry):
             raise RuntimeError("ARVE_BASE_URL belum diisi")
     elif env and not key:
         raise RuntimeError(f"{env} belum diisi")
+    if provider == "chatgpt" and not CHATGPT.signed_in(CHATGPT_FILE):
+        raise RuntimeError(CHATGPT.LOGIN_HINT)
     if not (model or default_model):
         raise RuntimeError("nama model belum ditulis")
     return LLM(base, key, model or default_model, provider)
@@ -3736,8 +3777,12 @@ def _read_live(r, on_delta, gone):
             if not line.startswith(b"data:"):
                 continue
             try:
-                for ch in json.loads(line[5:]).get("choices") or []:
-                    piece = (ch.get("delta") or ch.get("message") or {}).get("content")
+                ev = json.loads(line[5:])
+                if ev.get("type") == "response.output_text.delta":        # Responses (ChatGPT)
+                    pieces = [ev.get("delta")]
+                else:
+                    pieces = [(ch.get("delta") or ch.get("message") or {}).get("content") for ch in ev.get("choices") or []]
+                for piece in pieces:
                     if isinstance(piece, str) and piece:
                         text, grew = text + piece, True
             except (ValueError, AttributeError):         # [DONE], baris rusak: diurus _parse_completion
@@ -8749,6 +8794,8 @@ def main():
     ap.add_argument("--panel", action="store_true", help="admin panel web + penjadwal (butuh ARVE_PANEL_PASSWORD)")
     ap.add_argument("--install-service", action="store_true", help="pasang service systemd agar jalan 24/7")
     ap.add_argument("--doctor", action="store_true", help="cek instalasi: API AI, Telegram, integrasi, folder")
+    ap.add_argument("--chatgpt", nargs="?", const="status", choices=("login", "logout", "status"),
+                    help="Sign in with ChatGPT: pakai kuota paket Plus/Pro sebagai penyedia 'chatgpt'")
     ap.add_argument("--connect-github", nargs="*", metavar="MODE", default=None,
                     help="login GitHub (device) dan simpan GITHUB_TOKEN")
     ap.add_argument("--mcp", nargs="+", metavar="ARG",
@@ -8780,6 +8827,9 @@ def main():
         return
     if a.reports:
         print(reports_command(a.reports))
+        return
+    if a.chatgpt:
+        print(chatgpt_command(a.chatgpt))
         return
     if a.connect_github is not None:
         print(github_connect(" ".join(a.connect_github)))
@@ -8821,12 +8871,12 @@ def main():
     base, env, default_model = PROVIDERS[prov]
     if prov == "custom":
         base = custom_base()
-    key = os.environ.get("ARVE_API_KEY") or (os.environ.get(env) if env else None)
+    key = None if prov == "chatgpt" else os.environ.get("ARVE_API_KEY") or (os.environ.get(env) if env else None)
     if env and not key and not a.base_url and not a.doctor and prov != "custom" and not a.list_models:
         sys.exit(red(f"API key belum diset. Isi {env}=... di {HOME/'.env'} (atau ARVE_API_KEY)"))
     model = a.model or (st.get("model") if st.get("provider") == prov and not a.provider else None) \
-        or os.environ.get("ARVE_MODEL") or default_model
-    base_url = "" if prov == "combo" else a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
+        or (os.environ.get("ARVE_MODEL") if prov != "chatgpt" else None) or default_model
+    base_url = "" if prov == "combo" else base if prov == "chatgpt" else a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
     llm = LLM(base_url, key, model, prov)
     global ACTIVE_LLM
     ACTIVE_LLM = llm
@@ -8841,6 +8891,8 @@ def main():
             llm.model = (llm.models() or [""])[0]
         except RuntimeError:
             pass
+        if not llm.model and not a.doctor and prov == "chatgpt":
+            sys.exit(red(CHATGPT.LOGIN_HINT))
         if not llm.model and not a.doctor:
             sys.exit(red(f"Model belum diset. Isi ARVE_MODEL=... di {HOME/'.env'} (nama model persis di {base_url})"))
     install_default_skills()
