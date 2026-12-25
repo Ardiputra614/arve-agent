@@ -823,6 +823,48 @@ UI = ConsoleUI()
 def _clip(s):
     return s if len(s) <= MAX_OUT else s[:MAX_OUT] + f"\n…[dipotong, total {len(s)} karakter]"
 
+# ---- output perintah: buang yang tidak berisi sebelum masuk riwayat (dibayar ulang di tiap langkah berikutnya)
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)")
+REPEAT_MIN = 4              # baris sama berurutan sebanyak ini diringkas jadi satu
+OUT_READ = 200_000          # byte yang dibaca dari output perintah
+
+def compact_output(text):
+    """Tanpa warna terminal, tanpa baris progres yang sudah ditimpa (\\r), dan baris berulang jadi satu."""
+    out, run = [], []
+    def flush():
+        if len(run) >= REPEAT_MIN:
+            out.extend((run[0], f"…(baris di atas berulang {len(run) - 1}× lagi)"))
+        else:
+            out.extend(run)
+        run.clear()
+    for line in _ANSI.sub("", text).replace("\r\n", "\n").split("\n"):
+        if "\r" in line:
+            line = line.rstrip("\r").rsplit("\r", 1)[-1]
+        if run and line != run[0]:
+            flush()
+        run.append(line)
+    flush()
+    return "\n".join(out)
+
+def _clip_output(head_line, data):
+    """Seperti _clip, tetapi ujung output ikut dipertahankan: galat dan ringkasan tes biasanya di bawah."""
+    s = f"{head_line}\n{compact_output(data)}"
+    if len(s) <= MAX_OUT:
+        return s
+    head = MAX_OUT // 3
+    return (s[:head] + f"\n…[dipotong {len(s) - MAX_OUT} karakter di tengah, total {len(s)}]…\n"
+            + s[len(s) - (MAX_OUT - head):])
+
+def _read_output(f):
+    """Isi file output perintah. Bila sangat besar: awal dan akhirnya."""
+    size = f.seek(0, 2)
+    f.seek(0)
+    if size <= OUT_READ:
+        return f.read().decode("utf-8", "replace")
+    head = f.read(OUT_READ // 2)
+    f.seek(size - OUT_READ // 2)
+    return (head + b"\n...\n" + f.read()).decode("utf-8", "replace")
+
 def t_read_file(path, start=1, end=None):
     lines = safe_read_text(path).splitlines()
     note = ""
@@ -1155,9 +1197,8 @@ def run_argv(argv, net, timeout=120, readonly=False):
                 pass
             p.wait()
             code = f"timeout {timeout}s (dihentikan)"
-        out.seek(0)
-        data = out.read(200_000).decode("utf-8", "replace")
-    return _clip(f"exit={code}\n{data}")
+        data = _read_output(out)
+    return _clip_output(f"exit={code}", data)
 
 def t_run_shell(command, timeout=120):
     try:
@@ -1205,9 +1246,8 @@ def t_claude_code(task, timeout=900):
                 pass
             p.wait()
             code = f"timeout {timeout}s"
-        out.seek(0)
-        data = out.read(200_000).decode("utf-8", "replace")
-    return _clip(f"[Claude CLI · exit={code} · folder {ROOT}]\n{data}")
+        data = _read_output(out)
+    return _clip_output(f"[Claude CLI · exit={code} · folder {ROOT}]", data)
 
 def shell_auto_ok(command):
     """Boleh jalan TANPA izin di mode otomatis? Hanya jika sandbox aktif & perintah ada di daftar aman."""

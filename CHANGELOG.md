@@ -5,6 +5,9 @@
 **Login ChatGPT**
 - `arve chatgpt login`: Sign in with ChatGPT resmi (akun Plus/Pro). Penyedia `chatgpt` bisa dipilih di `/models` dan dipakai di combo.
 
+**Hemat token dari output perintah**
+- Warna terminal, baris progres, dan baris berulang dibuang sebelum dikirim ke model. Output yang terlalu panjang sekarang menyisakan awal dan akhirnya, tidak lagi hanya awalnya.
+
 **Combo model**
 - `/combo`: satu nama untuk beberapa model, boleh lintas penyedia. Bila yang pertama gagal, pindah ke berikutnya dan memberi tahu di akhir jawaban. Penyedia di luar combo tidak pernah dikirimi.
 
