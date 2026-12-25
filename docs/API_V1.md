@@ -126,7 +126,7 @@ Event SSE (`event:` + `data:` JSON, selalu berisi `task_id` dan `ts`):
 | Event | Data |
 |---|---|
 | `task.status` | `status` |
-| `assistant.delta` | `text` (teks jawaban terbaru) |
+| `assistant.delta` | `text` (teks jawaban terbaru: ganti isi balon, jangan disambung), `partial` = `true` selagi model masih menulis |
 | `tool.result` | `tool`, `role`, `args`, `result` (baris pertama) |
 | `agent.started` / `agent.completed` | `agent`, `report` (mode CEO) |
 | `approval.required` | `id`, `what`, `rule_pattern` (pola untuk tombol Selalu izinkan, `null` bila batas keras), `hard_limit` (kategori batas keras atau `null`), `reason`, `file_grant`; jawab lewat `/chat/{task_id}/confirm` |

@@ -5,6 +5,16 @@
 **Topik terpisah**
 - Buat topik (mis. Toko) dari deretan di atas Chat. Tiap topik punya riwayat dan catatan pendek sendiri; hanya itu yang ikut ke AI untuk topik tersebut. API baru `/api/v1/topics`. Perlu aplikasi 1.0.13 untuk di HP.
 
+**Keamanan izin**
+- Menambah tugas terjadwal dari dashboard atau aplikasi tidak lagi menyalakan izin otomatis bersama untuk sesaat. Sebelumnya, dua permintaan yang bersamaan bisa membuatnya tetap menyala sampai restart, sehingga agent berhenti bertanya.
+
+**Lebih cepat terasa**
+- Jawaban di aplikasi dan dashboard tampil sambil ditulis model, tidak lagi menunggu selesai. Aplikasi 1.0.12 tidak perlu diperbarui. Penyedia tanpa streaming tetap seperti sebelumnya.
+
+**Hemat token untuk Claude**
+- Lewat OpenRouter, hasil tool dalam satu giliran ikut dibaca dari cache pada langkah berikutnya.
+- Saat konteks kepanjangan, hasil tool lama dipangkas per kelompok, bukan satu per langkah, supaya cache tidak batal di tiap langkah.
+
 **Daftar Tugas**
 - Obrolan biasa (mis. "halo bro") dan pertanyaan tidak lagi masuk daftar Tugas. Yang tampil hanya pekerjaan latar belakang, tugas yang kamu atau divisi buat, dan yang sedang menunggu izinmu. Catatan chat lama ikut dikeluarkan dari daftar saat server dimulai.
 
