@@ -181,7 +181,8 @@ if [ -e "$CONF_DIR" ]; then
   Periksa isinya, lalu bila memang milik agent: sudo chown -R $RUN_USER:$RUN_USER $CONF_DIR"
 fi
 OLD_WORK=""
-if [ -f "$CONF_DIR/workdir" ]; then OLD_WORK="$(as_user head -c 4096 "$CONF_DIR/workdir" | head -1)"; fi
+# tanpa pipa ke 'head -1': pembaca yang menutup lebih dulu memicu SIGPIPE, dan pipefail menghentikan instalasi
+if [ -f "$CONF_DIR/workdir" ]; then OLD_WORK="$(as_user head -c 4096 "$CONF_DIR/workdir")"; OLD_WORK="${OLD_WORK%%$'\n'*}"; fi
 WORK_DIR="${ARVE_WORK_DIR:-${OLD_WORK:-$RUN_HOME/arve-workspace}}"
 WORK_DIR="${WORK_DIR/#\~/$RUN_HOME}"
 msg="$(check_workdir "$WORK_DIR" "$RUN_HOME")" || unsafe "$msg
