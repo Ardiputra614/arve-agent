@@ -653,6 +653,7 @@ Sudah otomatis:
 - **Output perintah dirapatkan** sebelum masuk riwayat: warna terminal dan baris progres dibuang, 4 baris sama atau lebih jadi satu. Bila masih lebih panjang dari `ARVE_MAX_OUT`, awal **dan akhir** output dipertahankan (galat biasanya di bawah). Ide seperti [rtk](https://github.com/rtk-ai/rtk), tanpa program tambahan.
 - **Jawaban lebih pendek:** `/ringkas on` (ide yang sama dengan skill [caveman](https://github.com/JuliusBrussee/caveman); sudah bawaan, mati secara default).
 - Hasil tool dari giliran lama dipangkas, dan pesan chat lama yang panjang (di luar 6 pesan terakhir) dipotong ke 1.500 huruf.
+- **Penjelajah (`explore`):** untuk pertanyaan yang butuh membaca banyak berkas, agent bisa menugaskan penjelajah baca-saja (`read_file`, `list_files`, `grep`) dengan konteks sendiri; hanya temuannya yang masuk obrolan, jadi obrolan utama tidak membengkak. Memakai model hemat bila diset. Tool ini hanya dikirim bila pesanmu soal menjelajah kode (mis. "jelajahi repo", "struktur", `/rencana`).
 - **Riwayat obrolan dibatasi:** di aplikasi, dashboard, dan Telegram, hanya pesan terbaru dari percakapan itu yang dikirim ke AI. Begitu lewat 12 giliran, riwayat dipotong tinggal 8 giliran terakhir (dipotong sekaligus supaya cache prompt tetap kena). Tiap percakapan punya riwayat sendiri, dan semua pesan tetap tersimpan serta bisa dibaca di riwayat. Agent tidak lagi membaca isi giliran yang sudah dipotong, jadi fakta yang harus diingat terus sebaiknya disimpan ke memori. Ubah lewat `ARVE_HISTORY_TURNS` (`0` = tanpa batas).
 - File besar dibaca per 400 baris.
 - Prompt caching aktif.
@@ -698,6 +699,7 @@ Yang bisa kamu lakukan:
 | `/model <id>` | pakai nama model persis |
 | `/combo [simpan\|hapus\|nama]` | beberapa model jadi satu, pindah otomatis bila gagal |
 | `/reset` | mulai percakapan baru |
+| `/rencana <tugas>` | agent hanya membaca (tidak mengubah apa pun) lalu menulis rencana; balas `kerjakan` bila setuju |
 | `/stop` (atau `stop`, `berhenti`, `batal`) | hentikan tugas yang sedang berjalan |
 | `/darurat [off]` | emergency stop: hentikan semua tugas dan jadwal |
 | `/undo [n]` | batalkan n perubahan file terakhir (default 1) |
