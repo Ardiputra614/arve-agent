@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Obrolan panjang diringkas, bukan dipotong**
+- Bagian lama riwayat diganti satu ringkasan pendek (model hemat bila diset). Gagal meringkas: perilaku lama.
+
 **Cari kode lebih pintar**
 - `grep`: baris sekitar (`context`), abaikan besar-kecil huruf, hanya daftar file, dan bisa diarahkan ke satu file (sebelumnya selalu "tidak ada"). File biner dilewati.
 - `grep` dan `list_files`: pola folder seperti `src/**/*.{ts,tsx}`.
