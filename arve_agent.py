@@ -2869,7 +2869,20 @@ def job_perms(job):
         return set(job["perms"])
     return {"write"} if job.get("allow_actions") else set()
 
+JOBS_LOCK = threading.Lock()      # dua permintaan tambah jadwal bersamaan tidak boleh saling menimpa
+
 def t_schedule_task(schedule, prompt, allow_actions=False, allow_shell=False):
+    return _schedule(schedule, prompt, allow_actions, allow_shell, _confirm, ROOT)
+
+def owner_schedule_task(schedule, prompt, allow_actions=False, allow_shell=False):
+    """Jadwal yang dibuat pemilik sendiri lewat panel/aplikasi: izinnya hanya untuk permintaan ini. Jangan
+    memakai AUTO_YES: itu variabel bersama, jadi agent yang sedang bekerja di thread lain ikut tidak bertanya."""
+    def allowed(what):
+        audit(what, "allow", "pemilik (panel/aplikasi)")
+        return True
+    return _schedule(schedule, prompt, allow_actions, allow_shell, allowed, WORKSPACE)
+
+def _schedule(schedule, prompt, allow_actions, allow_shell, confirm, cwd):
     now = time.time()
     if len([j for j in load_jobs() if j.get("enabled")]) >= MAX_JOBS:
         return f"GAGAL: maksimal {MAX_JOBS} tugas aktif. Hapus/matikan yang lain dulu."
@@ -2881,14 +2894,15 @@ def t_schedule_task(schedule, prompt, allow_actions=False, allow_shell=False):
         return "GAGAL: waktu 'once' sudah lewat."
     perms = (["write"] if allow_actions else []) + (["shell"] if allow_shell else [])
     desc = " + ".join({"write": "tulis file di workspace", "shell": "perintah shell (hanya di sandbox)"}[p] for p in perms) or "baca-saja"
-    if not _confirm(f"⏰ buat tugas terjadwal ({schedule}), izin: {desc}\n«{prompt[:200]}»"):
+    if not confirm(f"⏰ buat tugas terjadwal ({schedule}), izin: {desc}\n«{prompt[:200]}»"):
         return "Ditolak oleh pengguna."
-    jobs = load_jobs()
-    jid = max([j["id"] for j in jobs] + [0]) + 1
-    jobs.append({"id": jid, "schedule": schedule, "prompt": prompt, "perms": perms, "allow_actions": bool(perms),
-                 "chat": CURRENT_CHAT, "cwd": str(ROOT), "enabled": True,
-                 "next": nxt, "last": None, "runs": 0, "created": now})
-    save_jobs(jobs)
+    with JOBS_LOCK:
+        jobs = load_jobs()
+        jid = max([j["id"] for j in jobs] + [0]) + 1
+        jobs.append({"id": jid, "schedule": schedule, "prompt": prompt, "perms": perms, "allow_actions": bool(perms),
+                     "chat": CURRENT_CHAT, "cwd": str(cwd), "enabled": True,
+                     "next": nxt, "last": None, "runs": 0, "created": now})
+        save_jobs(jobs)
     return f"OK: tugas #{jid} dijadwalkan ({schedule}), pertama jalan {_fmt(nxt)}."
 
 def t_list_tasks():
@@ -3461,8 +3475,9 @@ class LLM:
         ids = [(x.get("id") or x.get("name") or "") if isinstance(x, dict) else str(x) for x in items]
         return sorted({i.removeprefix("models/") for i in ids if i})
 
-    def chat(self, messages, tools=None, stoppable=True, task_id=None):
-        """tools=None: tool agent biasa. stoppable=False: tidak memakai /stop global (dipakai chat samping,
+    def chat(self, messages, tools=None, stoppable=True, task_id=None, on_delta=None):
+        """on_delta(teks_sejauh_ini): dipanggil selagi jawaban dialirkan, supaya bisa ditampilkan sebelum selesai.
+        tools=None: tool agent biasa. stoppable=False: tidak memakai /stop global (dipakai chat samping,
         supaya tombol Stop tugas latar belakang tidak tertelan oleh balasan chat). task_id: tujuan catatan token."""
         if emergency_state():               # tidak ada panggilan model selama emergency stop
             raise EmergencyStopped()
@@ -3481,6 +3496,10 @@ class LLM:
                 msgs[last] = {**msgs[last], "content": [{"type": "text", "text": msgs[last]["content"],
                                                          "cache_control": {"type": "ephemeral"}}]}
         req_body = {"model": self.model, "messages": msgs}
+        if self.provider == "openrouter" and "claude" in (self.model or "").lower():
+            # penanda otomatis di blok terakhir, maju tiap langkah: hasil tool sebelumnya dalam giliran ini ikut
+            # dibaca dari cache, bukan dibayar penuh lagi (penanda di atas hanya sampai pesan pengguna terakhir)
+            req_body["cache_control"] = {"type": "ephemeral"}
         if tools:
             req_body.update(tools=tools, tool_choice="auto")
         headers = {"Content-Type": "application/json", "User-Agent": f"arve-agent/{VERSION}"}
@@ -3500,10 +3519,18 @@ class LLM:
                               if stream else {**req_body, "stream": False}).encode()
             req = urllib.request.Request(self.base + "/chat/completions", data=body, headers=headers)
             try:
-                def _fetch(req=req):
+                gone = threading.Event()         # dihentikan / gagal: thread pembaca berhenti dan tidak menulis lagi
+                def _fetch(req=req, gone=gone):
                     with urllib.request.urlopen(req, timeout=timeout) as r:
-                        return r.read(), r.headers.get("Content-Type", "")
-                raw, ctype = _wait_polling(_fetch) if stoppable else _fetch()
+                        ctype = r.headers.get("Content-Type", "")
+                        if on_delta and "event-stream" in ctype:
+                            return _read_live(r, on_delta, gone), ctype
+                        return r.read(), ctype
+                try:
+                    raw, ctype = _wait_polling(_fetch) if stoppable else _fetch()
+                except BaseException:
+                    gone.set()
+                    raise
                 data = _parse_completion(raw, ctype)
                 if not isinstance(data, dict) or not data.get("choices"):
                     err = data.get("error") if isinstance(data, dict) else None
@@ -3561,6 +3588,45 @@ def _llm_stream_on():
 
 class BadResponse(RuntimeError):
     pass
+
+LIVE_EVERY = 0.3       # jeda minimal (detik) antar kiriman teks sementara ke layar
+
+def _read_live(r, on_delta, gone):
+    """Baca stream SSE sambil meneruskan teks jawaban yang sudah datang. Hasil: isi mentah, sama seperti r.read().
+    Memakai read1, bukan baris demi baris: koneksi yang putus di tengah harus tetap jadi galat, bukan jawaban."""
+    raw, pending, text, sent = [], b"", "", 0.0
+    while not gone.is_set():
+        chunk = r.read1(65536)
+        if not chunk:
+            if getattr(r, "length", None):               # Content-Length belum terpenuhi
+                raise http.client.IncompleteRead(b"".join(raw), r.length)
+            break
+        raw.append(chunk)
+        *lines, pending = (pending + chunk).split(b"\n")
+        grew = False
+        for line in lines:
+            line = line.strip()
+            if not line.startswith(b"data:"):
+                continue
+            try:
+                for ch in json.loads(line[5:]).get("choices") or []:
+                    piece = (ch.get("delta") or ch.get("message") or {}).get("content")
+                    if isinstance(piece, str) and piece:
+                        text, grew = text + piece, True
+            except (ValueError, AttributeError):         # [DONE], baris rusak: diurus _parse_completion
+                continue
+        if grew and not gone.is_set() and not STOP.is_set() and time.time() - sent >= LIVE_EVERY:
+            sent = time.time()
+            try:
+                on_delta(text)
+            except Exception:                            # tampilan gagal tidak boleh menggagalkan jawaban
+                pass
+    return b"".join(raw)
+
+def _live(llm):
+    """Argumen tambahan untuk llm.chat bila tampilan yang aktif bisa menunjukkan jawaban sambil ditulis."""
+    fn = getattr(UI, "delta", None)
+    return {"on_delta": fn} if fn and isinstance(llm, LLM) else {}
 
 def _parse_completion(raw, ctype=""):
     """JSON biasa, atau SSE (data: …) dari router yang tetap streaming walau diminta stream=false."""
@@ -4072,14 +4138,19 @@ def limit_history(messages):
     keep = max(1, most * 2 // 3)
     del messages[1:users[-keep]]
 
+TRIM_BATCH = 6         # jumlah hasil tool lama yang dikumpulkan dulu sebelum dipangkas sekaligus
+
 def trim_context(messages):
-    """Pangkas hasil tool lama kalau konteks kepanjangan (pasangan tool_call tetap utuh)."""
+    """Pangkas hasil tool lama kalau konteks kepanjangan (pasangan tool_call tetap utuh). Dipangkas sekaligus,
+    bukan satu per langkah: tiap perubahan di tengah riwayat membatalkan cache prompt dari titik itu."""
     size = sum(len(json.dumps(m)) for m in messages)
     if size <= CTX_CHARS:
         return
-    for m in messages[1:-12]:
-        if m["role"] == "tool" and len(m["content"]) > 300:
-            m["content"] = m["content"][:300] + "\n…[dipangkas untuk hemat konteks]"
+    old = [m for m in messages[1:-12] if m["role"] == "tool" and len(m["content"]) > 400]
+    if len(old) < TRIM_BATCH and size <= CTX_CHARS * 1.25:
+        return
+    for m in old:
+        m["content"] = m["content"][:300] + "\n…[dipangkas untuk hemat konteks]"
 
 import threading as _threading
 MEMORY_LOCK = _threading.Lock()
@@ -4235,7 +4306,7 @@ def _light_turn(llm, messages):
             if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and m["content"]][-6:]
     view = [{"role": "system", "content": LIGHT_PROMPT}] + hist + [messages[-1]]
     UI.busy()
-    msg, usage = llm.chat(view, tools=[])
+    msg, usage = llm.chat(view, tools=[], **_live(llm))
     text = (msg.get("content") or "").strip()
     if not text or msg.get("tool_calls"):
         return False
@@ -4297,17 +4368,18 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
                                                         + "\n".join(notes)})
         UI.busy()
         try:
-            msg, usage = llm.chat(messages)
+            # tingkat hemat bisa dibuang dan diulang model utama (di bawah), jadi tidak ditampilkan dulu
+            msg, usage = llm.chat(messages, **({} if tier == "hemat" and llm is not main else _live(llm)))
         except RuntimeError as e:
             if llm is main:
                 raise
             auto_model_failed(llm, e)
             llm = main
-            msg, usage = llm.chat(messages)
+            msg, usage = llm.chat(messages, **_live(llm))
         _check_stop()
         if tier == "hemat" and llm is not main and (msg.get("tool_calls") or not msg.get("content")):
             llm = main                   # ternyata butuh tool: bukan pesan ringan, model utama yang mengerjakan
-            msg, usage = llm.chat(messages)
+            msg, usage = llm.chat(messages, **_live(llm))
             _check_stop()
         msg = {k: v for k, v in msg.items() if k in ("role", "content", "tool_calls") and v is not None}
         msg.setdefault("content", "")
@@ -5526,6 +5598,7 @@ class TaskStream:
 
     def __init__(self, tid):
         self.tid, self.events, self.done, self.cond = tid, [], False, threading.Condition()
+        self.seq = 0
 
     @classmethod
     def open(cls, tid):
@@ -5537,7 +5610,10 @@ class TaskStream:
 
     def emit(self, kind, **data):
         with self.cond:
-            self.events.append({"seq": len(self.events) + 1, "event": kind, "data": data, "ts": time.time()})
+            if kind == "assistant.delta":        # teks sementara lama sudah tercakup di yang baru
+                self.events = [e for e in self.events if not e["data"].get("partial")]
+            self.seq += 1
+            self.events.append({"seq": self.seq, "event": kind, "data": data, "ts": time.time()})
             del self.events[:-2000]
             if kind in ("task.completed", "task.failed"):
                 self.done = True
@@ -5729,6 +5805,9 @@ class ApiUI:
     def say(self, text):
         self.text = text.strip()
         self.s.emit("assistant.delta", text=self.text)
+    def delta(self, text):
+        # teks sementara selagi model menulis; klien mengganti isi balon dengan 'text' terbaru
+        self.s.emit("assistant.delta", text=text, partial=True)
     def tool(self, name, args, result):
         role, _, tool = name.rpartition("›")
         if self.s.tid == BUSY_WITH["tid"]:     # pesan chat yang sedang dikerjakan: untuk ringkasan di bilah tugas
@@ -6153,6 +6232,7 @@ def _bg_worker():
 
 class BgUI(ApiUI):
     """ApiUI untuk tugas latar belakang: juga mencatat jumlah langkah dan tool terakhir untuk ringkasan."""
+    delta = None       # tidak ada yang membaca jawaban latar belakang kata per kata
     def tool(self, name, args, result):
         BG_STATE["steps"] += 1
         BG_STATE["last"] = name.rpartition("›")[2][:40]
@@ -7074,13 +7154,8 @@ def api_v1(llm, method, path, q, body, actor="api"):
         if rid is None and method == "GET":
             return 200, {"items": [_v1_job(j) for j in jobs]}
         if rid is None and method == "POST":
-            saved = AUTO_YES
-            globals()["AUTO_YES"] = True        # pembuatnya pemilik sendiri
-            try:
-                info = t_schedule_task(g("schedule") or "", g("prompt") or "", bool(g("allow_actions")),
+            info = owner_schedule_task(g("schedule") or "", g("prompt") or "", bool(g("allow_actions")),
                                        bool(g("allow_shell")))
-            finally:
-                globals()["AUTO_YES"] = saved
             if not info.startswith("OK"):
                 return 400, {"error": info}
             return 201, {"info": info, "items": [_v1_job(j) for j in load_jobs()]}
@@ -7403,12 +7478,8 @@ def panel_api(llm, method, path, q, body):
     if path == "/api/jobs" and method == "GET":
         return 200, {"jobs": [{**j, "next_s": _fmt(j["next"]), "last_s": _fmt(j["last"])} for j in load_jobs()]}
     if path == "/api/jobs/add":
-        saved_auto = AUTO_YES
-        globals()["AUTO_YES"] = True        # pembuatnya pemilik sendiri lewat panel
-        try:
-            info = t_schedule_task(g("schedule") or "", g("prompt") or "", bool(g("allow_actions")), bool(g("allow_shell")))
-        finally:
-            globals()["AUTO_YES"] = saved_auto
+        info = owner_schedule_task(g("schedule") or "", g("prompt") or "", bool(g("allow_actions")),
+                                   bool(g("allow_shell")))
         return 200, {"info": info}
     if path in ("/api/jobs/delete", "/api/jobs/toggle", "/api/jobs/run"):
         jobs = load_jobs()
