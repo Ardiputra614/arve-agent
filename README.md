@@ -3,18 +3,18 @@
 ![test](https://github.com/Ardiputra614/arve-agent/actions/workflows/test.yml/badge.svg)
 
 > **English:** ARVE AGENT is a lightweight, self-hosted AI agent for coding, research and marketing:
-> a single Python file with **zero dependencies** (stdlib only), around 30 MB of RAM.
+> written in Python with **zero dependencies** (stdlib only), around 35 MB of RAM.
 > It works with any OpenAI-compatible API (OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Groq, Ollama,
 > or your own URL such as 9Router / LiteLLM).
 > Features: terminal & Telegram bot, web admin panel, scheduled tasks, skills (`SKILL.md`), MCP integrations
-> (Buffer, Composio, any Streamable-HTTP server), token-saving, and an optional "company mode"
+> (Buffer, Composio, any Streamable-HTTP server), model combos with automatic failover, token-saving, and an optional "company mode"
 > (CEO agent delegating to sub-agents).
 > Quick start: `curl -fsSL https://raw.githubusercontent.com/Ardiputra614/arve-agent/main/install.sh | bash`.
 > The interface and docs are in Indonesian. License: MIT.
 
 Agent AI ringan untuk **coding, riset, marketing, serta sosmed & iklan**. Bisa dipakai lewat terminal, bot Telegram, atau **admin panel web**. Berjalan 24/7, menjalankan tugas terjadwal, dan punya **mode perusahaan** opsional (CEO + divisi).
 Dipasang di server sendiri, open-source (MIT).
-Cukup satu file Python, **tanpa library tambahan**.
+Ditulis dengan Python, **tanpa library tambahan**.
 
 ---
 
@@ -89,7 +89,7 @@ Integrasi (Buffer, Composio, Tavily, Jina) **tidak ditanyakan**. Aktifkan kapan 
 ### a. (Pemilik repo / fork) taruh kode di GitHub
 1. Buat repo baru di github.com, misalnya `arve-agent`. **Private** disarankan.
 2. Buka `install.sh`, ganti baris `REPO="${ARVE_REPO:-Ardiputra614/arve-agent}"` dengan nama repo-mu, misalnya `budi/arve-agent`.
-3. Push semua file di folder ini: `arve_agent.py`, `install.sh`, `README.md`, `.env.example`, `.gitignore`.
+3. Push semua isi folder ini, termasuk `arve_agent.py`, folder `arve/` dan `skills/`, `install.sh`, `.env.example`, dan `.gitignore`.
    File `.gitignore` sudah mencegah `.env` ikut ter-push.
 
 ### b. Pasang di server: cukup satu perintah
@@ -139,7 +139,7 @@ Cara ini untuk Mac, server tanpa systemd, atau kalau ingin kontrol penuh.
 
 ```bash
 # 1. program
-mkdir -p ~/arve-agent && cp arve_agent.py ~/arve-agent/
+mkdir -p ~/arve-agent && cp -R arve_agent.py arve ~/arve-agent/
 
 # 2. konfigurasi
 mkdir -p ~/.arve && cp .env.example ~/.arve/.env && chmod 600 ~/.arve/.env
@@ -259,7 +259,25 @@ cd ~/arve-workspace && arve                  # chat
 arve "jelaskan struktur proyek ini"         # sekali jalan
 ```
 
-**Ganti model:** `/models` menampilkan daftar, `/models claude` mencari, `/models 3` memilih nomor, `/models openrouter` pindah provider.
+**Ganti model:** di terminal dan Telegram, `/models` menampilkan daftar, `/models claude` mencari, `/models 3` memilih nomor, `/models openrouter` pindah provider. Dari dashboard: menu **Model**.
+
+### Combo: beberapa model jadi satu
+
+Seperti *combo* di 9Router: satu nama untuk beberapa model, boleh lintas penyedia. Yang pertama dipakai; bila gagal (limit, saldo habis, server mati, dan galat lain), agent pindah ke berikutnya dan memberi tahu di akhir jawaban. Satu permintaan dijawab satu model, jawaban tidak digabung.
+
+```
+/combo simpan kerja openrouter:anthropic/claude-sonnet-4.5, deepseek:deepseek-chat, groq
+/combo kerja            # pakai
+/combo                  # daftar
+/combo hapus kerja
+```
+
+- Berlaku di chat aplikasi, dashboard, Telegram, dan terminal. Di dashboard → Model, combo juga muncul sebagai provider `combo`.
+- Ditulis `penyedia:model`. Tanpa model, dipakai model bawaan penyedia itu. `custom` adalah URL sendiri (`ARVE_BASE_URL`, mis. 9Router).
+- Tiap penyedia memakai key-nya sendiri di `.env`. Permintaan hanya dikirim ke penyedia yang tertulis di combo yang sedang dipakai.
+- Yang baru gagal dicoba paling akhir selama 2 menit, supaya tidak menunggu di tiap pesan.
+- Dengan combo, `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` hanya berlaku bila isinya nama combo.
+- Disimpan di `~/.arve/combos.json`.
 
 ---
 
@@ -364,8 +382,7 @@ Detail lengkap ada di [SECURITY.md](SECURITY.md).
 |---|---|
 | `company.md` | profil, tujuan, aturan (kamu yang tulis) |
 | `roles/*.md` | deskripsi tiap divisi (kamu yang tulis) |
-| `board.json` | papan tugas |
-| `approvals.json` | riwayat persetujuan |
+| `../arve.db` | papan tugas, riwayat persetujuan, percakapan, dan pemakaian token |
 | `log.md` | log kerja & laporan |
 | `settings.json` | izin otomatis & batas delegasi |
 
@@ -388,7 +405,8 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Seja
 | Agent | Model | cari & ganti model / provider |
 | | Skill | lihat, edit, buat, hapus skill |
 | | Aturan & Memori | edit `AGENTS.md` global, memori, `mcp.json` (+ muat ulang MCP) |
-| | Koneksi | GitHub, Buffer, dan server MCP lain |
+| | Koneksi | GitHub, Buffer, server MCP lain, dan laporan bisnis |
+| | Laporan masuk | projek yang mengirim ringkasan ke agent, dan cara memasangnya |
 | Sistem | Pemakaian | token per hari dan per model |
 | | Log | aktivitas, log perusahaan, log tiap jadwal, pemakaian token |
 | | Audit | catatan semua aksi yang mengubah sesuatu |
@@ -467,7 +485,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 | `every 30m` / `every 2h` / `every 1d` | setiap interval |
 | `daily 07:00` | setiap hari |
 | `weekdays 09:00` | Senin–Jumat |
-| `once 2026-12-24 08:00` | sekali |
+| `once 2027-01-05 08:00` | sekali |
 | `0 9 * * 1` | cron (Senin 09:00) |
 
 - Laporan dikirim ke Telegram dan disimpan di `~/.arve/logs/`.
@@ -481,8 +499,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 ## 9. Skill, aturan, dan integrasi
 
-**Skill bawaan:** `riset`, `coding`, `marketing` (ada di `~/.arve/skills/`).
-- Skill bawaan:
+**Skill bawaan** (ada di `~/.arve/skills/`):
   - **riset** — cepat, atau **riset mendalam (deep research)**: rencana sub-pertanyaan, 2 putaran pencarian (termasuk mencari bantahan), 10–25 sumber, silang-cek dengan tingkat keyakinan, laporan lengkap di `riset/<topik>/laporan.md`. Pemicu: *"riset mendalam …"*, *"deep research …"*, *"analisis kompetitor …"*. Hasil terbaik dengan `/tavily <key>`.
   - **marketing** — positioning & persona, funnel, rencana kampanye, copywriting (AIDA/PAS/BAB), SEO, email/WA, landing page, promo, KPI & UTM.
   - **coding** — alur kerja, debugging, panduan Go/React-TS/Node/Laravel/Python/Flutter/SQL, audit keamanan (tingkat, file:baris, perbaikan), performa, git, kesiapan deploy.
@@ -553,9 +570,13 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 ### GitHub: git, skill privat, dan MCP
 
-Satu login GitHub dipakai untuk tiga keperluan: `git clone/pull/push` oleh agent, skill dari repo privat, dan server MCP GitHub. Setup dilakukan **sekali dari terminal VPS** (bukan dari agent), karena login `gh` itu interaktif.
+Satu login GitHub dipakai untuk tiga keperluan: `git clone/pull/push` oleh agent, skill dari repo privat, dan server MCP GitHub.
 
-**1. Login `gh` (sebagai user agent, mis. `ardiputra`)**
+**Cara termudah, tanpa token:** dashboard atau aplikasi → **Koneksi** → **GitHub** → login, lalu masukkan kode di github.com/login/device. Dari server: `arve connect github` (menyimpan `GITHUB_TOKEN`).
+
+Cara di bawah, sekali dari terminal VPS, diperlukan bila `git` di server juga harus memakai akunmu.
+
+**1. Login `gh` (sebagai user agent; `arve` pada instalasi sistem)**
 ```bash
 gh auth login          # GitHub.com → HTTPS → Login with a web browser; masukkan kode di github.com/login/device
 gh auth setup-git      # git memakai login gh untuk HTTPS
@@ -577,7 +598,7 @@ Lihat `/mcp` untuk memastikan status "tersambung".
 
 **Cek hasilnya:**
 - `git ls-remote https://github.com/OWNER/REPO` dari VPS harus menampilkan daftar referensi, tanpa minta password.
-- `/skill install owner/repo` untuk repo privat harus berhasil.
+- `/skills add owner/repo` untuk repo privat harus berhasil.
 
 **Catatan keamanan:**
 - Token `gh` punya izin sesuai akun kamu. Untuk agent yang lebih terbatas, buat fine-grained PAT hanya untuk repo tertentu, lalu pakai token itu di `GITHUB_TOKEN` dan di `/mcp add`.
@@ -656,8 +677,10 @@ Yang bisa kamu lakukan:
 | `/start`, `/help` | bantuan |
 | `/models [kata\|nomor\|provider]` | lihat / cari / ganti model |
 | `/model <id>` | pakai nama model persis |
+| `/combo [simpan\|hapus\|nama]` | beberapa model jadi satu, pindah otomatis bila gagal |
 | `/reset` | mulai percakapan baru |
 | `/stop` (atau `stop`, `berhenti`, `batal`) | hentikan tugas yang sedang berjalan |
+| `/darurat [off]` | emergency stop: hentikan semua tugas dan jadwal |
 | `/undo [n]` | batalkan n perubahan file terakhir (default 1) |
 | `/status` | versi, model, mode aktif, dan notifikasi versi baru |
 | `/yes` | izin tulis/edit file 10 menit di folder ini (shell & integrasi tetap ditanya) |
@@ -678,7 +701,6 @@ Yang bisa kamu lakukan:
 | `/mcp [add\|remove\|off\|on\|reload …]` | sambungkan & kelola server MCP lain |
 | `/imagegen <key\|off>` | aktifkan generator gambar AI (OpenAI; atau set `ARVE_IMAGE_BASE_URL` untuk 9Router/LiteLLM) |
 | `/mode [ceo\|agent]` | CEO jadi agent utama (membagi tugas ke divisi), atau kembali ke agent biasa |
-| `/mcp [reload]` | status integrasi |
 
 Perintah server (`arve setup`, `arve restart`, `arve update`, dll.): lihat bagian [Perintah `arve`](#perintah-arve).
 Opsi baris perintah: `arve --help`, `--telegram`, `--daemon`, `--panel`, `--doctor`, `--install-service`, `--reports …`, `--list-models`, `--backup [FILE]`, `--restore FILE`, `--version`, `-p PROVIDER`, `-m MODEL`, `-y` (izinkan tulis file saja; shell tetap ditanya).
@@ -701,8 +723,7 @@ Matikan dengan `ARVE_UPDATE_CHECK=0`.
 4. Cek: `arve doctor`, lalu `/status` di Telegram.
 5. Kalau ada masalah, kembali ke versi sebelumnya:
    ```bash
-   cd ~/.arve-src && git log --oneline -5            # pilih commit sebelumnya
-   git checkout <commit> && sudo bash install.sh
+   arve rollback                                              # kode kembali ke sebelum update terakhir
    sudo -u arve -H arve --restore ~/arve-sebelum-update.tgz   # bila data ikut rusak
    ```
 Untuk repo private: `GITHUB_TOKEN=github_pat_xxx arve update`. Kalau kamu memasang dari zip: ekstrak versi baru, lalu jalankan `bash install.sh`.
@@ -749,6 +770,8 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `API key belum diset` | isi key di `~/.arve/.env`, lalu `sudo systemctl restart arve-agent` |
 | `HTTP 401` dari AI | key salah atau saldo habis; cek di dashboard provider |
 | `HTTP 404` / model tidak ada | nama model salah; pilih ulang dengan `/models` |
+| `HTTP 413` (Request Entity Too Large) | server di depan alamat AI menolak kiriman besar (nginx bawaan 1 MB), biasanya karena gambar atau obrolan panjang. Di nginx proxy AI-mu tambahkan `client_max_body_size 40m;`. Sementara itu `/reset` |
+| `Semua model di combo … gagal` | baca alasan tiap model di pesan itu: key belum diisi, saldo habis, atau nama model salah |
 | `HTTP 524` dari AI | proxy (Cloudflare) memutus karena penyedia terlalu lama menjawab. Sejak 2.10.0 jawaban dialirkan dan 524 dicoba ulang (`arve update`). Masih sering? Pakai model yang lebih cepat atau naikkan `ARVE_LLM_RETRIES` |
 | "Batas langkah tercapai; ketik 'lanjut'" | ketik "lanjut". Sejak 2.10.0 chat aplikasi/dashboard dan tugas latar belakang lanjut sendiri (`ARVE_AUTO_CONTINUE`, bawaan 2 putaran). Naikkan batas per putaran dengan `ARVE_MAX_STEPS=120` lalu `arve restart` |
 | Bot Telegram diam | cek log `journalctl -u arve-agent -f`; pastikan hanya **satu** proses bot yang jalan dengan token itu |
@@ -789,6 +812,10 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `arve status` · `arve logs` | status & log service (live) |
 | `arve doctor` | cek koneksi AI, Telegram, integrasi, folder |
 | `arve update` | tarik versi terbaru dari GitHub & pasang ulang (konfigurasi & user agent tetap) |
+| `arve rollback` | kembali ke versi sebelum update terakhir |
+| `arve skill …` · `arve mcp …` | kelola skill dan server MCP dari server |
+| `arve connect github` | login GitHub dengan kode di github.com/login/device |
+| `arve panel-password` · `arve 2fa [on\|off]` | password panel dan kode autentikator |
 | `arve access` | atur akses dalam satu perintah: `full` (akses penuh + otomatis), `normal` (mode aman), `auto [off]`, `all [off]` (tanpa tanya izin untuk sesi pemilik), `ask /path` (selalu ditanya) · `ask clear`, `add /path [ro]`, `remove /path` |
 | `arve laporan add NAMA [JUDUL]` · `rotate` · `revoke` · `remove` · `show` · `list` | token projek yang mengirim laporan ke agent (lihat [docs/REPORT_INGEST.md](docs/REPORT_INGEST.md)) |
 | `arve backup [FILE]` · `arve restore FILE` | backup / pulihkan data agent |
@@ -812,8 +839,8 @@ Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandb
   - Allowlist default: git, python/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, perintah file dasar, jq, tar/zip, **grep, find, sed, awk, curl, journalctl, ss, rsvg-convert**, dan info sistem **ps, free, df, du, uptime, uname, whoami, id, date, hostname, nproc, lscpu, lsblk, top, systemctl** (systemctl hanya melihat status). Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`. Akses penuh mengatur folder, bukan daftar program.
   - Opsi berbahaya diblokir: `find -exec/-delete/-fprint…`, `journalctl --vacuum…/--rotate`, `ss -K`; `sed` selalu dijalankan dengan `--sandbox` (tanpa `e`/`r`/`w`).
   - Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `grep`, `find`, `journalctl`, `ss`, `git status/log/diff/show`) tanpa izin, dijalankan baca-saja di sandbox. `curl`, `sed -i`, `awk`, dan lainnya tetap minta izin.
-  - Setiap perintah shell **selalu** minta izin.
-- **Tidak ada auto-approve global.** Izin sementara hanya berlaku untuk menulis file, di satu folder, selama 10 menit.
+  - Selain itu, perintah shell minta izin, kecuali kamu sendiri melonggarkannya (`ARVE_APPROVAL` atau Mode bebas).
+- **Bawaannya tidak ada auto-approve.** Yang bisa melonggarkan hanya kamu: izin file 10 menit (satu folder), `ARVE_APPROVAL`, atau Mode bebas. Batas keras tetap ditanya.
 - **Otomatis (jadwal & perusahaan):** aksi di luar izin masuk antrean persetujuan. Antrean ini kedaluwarsa dalam 24 jam.
 
 **Repo untuk divisi Coding** taruh di home user agent, lalu izinkan foldernya:
@@ -890,9 +917,7 @@ sudo ARVE_FULL_ACCESS=1 bash install.sh      # atau tanpa sudo: ARVE_FULL_ACCESS
 **Batas keras di semua mode:** file rahasia (`.env`, kunci, `~/.arve`), `/root`, folder terlarang, tugas terjadwal, mode perusahaan, dan sub-agent tidak pernah mendapat izin otomatis.
 
 **Lainnya:**
-- Batas waktu jawaban: `ARVE_APPROVAL_TIMEOUT` (default 300 detik). Lewat batas = ditolak.
-- Di terminal, jawab `s` untuk izin "sesi ini" pada program shell tertentu. Di Telegram, pakai tombol 🔁 Sesi ini.
-- Setiap keputusan dicatat di `~/.arve/approvals.log`.
+- Di Telegram, tombol 🔁 Sesi ini memberi izin program shell tertentu sampai sesi berakhir.
 - Program di luar allowlist diminta izin, bukan ditolak, asal sandbox aktif. `cd`, `export`, dan builtin shell lain tetap ditolak.
 - Batas waktu izin: `ARVE_APPROVAL_TIMEOUT` (default 300 detik). Lewat batas = ditolak. Di terminal, jawab `s` untuk mengizinkan program/subperintah itu sampai sesi berakhir (contoh: `npm run`). Batas keras tetap ditanya.
 - Log keputusan: setiap izin, tolak, dan persetujuan otomatis dicatat di `~/.arve/approvals.log`.
@@ -908,8 +933,7 @@ Tetap disarankan: kerjakan perubahan besar di clone (`/home/arve/...`), push ke 
 **Ringkasan perintah izin:**
 ```bash
 arve access mode coding    # satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
-arve access auto          # edit di home & perintah aman tanpa tanya
-arve access mode coding  # satu pengaturan: manual | auto | coding | smart | all (ARVE_APPROVAL)
+arve access auto           # edit di home & perintah aman tanpa tanya
 arve access mode manual   # kembali minta izin untuk semua aksi tulis dan shell
 arve access ask /path    # folder ini selalu ditanya
 arve access ask clear    # hapus daftar folder yang selalu ditanya
@@ -924,8 +948,8 @@ arve access ask clear    # hapus daftar folder yang selalu ditanya
 
 ## 15. Kontribusi & lisensi
 
-- **Struktur sederhana.** Seluruh program ada di `arve_agent.py` dan hanya memakai standard library Python 3.9+.
-  Mohon pertahankan prinsip ini: tanpa dependency, satu file, hemat token.
+- **Struktur sederhana.** Program utama di `arve_agent.py`, modul pendukung di `arve/`, hanya memakai standard library Python 3.9+.
+  Mohon pertahankan prinsip ini: tanpa dependency, sederhana, hemat token.
 - **Tool baru.** Tambahkan fungsi `t_nama(...)`, lalu daftarkan di dict `TOOLS`. Aksi yang mengubah sesuatu wajib memanggil `_confirm()`.
 - **Integrasi baru.** Pakai server MCP lewat `~/.arve/mcp.json`. Kalau umum, tambahkan sebagai preset di `MCP_PRESETS`.
 - **Tes:** jalankan `python3 -m unittest discover -s tests -v` sebelum mengirim PR.

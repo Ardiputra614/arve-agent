@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+**Combo model**
+- `/combo`: satu nama untuk beberapa model, boleh lintas penyedia. Bila yang pertama gagal, pindah ke berikutnya dan memberi tahu di akhir jawaban. Penyedia di luar combo tidak pernah dikirimi.
+
+**Dokumen**
+- README disamakan dengan kode: pemasangan manual ikut menyalin folder `arve/`, data perusahaan di `arve.db`, perintah `/darurat`, `arve rollback`, login GitHub tanpa token, dan bagian izin yang sudah tidak berlaku.
+
 **Keamanan izin**
 - Menambah tugas terjadwal dari dashboard atau aplikasi tidak lagi menyalakan izin otomatis bersama untuk sesaat. Sebelumnya, dua permintaan yang bersamaan bisa membuatnya tetap menyala sampai restart, sehingga agent berhenti bertanya.
 
