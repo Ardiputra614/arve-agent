@@ -247,6 +247,52 @@ class TestHistoryLimit(unittest.TestCase):
             A.limit_history(h)
             self.assertEqual(len(h), 161)
 
+    def _llm(self, reply="- tujuan: toko"):
+        seen = []
+
+        class Fake:
+            def clone(self, model=None):
+                return self
+
+            def chat(self, messages, tools=None, stoppable=True):
+                seen.append(messages[-1]["content"])
+                if isinstance(reply, Exception):
+                    raise reply
+                return {"content": reply}, {}
+        return Fake(), seen
+
+    def test_old_turns_become_one_summary(self):
+        llm, seen = self._llm()
+        with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": "3", "ARVE_HISTORY_SUMMARY": ""}):
+            h = self._chat(5)
+            A.limit_history(h, llm)
+            self.assertTrue(h[1]["_s"])
+            self.assertIn("- tujuan: toko", h[1]["content"])
+            self.assertEqual([m["content"] for m in h[2:] if m["role"] == "user"], ["tanya 3", "tanya 4"])
+            self.assertIn("Pengguna: tanya 0", seen[0])
+            self.assertNotIn("hasil", seen[0])                    # hasil tool tidak ikut diringkas
+            h += self._chat(2)[1:]                                # lewat batas lagi: ringkasan lama ikut diringkas
+            A.limit_history(h, llm)
+            self.assertIn("- tujuan: toko", seen[1])
+            self.assertEqual(sum(1 for m in h if m.get("_s")), 1)
+
+    def test_summary_failure_or_off_just_cuts(self):
+        for env, reply in (({"ARVE_HISTORY_SUMMARY": ""}, RuntimeError("HTTP 500")), ({"ARVE_HISTORY_SUMMARY": "0"}, "x")):
+            llm, _ = self._llm(reply)
+            with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": "3", **env}), mock.patch.object(A.UI, "info"):
+                h = self._chat(5)
+                A.limit_history(h, llm)
+                self.assertEqual(h[1]["content"], "tanya 3")
+
+    def test_oversized_history_summarized_before_turn_limit(self):
+        llm, _ = self._llm()
+        with mock.patch.dict(os.environ, {"ARVE_HISTORY_TURNS": "", "ARVE_HISTORY_SUMMARY": ""}), \
+                mock.patch.object(A, "CTX_CHARS", 500):
+            h = self._chat(5)
+            A.limit_history(h, llm, by_turns=False)
+        self.assertTrue(h[1]["_s"])
+        self.assertEqual([m["content"] for m in h[2:] if m["role"] == "user"], ["tanya 3", "tanya 4"])
+
 
 class TestChatTurnsNotTasks(unittest.TestCase):
     def test_old_chat_records_leave_task_list(self):
