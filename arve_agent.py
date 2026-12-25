@@ -158,7 +158,7 @@ TOOL_LABELS = {
     "run_shell": ("⚙️", "jalankan"), "shell_jobs": ("⚙️", "proses latar"), "web_search": ("🌐", "cari web"), "fetch_url": ("🌐", "buka"),
     "remember": ("🧠", "ingat"), "schedule_task": ("⏰", "jadwalkan"), "list_tasks": ("⏰", "daftar jadwal"),
     "delete_task": ("⏰", "hapus jadwal"), "load_skill": ("📘", "pakai skill"), "save_skill": ("📘", "simpan skill"),
-    "claude_code": ("🤖", "Claude CLI"), "delegate": ("👥", "delegasi"), "use_integration": ("🔌", "aktifkan"),
+    "claude_code": ("🤖", "Claude CLI"), "delegate": ("👥", "delegasi"), "explore": ("🔎", "jelajah"), "use_integration": ("🔌", "aktifkan"),
 }
 
 def tool_step(name, args, result):
@@ -1633,6 +1633,7 @@ DEFERRED_TOOLS = {
     "documents": r"dokumen|lampiran|document|file tersimpan",
     "permission_rules": r"izin|aturan|tanya dulu|jangan pernah|tidak usah tanya|ga usah tanya|gak usah tanya|permission",
     "multi_edit": r"multi_edit|refactor|ganti nama|rename|banyak (bagian|tempat|baris)",
+    "explore": r"jelajah|explore|/rencana|codebase|repo|struktur|arsitektur|seluruh (kode|projek|proyek)|di mana|dimana",
     "send_to_user": r"kirim|send|unduh|download|lampir|gambar|foto|poster|desain|pdf|png|file|laporan|dokumen",
 }
 ENABLED_EXTRA = set()
@@ -4502,6 +4503,8 @@ def chat_command(llm, text):
         return auto_command(arg)
     if cmd == "/ringkas":
         return concise_command(arg)
+    if cmd == "/rencana" and not arg.strip():
+        return "Pakai: /rencana <tugas>. Agent hanya membaca lalu menulis rencana; balas \"kerjakan\" bila setuju."
     if cmd == "/padatkan":
         return compact_command(llm, arg, stoppable=False)
     if cmd == "/combo":
@@ -4719,6 +4722,19 @@ def _wait_polling(fn):
         raise box["e"]
     return box.get("r")
 
+# ---- mode rencana: "/rencana <tugas>" hanya berlaku untuk pesan itu; yang tersedia hanya tool baca
+PLAN_RE = re.compile(r"^\s*/rencana(?:@\w+)?(?=\s|$)")
+PLAN_TOOLS = {"read_file", "list_files", "grep", "view_image", "documents", "web_search", "fetch_url", "load_skill",
+              "list_tasks", "task_list", "explore"}
+PLAN_PROMPT = ("MODE RENCANA untuk pesan ini: jangan mengubah apa pun (hanya tool baca yang tersedia). Periksa berkas "
+               "seperlunya, lalu jawab dengan rencana bernomor: berkas yang diubah, langkahnya, risiko, dan cara mengujinya. "
+               "Akhiri dengan: balas \"kerjakan\" bila setuju.")
+
+def plan_task(text):
+    """Isi tugas bila pesan ini '/rencana <tugas>', selain itu ''."""
+    m = PLAN_RE.match(text or "")
+    return text[m.end():].strip() if m else ""
+
 def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude=None, images=None, auto_continue=0):
     """auto_continue: berapa putaran tambahan yang boleh dijalankan sendiri setelah batas langkah tercapai
     (untuk pekerjaan tanpa pengguna yang menunggu: chat aplikasi/web, tugas latar belakang, jadwal)."""
@@ -4726,6 +4742,10 @@ def turn(llm, messages, user_text, extra_system="", max_steps=None, allow_claude
     if allow_claude is None:
         allow_claude = "claude" in user_text.lower()       # Claude CLI hanya bila diminta
     hidden = set() if allow_claude else {"claude_code"} - llm.exclude
+    if PLAN_RE.match(user_text):               # dipaksakan di loop tool: yang dikecualikan ditolak, bukan cuma disembunyikan
+        hidden |= (set(TOOLS) | set(MCP_TOOLS)) - PLAN_TOOLS - llm.exclude
+        extra_system = f"{extra_system}\n\n{PLAN_PROMPT}".strip()
+        auto_continue = 0
     llm.exclude |= hidden
     STOP.clear()
     PENDING_IMAGES.clear()
@@ -4827,6 +4847,8 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
     else:
         messages.append({"role": "user", "content": text})
     tier, short = auto_plan(messages, user_text, images)
+    if PLAN_RE.match(user_text):                # rencana butuh model utama dan jawaban lengkap
+        tier, short = "utama" if tier == "hemat" else tier, False
     main, llm = llm, auto_model(llm, tier)          # llm = model untuk pesan ini, main = model utama (cadangan)
     if not images and light_chat_ok(messages, user_text):
         try:
@@ -4969,7 +4991,7 @@ CO_DEFAULT_SETTINGS = {
 }
 NEVER_AUTO = {"run_shell", "claude_code", "schedule_task", "delete_task", "save_skill", "delegate"}
 TOOL_GROUPS = {
-    "read": {"read_file", "list_files", "grep", "view_image", "send_to_user"},
+    "read": {"read_file", "list_files", "grep", "view_image", "send_to_user", "explore"},
     "write": {"write_file", "edit_file", "multi_edit"},
     "shell": {"run_shell", "shell_jobs"},
     "web": {"web_search", "fetch_url"},
@@ -5375,6 +5397,33 @@ def t_delegate(role, instruction):
         UI.agent(role, False, report)
     return f"Laporan {r['title']} ({int(time.time()-t0)}s):\n{report}"
 
+EXPLORE_TOOLS = {"read_file", "list_files", "grep"}
+
+def t_explore(question):
+    """Penjelajah baca-saja dengan konteks sendiri: yang masuk ke obrolan utama hanya laporannya."""
+    global UI
+    if ACTIVE_LLM is None:
+        return "ERROR: penjelajah tidak tersedia di sini. Cari sendiri dengan grep/read_file."
+    sub = ACTIVE_LLM.clone("hemat")             # model hemat bila diset, selain itu model utama
+    sub.exclude = (set(TOOLS) | set(MCP_TOOLS)) - EXPLORE_TOOLS
+    sub.pinned = True
+    saved, saved_mcp, saved_extra = UI, set(ENABLED_MCP), set(ENABLED_EXTRA)
+    UI = ui = SubUI(saved, "jelajah")
+    ENABLED_MCP.clear(); ENABLED_EXTRA.clear()
+    try:
+        limit = _turn(sub, [{"role": "system", "content": ""}], question + "\n\nJawab dengan temuan singkat: "
+                      "berkas dan nomor baris yang relevan, lalu kesimpulannya.", max_steps=15)
+        if limit:
+            return "Penjelajahan belum selesai (batas langkah). Persempit pertanyaannya."
+    except Stopped:
+        STOP.set()                              # teruskan /stop ke pekerjaan utama
+        return "Dihentikan oleh pengguna."
+    finally:
+        UI = saved
+        ENABLED_MCP.clear(); ENABLED_MCP.update(saved_mcp)
+        ENABLED_EXTRA.clear(); ENABLED_EXTRA.update(saved_extra)
+    return (ui.text or "(tanpa temuan)")[:4000]
+
 def run_ceo(llm, text, ui, messages=None):
     """Jalankan CEO. messages=None → siklus baru tanpa riwayat."""
     global UI, CURRENT_ROLE, ACTIVE_LLM, DELEGATIONS
@@ -5529,6 +5578,8 @@ TOOLS.update({
         "nama lama todo/doing/done/blocked tetap diterima) atau tambah catatan tugas.",
         {"id": "integer", "status": "string?", "note": "string?"}),
     "task_list": (t_task_list, "Lihat papan tugas.", {"owner": "string?", "include_done": "boolean?"}),
+    "explore": (t_explore, "Cari tahu sesuatu di banyak berkas/kode lewat penjelajah baca-saja dengan konteks sendiri; "
+                "hanya temuannya yang kembali.", {"question": "string"}),
 })
 
 # ---------------------------------------------------------------- laporan bisnis (baca-saja)
@@ -6434,7 +6485,7 @@ def chat_run(llm, cid, tid, text, mode, stream, files=None):
     if not AGENT_LOCK.acquire(timeout=side_wait()):
         # agent utama sibuk (tugas latar belakang, pesan lain, jadwal): jawab lewat chat samping. Pesan berlampiran
         # butuh agent utama, jadi masuk antrean dan tampil di bilah tugas; chat tetap bisa dipakai selama menunggu.
-        if bg_on() and not files:
+        if bg_on() and not files and not plan_task(text):     # rencana harus lewat agent utama (tool baca saja)
             return side_chat(llm, cid, tid, text, stream)
         w = CHAT_WAITING[tid] = {"cid": cid, "title": text.splitlines()[0][:120] if text else "", "since": time.time()}
         stream.emit("info", text="Antre: dikerjakan setelah pekerjaan yang sedang berjalan selesai. Kamu tetap bisa chat.")
@@ -9050,6 +9101,7 @@ HELP = """Perintah:
   /usage     pemakaian token (hari ini & 7 hari) + rincian prompt chat baru
   /hemat     mode hemat otomatis on/off (jawaban, model, dan memori diatur sendiri)
   /ringkas   mode ringkas on/off (jawaban lebih padat)
+  /rencana X agent hanya membaca lalu menulis rencana untuk tugas X; balas "kerjakan" bila setuju
   /padatkan  padatkan memori/AGENTS.md (cadangan otomatis)
   /darurat   EMERGENCY STOP: hentikan semua tugas & jadwal (/darurat off untuk melanjutkan)
   /claude X  kerjakan tugas coding X dengan Claude CLI (dengan izin)
@@ -9252,7 +9304,7 @@ def main():
             break
         if not text:
             continue
-        if text.startswith("/"):
+        if text.startswith("/") and not plan_task(text):
             cmd, _, arg = text.partition(" ")
             if cmd in COMPANY_CMDS and not company_on():
                 print(yellow("  " + COMPANY_OFF_MSG.replace("\n", "\n  ")))
