@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Pemasang**
+- `install.sh` (dipakai `arve update`) tidak lagi bisa berhenti di awal dengan "Broken pipe" saat membaca folder kerja lama.
+
 **Login ChatGPT**
 - `arve chatgpt login`: Sign in with ChatGPT resmi (akun Plus/Pro). Penyedia `chatgpt` bisa dipilih di `/models` dan dipakai di combo.
 
