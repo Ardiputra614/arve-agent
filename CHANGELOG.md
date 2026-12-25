@@ -2,8 +2,9 @@
 
 ## Belum dirilis
 
-**Topik terpisah**
-- Buat topik (mis. Toko) dari deretan di atas Chat. Tiap topik punya riwayat dan catatan pendek sendiri; hanya itu yang ikut ke AI untuk topik tersebut. API baru `/api/v1/topics`. Perlu aplikasi 1.0.13 untuk di HP.
+**Cari kode lebih pintar**
+- `grep`: baris sekitar (`context`), abaikan besar-kecil huruf, hanya daftar file, dan bisa diarahkan ke satu file (sebelumnya selalu "tidak ada"). File biner dilewati.
+- `grep` dan `list_files`: pola folder seperti `src/**/*.{ts,tsx}`.
 
 **Pemasang**
 - `install.sh` (dipakai `arve update`) tidak lagi bisa berhenti di awal dengan "Broken pipe" saat membaca folder kerja lama.
@@ -35,6 +36,9 @@
 
 **Hemat token**
 - **Riwayat obrolan dibatasi** di aplikasi, dashboard, dan Telegram: setelah 12 giliran, yang dikirim ke AI tinggal 8 giliran terakhir dari percakapan itu. Semua pesan tetap tersimpan. Setelan `ARVE_HISTORY_TURNS` (bawaan 12, `0` = tanpa batas).
+
+**Topik terpisah**
+- Buat topik (mis. Toko) dari deretan di atas Chat. Tiap topik punya riwayat dan catatan pendek sendiri; hanya itu yang ikut ke AI untuk topik tersebut. API baru `/api/v1/topics`. Perlu aplikasi 1.0.13 untuk di HP.
 
 ## 2.19.0
 
