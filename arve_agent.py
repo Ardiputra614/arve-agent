@@ -34,6 +34,7 @@ from arve import db as DB  # noqa: E402
 from arve import skill_search as SKILLCAT  # noqa: E402
 from arve import business as BIZ  # noqa: E402
 from arve import cards as CARDS  # noqa: E402
+from arve import combo as COMBO  # noqa: E402
 from arve import files as FILES  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
 from arve import panel_auth as PAUTH  # noqa: E402
@@ -53,6 +54,8 @@ PROVIDERS = {
     "groq":       ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
     "deepseek":   ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
     "ollama":     ("http://localhost:11434/v1", None, "qwen2.5-coder:7b"),
+    # beberapa model jadi satu nama (lihat /combo); nama model = nama combo
+    "combo":      ("", None, ""),
     # URL sendiri: endpoint apa pun yang kompatibel OpenAI (9Router, LiteLLM, vLLM, LM Studio, proxy kantor…)
     "custom":     ("", "ARVE_API_KEY", ""),
 }
@@ -1260,7 +1263,7 @@ def smart_blocked(cmd):
 
 def smart_judge(cmd):
     """Minta penilai. Mengembalikan dict {'decision','reason'} atau None bila gagal (=> minta izin)."""
-    llm = ACTIVE_LLM
+    llm = _concrete(ACTIVE_LLM)
     if llm is None or not llm.base:
         return None
     body = json.dumps({"model": os.environ.get("ARVE_SMART_MODEL") or model_for("classification", llm.model),
@@ -1936,10 +1939,11 @@ def image_config():
     base = os.environ.get("ARVE_IMAGE_BASE_URL", "").strip()
     key = os.environ.get("ARVE_IMAGE_API_KEY")
     model = os.environ.get("ARVE_IMAGE_MODEL", "").strip()
-    if not base and ACTIVE_LLM is not None and ACTIVE_LLM.provider not in ("anthropic", "ollama"):
-        base, key = ACTIVE_LLM.base, key or ACTIVE_LLM.key        # sama dengan URL provider chat
+    chat = _concrete(ACTIVE_LLM)
+    if not base and chat is not None and chat.provider not in ("anthropic", "ollama"):
+        base, key = chat.base, key or chat.key        # sama dengan URL provider chat
         if not model:
-            model = _auto_image_model(ACTIVE_LLM)
+            model = _auto_image_model(chat)
     if not base:
         base, key = "https://api.openai.com/v1", key or os.environ.get("OPENAI_API_KEY")
     return key, base.rstrip("/"), model or "gpt-image-1"
@@ -3433,8 +3437,10 @@ class LLM:
         self.pinned = False       # True: model dipilih khusus untuk peran ini, mode hemat otomatis tidak menggantinya
 
     def clone(self, model=None):
-        c = LLM(self.base, self.key, resolve_model(model, self.model) or self.model, self.provider)
-        return c
+        name = resolve_model(model, self.model) or self.model
+        if self.provider == "combo" and name not in combos():     # nama model biasa tidak berlaku di dalam combo
+            name = self.model
+        return LLM(self.base, self.key, name, self.provider)
 
     @property
     def label(self):
@@ -3451,11 +3457,17 @@ class LLM:
             if not custom_base():
                 raise RuntimeError("ARVE_BASE_URL belum diset (mis. http://127.0.0.1:20128/v1), jadi tidak bisa pindah ke custom.")
             base, default_model = custom_base(), os.environ.get("ARVE_MODEL", "") or self.model
+        elif prov == "combo":
+            if not combos():
+                raise RuntimeError("Belum ada combo. Buat dulu: /combo simpan <nama> <penyedia:model>, <penyedia:model>")
+            default_model = sorted(combos())[0]
         elif env and not key:
             raise RuntimeError(f"{env} belum diset di .env, jadi tidak bisa pindah ke {prov}.")
         self.base, self.key, self.provider, self.model = base, key, prov, default_model
 
     def models(self):
+        if self.provider == "combo":
+            return sorted(combos())
         h = {"User-Agent": f"arve-agent/{VERSION}"}
         if self.key:
             h["Authorization"] = f"Bearer {self.key}"
@@ -3481,6 +3493,8 @@ class LLM:
         supaya tombol Stop tugas latar belakang tidak tertelan oleh balasan chat). task_id: tujuan catatan token."""
         if emergency_state():               # tidak ada panggilan model selama emergency stop
             raise EmergencyStopped()
+        if self.provider == "combo":
+            return self._combo_chat(messages, tools, stoppable=stoppable, task_id=task_id, on_delta=on_delta)
         if tools is None:
             tools = [t for t in tool_schemas() if t["function"]["name"] not in self.exclude]
         msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h", "_t")} for m in messages]
@@ -3577,6 +3591,33 @@ class LLM:
                     continue
                 raise RuntimeError(f"Tidak bisa konek ke {self.base}: {reason}")
 
+    def _combo_chat(self, messages, tools, stoppable, task_id, on_delta):
+        """Coba anggota combo berurutan. usage["combo_note"] diisi bila yang menjawab bukan yang pertama."""
+        entries = combos().get(self.model)
+        if not entries:
+            raise RuntimeError(f"Combo '{self.model}' tidak ada. Lihat daftarnya: /combo")
+        order, errors = COMBO.order(entries), {}
+        for i, entry in enumerate(order):
+            try:
+                m = member_llm(entry)
+                m.exclude, m.timeout = self.exclude, self.timeout
+                # ada cadangan berikutnya: jangan berlama-lama mencoba ulang yang gagal
+                m.retries = self.retries if self.retries is not None else (1 if i < len(order) - 1 else None)
+                msg, usage = m.chat(messages, tools, stoppable=stoppable, task_id=task_id, on_delta=on_delta)
+            except RuntimeError as e:
+                errors[entry] = (str(e).splitlines() or ["gagal"])[0][:100]
+                COMBO.failed(entry)
+                if i < len(order) - 1 and stoppable:
+                    _retry_notice(f"↪ {entry} gagal ({errors[entry]}); mencoba {order[i + 1]}")
+                continue
+            COMBO.worked(entry)
+            if entry != entries[0]:
+                why = f"gagal: {errors[entries[0]]}" if entries[0] in errors else "baru saja gagal"
+                usage = {**usage, "combo_note": f"(Combo {self.model}: dijawab {entry}, karena {entries[0]} {why})"}
+            return msg, usage
+        raise RuntimeError(f"Semua model di combo '{self.model}' gagal:\n"
+                           + "\n".join(f"- {e}: {why}" for e, why in errors.items()))
+
 # HTTP yang layak dicoba ulang: batas laju, galat server, dan galat Cloudflare 520–524 (524 = origin terlalu lama)
 RETRY_CODES = (429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
 # balasan yang berarti "stream tidak didukung": diulang sekali tanpa stream, lalu diingat per (base, model)
@@ -3585,6 +3626,92 @@ NO_STREAM = set()
 
 def _llm_stream_on():
     return os.environ.get("ARVE_LLM_STREAM", "1").strip().lower() not in ("0", "false", "no", "off")
+
+# ---- combo: beberapa model jadi satu nama
+COMBO_FILE = HOME / "combos.json"
+
+def combos():
+    return COMBO.load(COMBO_FILE)
+
+def member_llm(entry):
+    """LLM untuk satu anggota combo, memakai key penyedianya sendiri (key penyedia lain tidak pernah dikirim)."""
+    provider, model = COMBO.split(entry)
+    if provider not in PROVIDERS or provider == "combo":
+        raise RuntimeError(f"penyedia '{provider}' tidak dikenal")
+    base, env, default_model = PROVIDERS[provider]
+    key = os.environ.get(env) if env else None
+    if provider == "custom":
+        base, default_model = custom_base(), os.environ.get("ARVE_MODEL", "")
+        if not base:
+            raise RuntimeError("ARVE_BASE_URL belum diisi")
+    elif env and not key:
+        raise RuntimeError(f"{env} belum diisi")
+    if not (model or default_model):
+        raise RuntimeError("nama model belum ditulis")
+    return LLM(base, key, model or default_model, provider)
+
+def _concrete(llm):
+    """llm itu sendiri, atau untuk combo: anggota pertama yang siap (untuk hal di luar chat). None bila tidak ada."""
+    if llm is None or llm.provider != "combo":
+        return llm
+    for entry in combos().get(llm.model, []):
+        try:
+            return member_llm(entry)
+        except RuntimeError:
+            continue
+    return None
+
+def combo_command(llm, arg):
+    """/combo                                  daftar
+    /combo simpan <nama> <penyedia:model>, …  buat atau ganti
+    /combo <nama>                             pakai
+    /combo hapus <nama>"""
+    choices = [p for p in PROVIDERS if p != "combo"]
+    all_ = combos()
+    cmd, _, rest = (arg or "").strip().partition(" ")
+    cmd = cmd.lower()
+    if cmd == "simpan":
+        name, _, members = rest.strip().partition(" ")
+        name = name.lower()
+        if not COMBO.NAME_RE.fullmatch(name) or name in ("simpan", "hapus"):
+            return "Nama combo: huruf kecil, angka, '-' atau '_'. Contoh: /combo simpan hemat deepseek:deepseek-chat, groq"
+        if name not in all_ and len(all_) >= COMBO.MAX_COMBOS:
+            return f"Sudah {COMBO.MAX_COMBOS} combo. Hapus yang tidak dipakai dulu."
+        try:
+            all_[name] = COMBO.parse(members, choices)
+        except ValueError as e:
+            return f"Gagal: {e}"
+        COMBO.save(COMBO_FILE, all_)
+        audit_log("combo.save", name, members=", ".join(all_[name]))
+        warn = []
+        for entry in all_[name]:
+            try:
+                member_llm(entry)
+            except RuntimeError as e:
+                warn.append(f"⚠️ {entry} belum bisa dipakai: {e}")
+        return "\n".join([f"✅ Combo {name}: {' → '.join(all_[name])}", f"Pakai: /combo {name}"] + warn)
+    if cmd == "hapus":
+        name = rest.strip().lower()
+        if name not in all_:
+            return f"Combo '{name}' tidak ada."
+        if llm.provider == "combo" and llm.model == name:
+            return f"Combo '{name}' sedang dipakai. Pindah dulu, mis. /models openrouter atau /combo <nama lain>."
+        del all_[name]
+        COMBO.save(COMBO_FILE, all_)
+        audit_log("combo.delete", name)
+        return f"✅ Combo {name} dihapus."
+    if cmd:
+        if cmd not in all_:
+            return f"Combo '{cmd}' tidak ada. Ketik /combo untuk daftarnya."
+        llm.base, llm.key, llm.provider, llm.model = "", None, "combo", cmd
+        llm.save()
+        return f"✅ Model diganti: {llm.label} ({' → '.join(all_[cmd])})"
+    lines = [f"{'▶' if llm.provider == 'combo' and llm.model == n else '•'} {n}: {' → '.join(ms)}"
+             for n, ms in sorted(all_.items())]
+    return ("Combo (beberapa model jadi satu; yang pertama dipakai, gagal pindah ke berikutnya):\n"
+            + ("\n".join(lines) or "belum ada") +
+            "\n\nBuat: /combo simpan <nama> <penyedia:model>, <penyedia:model>\nPakai: /combo <nama> · Hapus: /combo hapus <nama>"
+            f"\nPenyedia: {', '.join(choices)}")
 
 class BadResponse(RuntimeError):
     pass
@@ -4067,6 +4194,8 @@ def chat_command(llm, text):
         return concise_command(arg)
     if cmd == "/padatkan":
         return compact_command(llm, arg, stoppable=False)
+    if cmd == "/combo":
+        return combo_command(llm, arg)
     return None
 
 def system_prompt(exclude=()):
@@ -4299,6 +4428,9 @@ def light_chat_ok(messages, user_text):
         return False                    # agent baru saja bertanya / sedang bekerja: "sip" bisa berarti lanjut
     return True
 
+def _noted(text, note):
+    return f"{text}\n\n_{note}_" if note and text else text
+
 def _light_turn(llm, messages):
     """Jawab obrolan ringan dengan prompt pendek tanpa tool. Riwayat tetap utuh (jawaban ikut disimpan).
     Kembalikan False bila model tidak memberi teks, supaya giliran diulang lewat jalur penuh."""
@@ -4310,6 +4442,7 @@ def _light_turn(llm, messages):
     text = (msg.get("content") or "").strip()
     if not text or msg.get("tool_calls"):
         return False
+    text = _noted(text, (usage or {}).get("combo_note"))
     messages.append({"role": "assistant", "content": text})
     UI.say(text)
     if usage:
@@ -4347,6 +4480,7 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
         messages[-1]["content"] += "\n" + SHORT_HINT      # di pesan, bukan di prompt sistem: cache awal prompt tetap kena
     steps = max_steps or MAX_STEPS
     budget, used, rounds = steps, 0, 0
+    switched = ""                    # combo: ada langkah yang dijawab model cadangan
     while True:
         if used >= budget:
             if rounds >= auto_continue:
@@ -4384,6 +4518,9 @@ def _turn(llm, messages, user_text, extra_system="", max_steps=None, images=None
         msg = {k: v for k, v in msg.items() if k in ("role", "content", "tool_calls") and v is not None}
         msg.setdefault("content", "")
         msg["role"] = "assistant"
+        switched = (usage or {}).get("combo_note") or switched
+        if not msg.get("tool_calls"):
+            msg["content"] = _noted(msg["content"], switched)
         for i, tc in enumerate(msg.get("tool_calls") or []):   # samakan format antar-provider
             tc.setdefault("id", f"call_{int(time.time()*1000)}_{i}")
             tc.setdefault("type", "function")
@@ -5415,7 +5552,7 @@ def run_telegram(llm):
                                    + ("🏢 /company · /ceo <pesan> · /role · /tasks · /approvals\n" if company_on() else "") +
                                    "🔌 /buffer · /composio · /tavily · /jina (isi key)\n"
                                    "🤖 /claude <tugas> (coding via Claude CLI)\n"
-                               "/stop · /darurat · /status · /mode · /models · /usage · /hemat · /ringkas · /padatkan · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
+                               "/stop · /darurat · /status · /mode · /models · /combo · /usage · /hemat · /ringkas · /padatkan · /reset · /undo · /skills · /memory\n/jobs · /deljob ID · /runjob ID · /mcp")
                 elif cmd == "/undo":
                     bot.send(chat, undo(int(arg) if arg.strip().isdigit() else 1))
                 elif cmd == "/reset":
@@ -5461,6 +5598,8 @@ def run_telegram(llm):
                     bot.send_md(chat, status_text(llm))
                 elif cmd == "/usage":
                     bot.send(chat, usage_text())
+                elif cmd == "/combo":
+                    bot.send(chat, combo_command(llm, arg))
                 elif cmd == "/hemat":
                     bot.send(chat, auto_command(arg))
                 elif cmd == "/ringkas":
@@ -6587,9 +6726,10 @@ def side_chat(llm, cid, tid, text, stream):
         DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
         stream.emit("task.status", status=DB.RUNNING, side=True)
         msgs = side_messages(cid, text)
-        answer = ""
+        answer, switched = "", ""
         for _ in range(4):
             msg, _u = small.chat(msgs, tools=SIDE_SCHEMAS, stoppable=False, task_id=tid)
+            switched = (_u or {}).get("combo_note") or switched
             calls = msg.get("tool_calls") or []
             answer = (msg.get("content") or "").strip() or answer
             if not calls:
@@ -6601,7 +6741,7 @@ def side_chat(llm, cid, tid, text, stream):
                 res = side_tool(cid, fn.get("name") or "?", args if isinstance(args, str) else json.dumps(args or {}))
                 stream.emit("tool.result", tool=fn.get("name") or "?", role=None, args=str(args)[:300], result=res[:300])
                 msgs.append({"role": "tool", "tool_call_id": tc.get("id") or f"side_{i}", "content": res})
-        answer = answer or "(tanpa jawaban)"
+        answer = _noted(answer or "(tanpa jawaban)", switched)
         stream.emit("assistant.delta", text=answer)
         DB.msg_add(path, cid, "assistant", answer, task_id=tid, side=True)
         side = CONV_SIDE.setdefault(cid, [])
@@ -6677,9 +6817,10 @@ def tg_side_chat(bot, chat, uid, text):
     msgs = [{"role": "system", "content": sys_msg}] + hist[-8:] + [{"role": "user", "content": text}]
     try:
         small = llm.clone("hemat")
-        answer = ""
+        answer, switched = "", ""
         for _ in range(4):
             msg, _u = small.chat(msgs, tools=TG_SIDE_SCHEMAS, stoppable=False)
+            switched = (_u or {}).get("combo_note") or switched
             calls = msg.get("tool_calls") or []
             answer = (msg.get("content") or "").strip() or answer
             if not calls:
@@ -6694,7 +6835,7 @@ def tg_side_chat(bot, chat, uid, text):
         answer = answer or "(tanpa jawaban)"
         hist += [{"role": "user", "content": text[:600]}, {"role": "assistant", "content": answer[:600]}]
         del hist[:-8]
-        bot.send_md(chat, answer)
+        bot.send_md(chat, _noted(answer, switched))
     except Exception as e:
         bot.send(chat, f"⚠️ {type(e).__name__}: {str(e)[:300]}")
 
@@ -8533,6 +8674,7 @@ HELP = """Perintah:
   /reset     mulai percakapan baru
   /undo [n]  batalkan n perubahan file terakhir (default 1)
   /models    daftar & ganti model (/models 3, /models claude, /models openrouter)
+  /combo     beberapa model jadi satu, pindah otomatis bila gagal (/combo untuk bantuan)
   /model X   pakai nama model persis
   /memory    lihat memori tersimpan
   /skills    daftar skill
@@ -8684,7 +8826,7 @@ def main():
         sys.exit(red(f"API key belum diset. Isi {env}=... di {HOME/'.env'} (atau ARVE_API_KEY)"))
     model = a.model or (st.get("model") if st.get("provider") == prov and not a.provider else None) \
         or os.environ.get("ARVE_MODEL") or default_model
-    base_url = a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
+    base_url = "" if prov == "combo" else a.base_url or (os.environ.get("ARVE_BASE_URL") if prov != "custom" else "") or base
     llm = LLM(base_url, key, model, prov)
     global ACTIVE_LLM
     ACTIVE_LLM = llm
@@ -8778,6 +8920,8 @@ def main():
                 CURRENT_CALL = None
             elif cmd == "/usage":
                 print(usage_text())
+            elif cmd == "/combo":
+                print(combo_command(llm, arg))
             elif cmd == "/hemat":
                 print(auto_command(arg))
             elif cmd == "/ringkas":
