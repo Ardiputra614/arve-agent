@@ -851,11 +851,13 @@ Ringkasan di bawah ini. Detail lengkap (izin setiap tool, shell, approval, sandb
   - Seluruh sistem read-only kecuali `/home/arve`.
   - `/var/www`, `/srv`, dan `/root` tidak terlihat.
   - RAM dibatasi 640 MB (mulai ditekan di 384 MB), swap 256 MB, CPU 50% satu core, maksimal 64 proses, dan prioritas rendah. Kalau RAM VPS habis, kernel mematikan agent lebih dulu, bukan layanan produksi (`OOMScoreAdjust=500`).
+  - **Perintah gabungan:** larangan atau "tanya dulu" berlaku bila salah satu bagian cocok; "tidak usah tanya" dan izin "sesi ini" hanya bila semua bagian diizinkan. Menyalurkan teks ke `sh`, `python`, `node`, dll. selalu ditanya.
+  - **Proses latar** (server pengembangan, watcher; `background=true`): selalu ditanya di mode apa pun, boleh memakai jaringan (port bisa terbuka ke luar server, kartu izin menyebutnya), paling banyak 3 sekaligus, dimatikan setelah 60 menit (`ARVE_SHELL_BG_MINUTES`), saat `/darurat`, dan saat agent berhenti.
   - Setiap proses anak shell dibatasi: memori data 768 MB, file 256 MB, waktu maksimal 15 menit, tanpa core dump. Bisa diubah lewat `ARVE_CHILD_MEM_MB`, `ARVE_CHILD_FSIZE_MB`, `ARVE_SHELL_MAX_TIMEOUT`.
 - **File:** agent hanya bisa membaca dan menulis di workspace yang diizinkan.
   - Symlink yang keluar ditolak, termasuk symlink yang muncul setelah pengecekan (operasi file memakai `openat` + `O_NOFOLLOW`).
   - `.env`, kunci, kredensial, data agent (`~/.arve`), dan folder `.git/` dilindungi.
-- **Shell:** tanpa `shell=True`, program di luar allowlist hanya bisa jalan di sandbox dan selalu diminta izin, operator `; | & > <` ditolak, ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
+- **Shell:** tanpa `shell=True`, program di luar allowlist hanya bisa jalan di sandbox dan selalu diminta izin, hanya pipa `|` dan `&&` (tiap bagian diperiksa sendiri; `;`, `>`, `<`, `||`, `&` ditolak), ada batas waktu dan sumber daya, dan **sandbox bubblewrap** bila terpasang.
   - Allowlist default: git, python/pip, node/npm/npx/pnpm/yarn/bun, go, cargo, php/composer, flutter/dart, make, perintah file dasar, jq, tar/zip, **grep, find, sed, awk, curl, journalctl, ss, rsvg-convert**, dan info sistem **ps, free, df, du, uptime, uname, whoami, id, date, hostname, nproc, lscpu, lsblk, top, systemctl** (systemctl hanya melihat status). Tambah lewat `ARVE_SHELL_ALLOW=prog1,prog2`. Akses penuh mengatur folder, bukan daftar program.
   - Opsi berbahaya diblokir: `find -exec/-delete/-fprint…`, `journalctl --vacuum…/--rotate`, `ss -K`; `sed` selalu dijalankan dengan `--sandbox` (tanpa `e`/`r`/`w`).
   - Perintah baca (`cat`, `ls`, `head`, `tail`, `wc`, `diff`, `grep`, `find`, `journalctl`, `ss`, `git status/log/diff/show`) tanpa izin, dijalankan baca-saja di sandbox. `curl`, `sed -i`, `awk`, dan lainnya tetap minta izin.
