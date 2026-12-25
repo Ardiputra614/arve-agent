@@ -138,6 +138,36 @@ def key_of(name, args="", mcp=None):
     return name
 
 
+def split_command(cmd):
+    """'a | b && c' → (['a', 'b', 'c'], ['|', '&&']). Operator di dalam tanda kutip adalah teks biasa.
+    ValueError untuk operator lain (; > < & || `...` $( ${ dan baris baru): perintah tidak pernah diberikan ke shell."""
+    parts, ops, buf, quote, i = [], [], "", None, 0
+    while i < len(cmd):
+        ch, two = cmd[i], cmd[i:i + 2]
+        if ch == "\\" and quote != "'" and i + 1 < len(cmd) and cmd[i + 1] != "\n":
+            buf, i = buf + two, i + 2
+            continue
+        if quote:
+            quote = None if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        elif two == "&&" or (ch == "|" and two not in ("||", "|&")):
+            ops.append("&&" if ch == "&" else "|")
+            parts.append(buf.strip())
+            buf, i = "", i + len(ops[-1])
+            continue
+        elif cmd[i:i + 4] == "2>&1" and (not buf or buf[-1].isspace()):
+            i += 4                                   # stderr sudah digabung ke output
+            continue
+        elif ch in ";&|<>`\n" or two in ("$(", "${"):
+            raise ValueError(two if two in ("||", "|&", "$(", "${", ">>") else ch)
+        buf, i = buf + ch, i + 1
+    parts.append(buf.strip())
+    if ops and not all(parts):
+        raise ValueError("perintah kosong di antara operator")
+    return parts, ops
+
+
 def _match(pattern, key):
     if pattern.startswith("shell:") != key.startswith("shell:"):
         return False
@@ -155,8 +185,26 @@ def matching(home, key):
 
 
 def decide(home, key):
-    """Aturan terketat yang cocok: (action, rule) atau (None, None)."""
+    """Aturan terketat yang cocok: (action, rule) atau (None, None).
+    Perintah gabungan (| &&): larangan/"tanya dulu" berlaku bila SALAH SATU bagian cocok; "tidak usah tanya"
+    hanya bila SEMUA bagian diizinkan (atau ada aturan yang persis sama dengan seluruh perintah)."""
     hits = matching(home, key)
+    parts = []
+    if key.startswith("shell:"):
+        try:
+            parts = split_command(key[6:])[0]
+        except ValueError:
+            parts = []
+    if len(parts) > 1:
+        per = [matching(home, "shell:" + part) for part in parts]
+        strict = [r for found in [hits] + per for r in found if r["action"] != "allow"]
+        exact = [r for r in hits if r["pattern"] == key]
+        if strict:
+            hits = strict
+        elif exact:
+            hits = exact
+        else:
+            hits = [per[0][0]] if all(per) else []
     if not hits:
         return None, None
     r = max(hits, key=lambda x: _RANK[x["action"]])
