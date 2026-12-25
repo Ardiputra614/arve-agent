@@ -5,6 +5,9 @@
 **Topik terpisah**
 - Buat topik (mis. Toko) dari deretan di atas Chat. Tiap topik punya riwayat dan catatan pendek sendiri; hanya itu yang ikut ke AI untuk topik tersebut. API baru `/api/v1/topics`. Perlu aplikasi 1.0.13 untuk di HP.
 
+**Login ChatGPT**
+- `arve chatgpt login`: Sign in with ChatGPT resmi (akun Plus/Pro). Penyedia `chatgpt` bisa dipilih di `/models` dan dipakai di combo.
+
 **Combo model**
 - `/combo`: satu nama untuk beberapa model, boleh lintas penyedia. Bila yang pertama gagal, pindah ke berikutnya dan memberi tahu di akhir jawaban. Penyedia di luar combo tidak pernah dikirimi.
 

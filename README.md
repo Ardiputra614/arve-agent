@@ -68,7 +68,7 @@ Integrasi (Buffer, Composio, Tavily, Jina) **tidak ditanyakan**. Aktifkan kapan 
 | Pencarian web *(nanti)* | tavily.com (tanpa key pakai DuckDuckGo) | perintah `/tavily <key>` |
 | Baca halaman JS *(nanti)* | jina.ai/reader (tanpa key ±20/menit) | perintah `/jina <key>` |
 
-> Selain OpenRouter, bisa juga pakai OpenAI, Anthropic, Gemini, DeepSeek, Groq, **Ollama** (lokal, gratis, tanpa key), atau **URL sendiri** — endpoint apa pun yang kompatibel OpenAI, mis. **9Router**, LiteLLM, vLLM, LM Studio.
+> Selain OpenRouter, bisa juga pakai OpenAI, Anthropic, Gemini, DeepSeek, Groq, [kuota ChatGPT Plus/Pro](#pakai-kuota-chatgpt-sign-in-with-chatgpt), **Ollama** (lokal, gratis, tanpa key), atau **URL sendiri** — endpoint apa pun yang kompatibel OpenAI, mis. **9Router**, LiteLLM, vLLM, LM Studio.
 >
 > **URL sendiri / 9Router:** pilih nomor 8 saat instalasi, atau isi `.env`:
 > ```
@@ -260,6 +260,22 @@ arve "jelaskan struktur proyek ini"         # sekali jalan
 ```
 
 **Ganti model:** di terminal dan Telegram, `/models` menampilkan daftar, `/models claude` mencari, `/models 3` memilih nomor, `/models openrouter` pindah provider. Dari dashboard: menu **Model**.
+
+### Pakai kuota ChatGPT (Sign in with ChatGPT)
+
+Bila punya ChatGPT **Plus atau Pro**, ARVE Agent bisa memakai kuota paketnya lewat [login resmi OpenAI untuk aplikasi open source](https://developers.openai.com/siwc/token-sharing-open-source), tanpa API key. Di server:
+
+```bash
+arve chatgpt login      # masuk · status: arve chatgpt · keluar: arve chatgpt logout
+```
+
+1. Buka alamat yang dicetak di browser HP atau laptop, lalu masuk dengan akun ChatGPT.
+2. Browser diarahkan ke `http://127.0.0.1:1455/…` dan gagal dibuka (wajar, karena bukan di server). Salin seluruh alamat itu, tempel di terminal, Enter. Alternatif: sambungkan dulu `ssh -L 1455:127.0.0.1:1455 user@server`, jadi tidak perlu menempel.
+3. Pakai: `/models chatgpt` di chat, atau masukkan ke combo (`chatgpt:<nama model>`).
+
+- Token disimpan di `~/.arve/chatgpt.json` (izin 600, tidak bisa dibaca tool agent, ikut `arve backup`) dan hanya dikirim ke `auth.openai.com` dan `api.openai.com`.
+- Penilai izin mode `smart` dan `generate_image` tidak memakai kuota ini: dengan penyedia `chatgpt`, mode smart selalu bertanya.
+- OpenAI saat ini membuka fitur ini untuk aplikasi open source dan yang dijalankan sendiri; aplikasi berbayar atau yang di-host untuk orang lain harus mendaftar dulu ke OpenAI.
 
 ### Combo: beberapa model jadi satu
 
@@ -816,6 +832,7 @@ Setelah itu cek: `systemctl --user status arve-agent` dan `which arve` harus men
 | `arve rollback` | kembali ke versi sebelum update terakhir |
 | `arve skill …` · `arve mcp …` | kelola skill dan server MCP dari server |
 | `arve connect github` | login GitHub dengan kode di github.com/login/device |
+| `arve chatgpt [login\|logout]` | pakai kuota ChatGPT Plus/Pro sebagai penyedia `chatgpt` |
 | `arve panel-password` · `arve 2fa [on\|off]` | password panel dan kode autentikator |
 | `arve access` | atur akses dalam satu perintah: `full` (akses penuh + otomatis), `normal` (mode aman), `auto [off]`, `all [off]` (tanpa tanya izin untuk sesi pemilik), `ask /path` (selalu ditanya) · `ask clear`, `add /path [ro]`, `remove /path` |
 | `arve laporan add NAMA [JUDUL]` · `rotate` · `revoke` · `remove` · `show` · `list` | token projek yang mengirim laporan ke agent (lihat [docs/REPORT_INGEST.md](docs/REPORT_INGEST.md)) |
