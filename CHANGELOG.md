@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Login ChatGPT**
+- `arve chatgpt login`: Sign in with ChatGPT resmi (akun Plus/Pro). Penyedia `chatgpt` bisa dipilih di `/models` dan dipakai di combo.
+
 **Combo model**
 - `/combo`: satu nama untuk beberapa model, boleh lintas penyedia. Bila yang pertama gagal, pindah ke berikutnya dan memberi tahu di akhir jawaban. Penyedia di luar combo tidak pernah dikirimi.
 
