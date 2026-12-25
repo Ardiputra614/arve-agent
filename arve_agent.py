@@ -915,10 +915,13 @@ def t_multi_edit(path, edits):
     return f"OK: {path} diedit ({len(edits)} perubahan, {len(orig.splitlines())}→{len(text.splitlines())} baris)."
 
 def _walk(base):
+    if os.path.isfile(base):                     # path boleh berupa satu file
+        yield pathlib.Path(base)
+        return
     for dp, dns, fns in os.walk(base, followlinks=False):
-        dns[:] = [d for d in dns if d not in SKIP_DIRS and not d.startswith(".")
-                  and not os.path.islink(os.path.join(dp, d))]
-        for fn in fns:
+        dns[:] = sorted(d for d in dns if d not in SKIP_DIRS and not d.startswith(".")
+                        and not os.path.islink(os.path.join(dp, d)))
+        for fn in sorted(fns):
             p = pathlib.Path(dp) / fn
             if p.is_symlink():
                 continue                         # symlink tidak pernah diikuti
@@ -928,27 +931,100 @@ def _walk(base):
                 continue                         # rahasia / di luar kebijakan: dilewati diam-diam
             yield p
 
+def _braces(glob):
+    """'*.{ts,tsx}' → ['*.ts', '*.tsx']."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", glob)
+    if not m:
+        return [glob]
+    out = []
+    for part in m.group(1).split(","):
+        out += _braces(glob[:m.start()] + part + glob[m.end():])
+        if len(out) > 50:
+            break
+    return out[:50]
+
+def _glob_re(glob):
+    """Glob atas path: '*' dan '?' tidak melewati '/', '**' melewati folder berapa pun."""
+    out = ""
+    for tok in re.split(r"(\*\*/|\*\*|\*|\?|\[!?[^\]/]+\])", glob):
+        if tok in ("**/", "**", "*", "?"):
+            out += {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}[tok]
+        elif len(tok) > 2 and tok[0] == "[" and tok[-1] == "]":
+            body = tok[1:-1]
+            out += "[" + ("^" + body[1:] if body[0] == "!" else body.replace("^", "\\^")) + "]"
+        else:
+            out += re.escape(tok)
+    return out
+
+def _matcher(glob, base):
+    """Fungsi(path) → cocok atau tidak. Glob tanpa '/' mencocokkan nama file, dengan '/' path relatif ke base."""
+    pats = [("/" in g, re.compile(_glob_re(g.removeprefix("./")))) for g in _braces(str(glob or "*")[:200])]
+    base = base.parent if os.path.isfile(base) else base
+    return lambda p: any(rx.fullmatch(p.relative_to(base).as_posix() if deep else p.name) for deep, rx in pats)
+
+def _shown(p):
+    return str(p.relative_to(ROOT)) if _under(p, ROOT) else str(p)
+
+def _flag(value):
+    return value is True or str(value).strip().lower() in ("1", "true", "yes")
+
 def t_list_files(path=".", pattern="*"):
     base = check_path(path)
-    out = [str(p.relative_to(ROOT)) if _under(p, ROOT) else str(p) for p in _walk(base) if fnmatch.fnmatch(p.name, pattern)]
+    match = _matcher(pattern, base)
+    out = [_shown(p) for p in _walk(base) if match(p)]
     out.sort()
     return _clip("\n".join(out[:500]) + (f"\n…(+{len(out)-500} lagi)" if len(out) > 500 else "")) or "(kosong)"
 
-def t_grep(pattern, path=".", glob="*"):
-    rx = re.compile(pattern)
-    hits = []
-    for p in _walk(check_path(path)):
-        if not fnmatch.fnmatch(p.name, glob):
+GREP_HITS, GREP_FILES, GREP_CONTEXT_MAX = 80, 200, 10
+
+def t_grep(pattern, path=".", glob="*", context=0, ignore_case=False, files_only=False):
+    try:
+        rx = re.compile(pattern, re.IGNORECASE if _flag(ignore_case) else 0)
+    except re.error as e:
+        return f"GAGAL: regex tidak valid ({e}). Untuk teks biasa, beri \\ di depan karakter khusus, mis. \\( atau \\[."
+    base = check_path(path)
+    match = _matcher(glob, base)
+    context = max(0, min(int(context or 0), GREP_CONTEXT_MAX))
+    files_only = _flag(files_only)
+    out, found, note = [], 0, ""
+    for p in _walk(base):
+        if not match(p):
             continue
         try:
-            for i, line in enumerate(safe_read_text(p).splitlines(), 1):
-                if rx.search(line):
-                    hits.append(f"{p.relative_to(ROOT) if _under(p, ROOT) else p}:{i}: {line.strip()[:200]}")
-                    if len(hits) >= 80:
-                        return "\n".join(hits) + "\n…(dibatasi 80 hasil, persempit pola/glob)"
+            text = safe_read_text(p)
         except (OSError, UnicodeError, PermissionError):
-            pass
-    return "\n".join(hits) or "Tidak ada yang cocok."
+            continue
+        if "\x00" in text[:4000]:                # file biner
+            continue
+        lines = text.splitlines()
+        hits = [i for i, line in enumerate(lines) if rx.search(line)]
+        if not hits:
+            continue
+        name = _shown(p)
+        if files_only:
+            out.append(f"{name} ({len(hits)})")
+            if len(out) >= GREP_FILES:
+                note = f"\n…(dibatasi {GREP_FILES} file, persempit pola/glob)"
+                break
+            continue
+        more = len(hits) > GREP_HITS - found
+        hits = hits[:GREP_HITS - found]
+        found += len(hits)
+        if not context:
+            out += [f"{name}:{i + 1}: {lines[i].strip()[:200]}" for i in hits]
+        else:                                    # indentasi dipertahankan supaya bisa langsung dipakai edit_file
+            marked, last = set(hits), None
+            shown = sorted({j for i in hits for j in range(max(0, i - context), min(len(lines), i + context + 1))})
+            for j in shown:
+                if out and (last is None or j != last + 1):
+                    out.append("--")
+                sep = ":" if j in marked else "-"
+                out.append(f"{name}{sep}{j + 1}{sep} {lines[j].rstrip()[:200]}")
+                last = j
+        if more or found >= GREP_HITS:
+            note = f"\n…(dibatasi {GREP_HITS} hasil, persempit pola/glob atau pakai files_only)"
+            break
+    return _clip("\n".join(out) + note) if out else "Tidak ada yang cocok."
 
 # ---------------------------------------------------------------- shell (tanpa shell=True)
 import shlex, tempfile
@@ -3194,10 +3270,12 @@ TOOLS = {
     "claude_code": (t_claude_code, "Serahkan tugas coding ke Claude CLI (Claude Code) di folder kerja. HANYA bila pengguna "
         "memintanya secara eksplisit. Tulis tugas lengkap & mandiri. Selalu minta izin.",
         {"task": "string", "timeout": "integer?"}),
-    "list_files": (t_list_files, "Daftar file rekursif (pola glob).",
+    "list_files": (t_list_files, "Daftar file rekursif. pattern: glob, mis. *.py atau src/**/*.{ts,tsx}.",
         {"path": "string?", "pattern": "string?"}),
-    "grep": (t_grep, "Cari regex di isi file.",
-        {"pattern": "string", "path": "string?", "glob": "string?"}),
+    "grep": (t_grep, "Cari regex di isi file atau folder. context=n menampilkan n baris sekitar (sering tak perlu "
+                     "read_file lagi); files_only hanya daftar file.",
+        {"pattern": "string", "path": "string?", "glob": "string?", "context": "integer?", "ignore_case": "boolean?",
+         "files_only": "boolean?"}),
     "run_shell": (t_run_shell, "Jalankan SATU perintah di folder kerja (tes, build, git). Tanpa | > && ;. "
                   "Baca/cari file pakai read_file/grep/list_files.",
         {"command": "string", "timeout": "integer?"}),
