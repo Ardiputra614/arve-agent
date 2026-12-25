@@ -2,6 +2,13 @@
 
 ## Belum dirilis
 
+**Shell: pipa dan proses latar**
+- `run_shell` menerima `|` dan `&&`. Tiap bagian diperiksa dengan daftar program, path, dan aturan izin yang sama seperti perintah tunggal.
+- `background=true` untuk server atau watcher, dipantau dan dihentikan dengan `shell_jobs`. Selalu minta izin.
+
+**Obrolan panjang diringkas, bukan dipotong**
+- Bagian lama riwayat diganti satu ringkasan pendek (model hemat bila diset). Gagal meringkas: perilaku lama.
+
 **Mode rencana dan penjelajah**
 - `/rencana <tugas>`: untuk pesan itu hanya tool baca yang tersedia (yang lain ditolak), jawabannya rencana bernomor.
 - Tool `explore`: penjelajah baca-saja dengan konteks terpisah; hanya laporannya yang masuk obrolan.
