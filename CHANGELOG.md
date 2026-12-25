@@ -2,6 +2,10 @@
 
 ## Belum dirilis
 
+**Shell: pipa dan proses latar**
+- `run_shell` menerima `|` dan `&&`. Tiap bagian diperiksa dengan daftar program, path, dan aturan izin yang sama seperti perintah tunggal.
+- `background=true` untuk server atau watcher, dipantau dan dihentikan dengan `shell_jobs`. Selalu minta izin.
+
 **Cari kode lebih pintar**
 - `grep`: baris sekitar (`context`), abaikan besar-kecil huruf, hanya daftar file, dan bisa diarahkan ke satu file (sebelumnya selalu "tidak ada"). File biner dilewati.
 - `grep` dan `list_files`: pola folder seperti `src/**/*.{ts,tsx}`.
