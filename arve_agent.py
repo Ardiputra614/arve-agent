@@ -3298,6 +3298,15 @@ def safe_workdir(path, fallback):
     fallback.mkdir(parents=True, exist_ok=True)
     return fallback.resolve()
 
+JOB_RUNNING = {}     # id jadwal → waktu mulai: tanda "sedang dikerjakan" di panel (hanya di memori)
+
+def run_company_job(llm, job_id, deliver):
+    JOB_RUNNING[job_id] = time.time()
+    try:
+        company_cycle(llm, deliver, NOTIFY_APPROVAL)
+    finally:
+        JOB_RUNNING.pop(job_id, None)
+
 def run_job(llm, job, deliver):
     global UI, AUTO_YES, ROOT, CURRENT_CHAT
     saved = (UI, AUTO_YES, ROOT, CURRENT_CHAT)
@@ -3313,12 +3322,14 @@ def run_job(llm, job, deliver):
     t0 = time.time()
     sub = llm.clone(job.get("model"))
     sub.exclude = set(JOB_EXCLUDE)
+    JOB_RUNNING[job["id"]] = t0
     try:
         turn(sub, msgs, note + job["prompt"], auto_continue=auto_rounds())
         report = ui.text or "(tanpa laporan)"
     except Exception as e:
         report = f"⚠️ Gagal: {e}"
     finally:
+        JOB_RUNNING.pop(job["id"], None)
         UI, AUTO_YES, ROOT, CURRENT_CHAT = saved
     tools = f" · tools: {', '.join(ui.steps)}" if ui.steps else ""
     pend = f"\n\n⏸ Menunggu persetujuanmu: {', '.join('#' + str(i) for i in ui.created)}" if ui.created else ""
@@ -3380,7 +3391,7 @@ def scheduler_tick(llm, deliver):
             save_jobs(jobs)
             continue
         if job.get("kind") == "company":
-            company_cycle(llm, deliver, NOTIFY_APPROVAL)
+            run_company_job(llm, job["id"], deliver)
         else:
             run_job(llm, job, deliver)
         jobs = load_jobs()          # muat ulang: tugas bisa saja mengubah daftar
@@ -7400,7 +7411,7 @@ def _v1_job(j):
     return {"id": j["id"], "kind": j.get("kind") or "prompt", "schedule": j.get("schedule"), "prompt": j.get("prompt"),
             "enabled": bool(j.get("enabled")), "next_ts": j.get("next"), "last_ts": j.get("last"),
             "allow_actions": bool(j.get("allow_actions")), "allow_shell": bool(j.get("allow_shell")),
-            "model": j.get("model") or ""}
+            "model": j.get("model") or "", "running_since": JOB_RUNNING.get(j["id"])}
 
 def _v1_usage_summary():
     today = dt.date.today()
@@ -7823,7 +7834,7 @@ def api_v1(llm, method, path, q, body, actor="api"):
             return 200, _v1_job(j)
         if sub == "run" and method == "POST":
             if j.get("kind") == "company":
-                _bg(company_cycle, llm, panel_deliver, NOTIFY_APPROVAL)
+                _bg(run_company_job, llm, j["id"], panel_deliver)
             else:
                 _bg(run_job, llm, j, panel_deliver)
             return 202, {"info": "Dijalankan."}
@@ -8139,7 +8150,7 @@ def panel_api(llm, method, path, q, body):
             save_jobs(jobs)
         else:
             if j.get("kind") == "company":
-                _bg(company_cycle, llm, panel_deliver, NOTIFY_APPROVAL)
+                _bg(run_company_job, llm, j["id"], panel_deliver)
             else:
                 _bg(run_job, llm, j, panel_deliver)
             return 200, {"ok": True, "info": "Dijalankan; hasil muncul di Dashboard."}
