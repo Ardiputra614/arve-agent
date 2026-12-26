@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Cari obrolan lama**
+- Tool `search_history`: mencari di chat aplikasi/web tersimpan saat pesan merujuk pembicaraan sebelumnya. Tanpa panggilan AI tambahan.
+
 **Shell: pipa dan proses latar**
 - `run_shell` menerima `|` dan `&&`. Tiap bagian diperiksa dengan daftar program, path, dan aturan izin yang sama seperti perintah tunggal.
 - `background=true` untuk server atau watcher, dipantau dan dihentikan dengan `shell_jobs`. Selalu minta izin.
