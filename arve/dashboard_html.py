@@ -20,13 +20,18 @@ a{color:var(--accent)}button,input,select,textarea{font:inherit;color:inherit}co
 nav{width:244px;background:var(--panel);border-right:1px solid var(--line);padding:18px 12px;flex-shrink:0;position:sticky;top:0;height:100vh;overflow:auto;display:flex;flex-direction:column}
 .brand{display:flex;align-items:center;gap:10px;padding:2px 10px 18px}
 .brand b{font-size:16px;letter-spacing:.2px}.brand small{display:block;color:var(--dim);font-size:11px;font-weight:500}
-.grp{color:var(--dim);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;padding:14px 12px 6px}
+.use{color:var(--muted);font-size:12px;padding:12px 12px 0}
+.hh{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:12px;padding:16px 4px 6px 12px}
+nav #hq{width:100%;padding:5px 10px;font-size:12px;margin-bottom:4px}
+nav button.h{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 12px;border-radius:8px;cursor:pointer;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
+nav button.h:hover{background:var(--hover);color:var(--text)}nav button.h.on{background:var(--panel2);color:var(--text)}
 nav button.it{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;padding:8px 12px;border-radius:9px;cursor:pointer;color:var(--muted);font-weight:500}
 nav button.it svg{width:17px;height:17px;flex-shrink:0;opacity:.85}
+#navit{flex-shrink:0}#hist{display:flex;flex-direction:column}nav button.it{min-height:42px;font-weight:600}
 nav button.it:hover{background:var(--hover);color:var(--text)}
 nav button.it.on{background:var(--panel2);color:var(--text);box-shadow:inset 3px 0 0 var(--accent)}
 nav .badge{margin-left:auto;background:var(--warn);color:#111;border-radius:99px;font-size:11px;font-weight:700;padding:0 7px}
-nav .foot{margin-top:auto;padding:14px 12px 0;color:var(--dim);font-size:12px}
+nav .foot{margin-top:auto;flex-shrink:0;padding:14px 12px 0;color:var(--dim);font-size:12px}
 main{flex:1;min-width:0;display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:12px;padding:14px 28px;border-bottom:1px solid var(--line);background:rgba(10,15,30,.88);backdrop-filter:blur(8px);position:sticky;top:0;z-index:3}
 header h1{font-size:18px;font-weight:650;margin:0;white-space:nowrap}
@@ -34,6 +39,17 @@ header .sub{color:var(--muted);font-size:13px;flex:1;white-space:nowrap;overflow
 .chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;font-size:12px;background:var(--panel2);border:1px solid var(--line);color:var(--muted);white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);flex-shrink:0}.dot.bad{background:var(--bad)}
 #content{padding:24px 28px 40px;flex:1;max-width:1440px;width:100%}
+#subnav{display:flex;align-items:center;gap:8px;padding:12px 28px 0;max-width:1440px}#subnav .tabs{flex:1;margin:0}
+.home{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.home>*{min-width:0}.side{max-height:calc(100vh - 150px);overflow:auto}
+.pane{display:flex;flex-direction:column;gap:8px}.pane h4{margin:10px 4px 0;font-size:13px;color:var(--muted);font-weight:600}
+.tc{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;text-align:left;width:100%}
+.tc.go{cursor:pointer}.tc.go:hover{background:var(--hover)}.tc .t{white-space:pre-wrap;word-break:break-word;max-height:9em;overflow:auto}
+.tc .tools .btn{flex:1;justify-content:center;white-space:normal}.tc .tools input{flex:1;min-width:0}
+.prog{height:6px;border-radius:3px;background:var(--panel2);overflow:hidden}.prog div{height:6px;background:var(--accent)}
+.setup{display:flex;flex-direction:column;gap:8px;max-width:640px}
+.sli{display:flex;align-items:center;gap:14px;min-height:62px;width:100%;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 14px;cursor:pointer}
+.sli:hover{background:var(--hover)}.sli>svg{width:22px;height:22px;flex-shrink:0;color:#8FB4FF}.sli div{flex:1;min-width:0}.sli b{display:block;font-weight:600}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px}
 .card+.card,.grid+.card,.card+.grid{margin-top:16px}
@@ -84,14 +100,14 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}tr.sel td{back
 .composer{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px}
 .composer.drag{border-color:var(--accent);box-shadow:0 0 0 3px rgba(79,123,247,.18)}
 .composer .rowc{display:flex;gap:8px;align-items:flex-end}
-.composer textarea{flex:1;border:0;background:none;resize:none;box-shadow:none}
+.composer textarea{flex:1;min-width:0;border:0;background:none;resize:none;box-shadow:none}
 .pend{display:flex;flex-wrap:wrap;gap:6px;padding:2px 2px 8px}.pend:empty{display:none}
 .pend .att{background:var(--panel2);border-color:var(--line2)}.pend .att button{background:none;border:0;color:var(--muted);cursor:pointer;padding:0 2px;font-size:15px}
 .bar{height:140px;display:flex;align-items:flex-end;gap:4px;margin-top:14px}.bar div{flex:1;background:var(--grad);border-radius:4px 4px 0 0;min-height:2px;opacity:.9}.bar div:hover{opacity:1}
 .feed div{padding:9px 0;border-bottom:1px solid var(--line)}.feed div:last-child{border:0}
 .banner{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:var(--r);border:1px solid rgba(79,123,247,.45);background:rgba(79,123,247,.08);margin-bottom:16px}
 .banner p{margin:0;flex:1}
-.emer{background:var(--bad);color:#fff;padding:9px 28px;font-weight:600}
+.emer{background:var(--bad);color:#fff;padding:9px 28px;font-weight:600;display:flex;align-items:center;gap:12px;flex-wrap:wrap}.emer span{flex:1}.emer .btn{background:#fff;color:#111;border-color:transparent}
 .row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .list .li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
 .list .li:hover{background:var(--hover)}.list .li.on{background:var(--panel2)}
@@ -100,20 +116,25 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--hover)}tr.sel td{back
 #toast div.err{border-left-color:var(--bad)}
 #login{min-height:100vh;display:grid;place-items:center;padding:20px}
 #login .card{width:100%;max-width:380px;padding:28px}#login input{width:100%}
-@media(max-width:980px){.split{grid-template-columns:1fr}.detail{position:static;max-height:none}}
-@media(max-width:860px){nav{display:none;position:fixed;z-index:6;box-shadow:0 0 40px rgba(0,0,0,.5)}nav.open{display:flex}#menu{display:inline-flex!important}
- #content{padding:16px}header{padding:12px 16px}header .sub,#mchip{display:none}.m{max-width:92%}}
+@media(max-width:1180px){.home{grid-template-columns:minmax(0,1fr)}.side{display:none}}
+.split>*{min-width:0}.detail{scroll-margin-top:80px}
+#shade{position:fixed;inset:0;z-index:7;background:rgba(0,0,0,.6);display:flex;justify-content:flex-end;align-items:flex-start;padding:12px}
+@media(max-width:980px){.split{grid-template-columns:minmax(0,1fr)}.detail{position:static;max-height:none}th,td{padding:9px 8px}
+ .split .detail{display:none}.split .detail.open{display:block;position:fixed;left:0;right:0;bottom:0;top:auto;max-height:78vh;overflow:auto;z-index:8;border-radius:16px 16px 0 0;border-color:var(--line2)}}
+#navx{display:none;margin-left:auto}#navbg{display:none;position:fixed;inset:0;z-index:5;background:rgba(0,0,0,.6)}
+@media(max-width:860px){#navx{display:inline-flex}#navbg.on{display:block}nav{display:none;position:fixed;z-index:6;box-shadow:0 0 40px rgba(0,0,0,.5)}nav.open{display:flex}#menu{display:inline-flex!important}
+ #content{padding:16px}#subnav{padding:10px 16px 0}header{padding:12px 16px}header .sub,#mchip{display:none}.m{max-width:92%}}
 </style></head><body>
 <div id="login" hidden><div class="card"><div class="brand" style="padding:0 0 18px"><span id="lg1"></span><div><b>ARVE Agent</b><small>Dashboard pemilik</small></div></div>
 <form id="lf"><label class="k">Password panel</label><input id="pw" type="password" autocomplete="current-password" style="margin:6px 0 14px">
 <div id="otpbox" hidden><label class="k">Kode autentikator (6 angka)</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" style="margin:6px 0 14px"></div>
 <button class="btn pri" style="width:100%;justify-content:center">Masuk</button><p id="lerr" class="s-failed" style="margin:10px 0 0"></p></form></div></div>
 <div class="app" id="app" hidden>
-<nav id="nav"></nav>
+<nav id="nav"></nav><div id="navbg"></div>
 <main><div id="emer" class="emer" hidden></div>
 <header><button id="menu" class="btn" style="display:none" aria-label="Menu">☰</button><h1 id="title"></h1><span class="sub" id="sub"></span>
-<span class="chip" id="mchip"></span><button class="btn bad" id="stopbtn">Emergency stop</button><button class="btn" id="out">Keluar</button></header>
-<div id="content"></div></main></div><div id="toast"></div>
+<span class="chip" id="mchip"></span></header>
+<div id="subnav" hidden></div><div id="content"></div></main></div><div id="shade" hidden><button type="button" class="btn">✕ Tutup</button></div><div id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -142,17 +163,27 @@ logs:'<path d="M4 5h16M4 10h16M4 15h10M4 20h7"/>',audit:'<circle cx="11" cy="11"
 settings:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
 clip:'<path d="m21 11-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7"/>'};
 const ico=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[k]||""}</svg>`;
-// [kunci, judul, keterangan]; kunci lama (agents, integrations, settings) tetap agar tautan lama jalan
-const GROUPS=[["Utama",[["overview","Ringkasan","Kesehatan sistem, tugas, dan aktivitas terbaru"],["chat","Chat","Bicara dengan agent atau CEO, kirim gambar dan dokumen"],
- ["documents","Dokumen","File yang disimpan dan lampiran chat"],["tasks","Tugas","Papan tugas: tambah, ubah status, batalkan, hapus"],["approvals","Persetujuan","Aksi berisiko yang menunggu keputusanmu"],
- ["perms","Aturan izin","Jangan pernah, tanya dulu, atau tidak usah tanya per jenis tindakan; batas keras"]]],
- ["Otomasi",[["automations","Jadwal","Tugas terjadwal: buat, jalankan, matikan, hapus"],["agents","Perusahaan","Divisi, profil, siklus, dan jadwal mode perusahaan"]]],
- ["Agent",[["model","Model","Provider dan model yang dipakai agent"],["skills","Skill","Lihat, ubah, buat, dan hapus skill"],
- ["rules","Aturan & Memori","AGENTS.md global, memori agent, dan mcp.json"],["integrations","Koneksi","Server MCP dan laporan bisnis"],["reports","Laporan masuk","Projek yang mengirim ringkasan ke agent, dan cara memasangnya"]]],
- ["Sistem",[["usage","Pemakaian","Token per hari dan per model"],["logs","Log","Aktivitas, log perusahaan, dan log tiap jadwal"],
- ["audit","Audit","Catatan semua aksi yang mengubah sesuatu"],["settings","Setelan","Setelan agent, .env, izin, perangkat login, restart"]]]];
-const PAGES=GROUPS.flatMap(g=>g[1]);
-let page="overview",timer=null,ESS=new Map(),ST={};
+// Tiga menu: Chat, Tugas, Setelan. [kunci, judul, keterangan]; kunci halaman lama tetap agar tautan lama jalan
+const PAGES=[["chat","Chat","Minta apa saja; kirim gambar dan dokumen"],
+ ["tugas","Sekarang","Yang menunggu kamu, sedang dikerjakan, dan terjadwal"],["tasks","Semua tugas","Tambah, ubah status, batalkan, hapus"],
+ ["approvals","Persetujuan","Aksi berisiko dan riwayat keputusanmu"],["automations","Jadwal","Tugas terjadwal: buat, jalankan, matikan, hapus"],
+ ["setelan","Setelan",""],["integrations","Koneksi","Server MCP dan laporan bisnis"],["model","Model","Provider dan model yang dipakai agent"],
+ ["usage","Pemakaian","Token per hari dan per model"],["perms","Aturan izin","Jangan pernah, tanya dulu, atau tidak usah tanya; batas keras"],
+ ["skills","Skill","Lihat, ubah, buat, dan hapus skill"],["rules","Aturan & Memori","AGENTS.md global, memori agent, dan mcp.json"],
+ ["documents","Dokumen","File yang disimpan dan lampiran chat"],["reports","Laporan masuk","Projek yang mengirim ringkasan ke agent, dan cara memasangnya"],
+ ["overview","Ringkasan","Kesehatan sistem, tugas, dan aktivitas terbaru"],["settings","Sistem","Setelan agent, .env, izin, perangkat login, restart"],
+ ["logs","Log","Aktivitas, log perusahaan, dan log tiap jadwal"],["audit","Audit","Catatan semua aksi yang mengubah sesuatu"],
+ ["agents","Perusahaan","Divisi, profil, siklus, dan jadwal mode perusahaan"]];
+const SECTIONS=[["chat","Chat"],["tugas","Tugas"],["setelan","Setelan"]];
+const TASKTABS=["tugas","tasks","approvals","automations"];
+// kelompok Setelan: [judul, ikon, keterangan, halaman]
+const SETUP=[["Koneksi","integrations","GitHub dan server MCP",["integrations"]],["Model dan pemakaian","model","Model aktif dan pemakaian token",["model","usage"]],
+ ["Izin","perms","Aturan izin, mode bebas, batas keras",["perms"]],["Skill dan memori","skills","Pasang skill, aturan, ingatan",["skills","rules"]],
+ ["File","documents","Dokumen, lampiran, laporan masuk",["documents","reports"]],["Keamanan dan sistem","settings","Ringkasan, perangkat, audit, log, restart",["overview","settings","logs","audit"]],
+ ["Lanjutan","agents","Mode perusahaan dan divisi",["agents"]]];
+const sectionOf=p=>p==="chat"?"chat":TASKTABS.includes(p)?"tugas":"setelan";
+const titleOf=k=>PAGES.find(x=>x[0]===k)[1];
+let page="chat",timer=null,ESS=new Map(),ST={};
 // Mode bebas: semua tindakan "ubah" jalan tanpa tanya; batas keras tetap ditanya
 const freeText=f=>f.on?("⚡ Mode bebas aktif · "+(f.until?"sampai "+fmt(f.until):"sampai dimatikan")+" · batas keras tetap ditanya"):"";
 async function freeBar(el){if(!el)return;try{const f=await api("/rules/free-mode");
@@ -165,14 +196,41 @@ async function freeBar(el){if(!el)return;try{const f=await api("/rules/free-mode
 function askCard(a,d,done){a.className="ask";
   a.innerHTML=`<b>Butuh izin</b>${d.hard_limit?` <span class="k">🔒 batas keras: ${esc(d.hard_limit)}</span>`:d.reason&&d.reason.startsWith("aturan")?` <span class="k">${esc(d.reason)}</span>`:""}<div style="white-space:pre-wrap;margin:6px 0 10px">${esc(d.what)}</div><div class="tools"><button class="btn pri sm" data-ok="y">Izinkan</button>${d.file_grant?'<button class="btn sm" data-ok="a">Izinkan + file 10 menit</button>':""}${d.rule_pattern?`<button class="btn sm" data-ok="r" title="Simpan aturan: tidak usah tanya untuk ${esc(d.rule_pattern)}">Selalu izinkan ${esc(d.rule_pattern)}</button>`:""}<button class="btn sm" data-ok="n">Tolak</button></div>`;
   a.querySelectorAll("button").forEach(b=>b.onclick=async()=>{try{await api(`/chat/${d.task_id}/confirm`,"POST",{id:d.id,ok:b.dataset.ok});a.innerHTML=b.dataset.ok==="n"?"❌ ditolak":b.dataset.ok==="r"?"✅ diizinkan, aturan disimpan":"✅ diizinkan";done&&done()}catch(x){fail(x)}})}
-function nav(){$("#nav").innerHTML=`<div class="brand">${LOGO(32)}<div><b>ARVE Agent</b><small>Dashboard pemilik</small></div></div>`+
-  GROUPS.map(([g,ps])=>`<div class="grp">${g}</div>`+ps.map(([k,t])=>`<button class="it ${k===page?"on":""}" data-p="${k}">${ico(k)}<span>${esc(t)}</span>${k==="approvals"&&ST.approvals?`<span class="badge">${ST.approvals}</span>`:""}</button>`).join("")).join("")+
-  `<div class="foot">${ST.version?"Versi "+esc(ST.version):""}</div>`;
-  $("#nav").querySelectorAll("button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p))}
-function go(p){if(!PAGES.some(x=>x[0]===p))p="overview";page=p;history.replaceState(null,"","#"+p);clearInterval(timer);ESS.forEach(x=>x.close());ESS.clear();nav();$("#nav").classList.remove("open");
-  const pg=PAGES.find(x=>x[0]===p);$("#title").textContent=pg[1];$("#sub").textContent=pg[2];document.title=pg[1]+" · ARVE Agent";
+function nav(){if(!$("#navit")){$("#nav").innerHTML=`<div class="brand">${LOGO(32)}<div><b>ARVE Agent</b><small>Dashboard pemilik</small></div><button type="button" class="btn" id="navx" aria-label="Tutup menu">✕</button></div><div id="navit"></div><div class="use" id="navuse"></div>
+  <div class="hh"><span>Riwayat</span><button class="btn sm" id="newc">+ Baru</button></div><input id="hq" placeholder="Cari percakapan…"><div id="hist"></div><div class="foot" id="navver"></div>`;
+    $("#newc").onclick=()=>openConv(0);$("#hq").oninput=hist;$("#navx").onclick=()=>drawer(false)}
+  const cur=sectionOf(page);
+  $("#navit").innerHTML=SECTIONS.map(([k,t])=>`<button class="it ${k===cur?"on":""}" data-p="${k}">${ico(k==="tugas"?"tasks":k==="setelan"?"settings":k)}<span>${t}</span>${k==="tugas"&&ST.waiting?`<span class="badge">${ST.waiting}</span>`:""}</button>`).join("");
+  $("#navit").querySelectorAll("button[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p));
+  $("#navuse").textContent=ST.today==null?"":`Hari ini ${num(ST.today)}${ST.limit?" dari "+num(ST.limit):""} token`;
+  $("#navver").textContent=ST.version?"Versi "+ST.version:"";hist()}
+function hist(){const el=$("#hist");if(!el)return;const q=$("#hq").value.trim().toLowerCase();
+  const list=(ST.convs||[]).filter(c=>!q||String(c.title||"").toLowerCase().includes(q)).slice(0,ST.all||q?200:8);
+  el.innerHTML=list.map(c=>`<button class="h ${page==="chat"&&c.id===ST.cid?"on":""}" data-c="${c.id}" title="${esc(c.title)} · ${fmt(c.updated_ts)}">${esc(c.title||"Percakapan")}</button>`).join("")+
+    (!q&&(ST.convs||[]).length>8?`<button class="h" id="hall">${ST.all?"Ringkas":"Semua ("+ST.convs.length+")"}</button>`:"");
+  el.querySelectorAll("[data-c]").forEach(b=>b.onclick=()=>openConv(+b.dataset.c));
+  if($("#hall"))$("#hall").onclick=()=>{ST.all=!ST.all;hist()}}
+async function loadHist(){try{ST.convs=(await api("/conversations")).items;hist()}catch(e){}}
+function openConv(id){ST.cid=id;go("chat")}
+// menu geser di HP: ditutup lewat ✕ atau ketuk di luar, halaman tidak berubah
+function drawer(on){$("#nav").classList.toggle("open",on);$("#navbg").classList.toggle("on",on)}
+$("#navbg").onclick=()=>drawer(false);
+function subnav(){const el=$("#subnav"),sec=sectionOf(page),g=SETUP.find(x=>x[3].includes(page));
+  el.hidden=sec==="chat"||page==="setelan";if(el.hidden){el.innerHTML="";return}
+  const list=sec==="tugas"?TASKTABS:g[3];
+  el.innerHTML=(g?'<button class="btn sm" data-p="setelan">‹ Setelan</button>':"")+`<div class="tabs">${list.map(k=>`<button data-p="${k}" class="${k===page?"on":""}">${esc(titleOf(k))}</button>`).join("")}</div>`+
+    (g&&g[3].includes("settings")?'<button class="btn sm" id="out">Keluar</button>':"");
+  el.querySelectorAll("[data-p]").forEach(b=>b.onclick=()=>go(b.dataset.p));
+  if($("#out"))$("#out").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"X-Arve":"1"}});showLogin()}}
+function go(p){if(!PAGES.some(x=>x[0]===p))p="chat";page=p;history.replaceState(null,"","#"+p);clearInterval(timer);ESS.forEach(x=>x.close());ESS.clear();nav();subnav();unsheet();drawer(false);
+  const pg=PAGES.find(x=>x[0]===p),sec=sectionOf(p),g=SETUP.find(x=>x[3].includes(p));
+  const title=sec==="tugas"?"Tugas":g?g[0]:pg[1];$("#title").textContent=title;$("#sub").textContent=pg[2];document.title=title+" · ARVE Agent";
   $("#content").innerHTML='<div class="empty">Memuat…</div>';
-  (R[p]||R.overview)().catch(e=>{if(e.message!=="login")$("#content").innerHTML=`<div class="empty s-failed">${esc(e.message)}</div>`})}
+  R[p]().catch(e=>{if(e.message!=="login")$("#content").innerHTML=`<div class="empty s-failed">${esc(e.message)}</div>`})}
+// layar sempit: detail tampil sebagai lembar di bawah, tidak tersembunyi di ujung daftar
+function sheet(d){if(!d||!matchMedia("(max-width:980px)").matches)return;d.classList.add("open");d.scrollTop=0;$("#shade").hidden=false}
+function unsheet(){document.querySelectorAll(".detail.open").forEach(d=>d.classList.remove("open"));$("#shade").hidden=true}
+$("#shade").onclick=unsheet;
 // tabel dengan pencarian, filter, halaman, dan keadaan kosong
 function table(el,rows,cols,{filters=[],onRow=null,per=15,search=true}={}){
   let q="",f={},pg=0,sel=null;
@@ -181,7 +239,7 @@ function table(el,rows,cols,{filters=[],onRow=null,per=15,search=true}={}){
     el.querySelector(".tb").innerHTML=list.length?`<div class="tbwrap"><table><tr>${cols.map(c=>`<th>${c[1]}</th>`).join("")}</tr>${part.map(r=>`<tr data-i="${rows.indexOf(r)}" class="${onRow?"click":""} ${r===sel?"sel":""}">${cols.map(c=>`<td>${c[2]?c[2](r):esc(r[c[0]])}</td>`).join("")}</tr>`).join("")}</table></div>
       <div class="pager">${n>1?`<button class="btn sm" ${pg?"":"disabled"} data-pg="-1">‹</button>${pg+1} / ${n} · `:""}${list.length} baris${n>1?`<button class="btn sm" ${pg<n-1?"":"disabled"} data-pg="1">›</button>`:""}</div>`:'<div class="empty">Belum ada data.</div>';
     el.querySelectorAll("[data-pg]").forEach(b=>b.onclick=()=>{pg+=+b.dataset.pg;draw()});
-    if(onRow)el.querySelectorAll("tr[data-i]").forEach(t=>t.onclick=e=>{if(e.target.closest("button,input,select,a"))return;sel=rows[+t.dataset.i];draw();onRow(sel)})}
+    if(onRow)el.querySelectorAll("tr[data-i]").forEach(t=>t.onclick=e=>{if(e.target.closest("button,input,select,a"))return;sel=rows[+t.dataset.i];draw();onRow(sel);const sp=el.closest(".split");if(sp)sheet(sp.querySelector(".detail"))})}
   el.innerHTML=`<div class="tools">${search?'<input class="q" placeholder="Cari…">':""}${filters.map(([k,label,opts])=>`<select data-f="${k}"><option value="">${label}: semua</option>${opts.map(o=>`<option>${esc(o)}</option>`).join("")}</select>`).join("")}</div><div class="tb"></div>`;
   if(search)el.querySelector(".q").oninput=e=>{q=e.target.value.toLowerCase();pg=0;draw()};
   el.querySelectorAll("select[data-f]").forEach(s=>s.onchange=()=>{f[s.dataset.f]=s.value;pg=0;draw()});
@@ -203,10 +261,51 @@ function editor(el,{title,hint="",text,save,extra=""}){
 const att=f=>`<a class="att" href="${esc(f.url||("/api/v1/files/"+f.id+"/content"))}" download title="Unduh ${esc(f.name)}">📎 <span>${esc(f.name)}</span><small>${size(f.size)}</small></a>`;
 const b64=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=()=>no(new Error("file tidak bisa dibaca"));r.readAsDataURL(file)});
 async function upload(file,cid){return api("/files","POST",{name:file.name||"tempel.png",mime:file.type||"",data:await b64(file),...(cid?{conversation_id:cid}:{})})}
+const hm=ts=>new Date(ts*1000).toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"});
+const clip=(t,n)=>{t=String(t||"");return t.length>n?t.slice(0,n)+"…":t};
+const apCard=x=>`<div class="tc"><b>Butuh izinmu</b><div class="t">${esc(clip(x.preview||x.why||x.tool,400))}</div><div class="tools"><button class="btn bad" data-ap="${x.id}" data-d="reject">Tolak</button><button class="btn pri" data-ap="${x.id}" data-d="approve">Izinkan</button></div></div>`;
+const wireAp=(el,done)=>el.querySelectorAll("[data-ap]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const x=await api(`/approvals/${b.dataset.ap}/decision`,"POST",{decision:b.dataset.d});toast(x.result||"OK")}catch(x){fail(x)}done()});
+// panel Tugas (dipakai di samping Chat dan di halaman Tugas): semua dari data server, tanpa panggilan AI
+async function drawPane(el,full){if(!el)return;
+  const [a,t,w]=await Promise.all([api("/approvals?status=pending"),api("/tasks?owner=background&limit=60"),api("/workflows")]);
+  const open=t.items.filter(x=>!FINAL.includes(x.status)).slice(0,12);
+  const cards=(await Promise.all(open.map(x=>api(`/background/${x.id}?after=999999999999`).catch(()=>null)))).filter(Boolean);
+  const ask=cards.filter(c=>c.state==="waiting"),work=cards.filter(c=>c.state==="running"||c.state==="queued"),running=w.items.filter(j=>j.running_since),jobs=w.items.filter(j=>j.enabled&&!j.running_since),done=full?t.items.filter(x=>FINAL.includes(x.status)).slice(0,8):[];
+  ST.waiting=a.items.length+ask.length;nav();
+  const key=JSON.stringify([a.items.map(x=>x.id),cards.map(c=>[c.id,c.state,c.steps_done,c.steps_total,c.current,c.question]),running,jobs,done.map(x=>x.id)]);
+  if(el.dataset.key===key||(el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT"))return;el.dataset.key=key;
+  const h=(t,n)=>n?`<h4>${t} · ${n}</h4>`:"";
+  el.innerHTML=h("Menunggu kamu",a.items.length+ask.length)+
+    a.items.map(apCard).join("")+
+    ask.map(c=>`<div class="tc"><b class="t">${esc((c.question||{}).text||"Menunggu jawabanmu")}</b><span class="k">Dari tugas: ${esc(c.title)}</span>${((c.question||{}).options||[]).length?`<div class="tools">${c.question.options.map(o=>`<button class="btn" data-ans="${c.id}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}<form class="tools" data-f="${c.id}"><input placeholder="Jawab…" aria-label="Jawaban"><button class="btn">Kirim</button></form></div>`).join("")+
+    h("Sedang dikerjakan",work.length+running.length)+
+    running.map(j=>`<button type="button" class="tc go" data-job><b>${esc(clip(j.prompt||j.kind,80))}</b><span class="k s-running">⏳ Jadwal ${esc(j.schedule)} · sejak ${hm(j.running_since)}</span></button>`).join("")+
+    work.map(c=>`<button type="button" class="tc go" data-conv="${c.conversation_id||0}"><b>${esc(c.title)}</b>${c.steps_total?`<div class="prog"><div style="width:${100*c.steps_done/c.steps_total}%"></div></div>`:""}<span class="k">${c.state==="queued"?"Antre":"Dikerjakan"}${c.steps_total?` · ${c.steps_done} dari ${c.steps_total} langkah`:""}${c.current?" · "+esc(clip(c.current,60)):""}</span></button>`).join("")+
+    h("Terjadwal",jobs.length)+
+    jobs.map(j=>`<button type="button" class="tc go" data-job><b>${esc(clip(j.prompt||j.kind,80))}</b><span class="k">${esc(j.schedule)}</span></button>`).join("")+
+    (done.length?`<h4>Selesai terakhir</h4>`+done.map(x=>`<button type="button" class="tc go" data-done><b>${esc(x.title)}</b><span class="k">${st(x.status)} ${fmt(x.updated_ts)}</span></button>`).join(""):"")
+    ||`<div class="empty">Tidak ada yang menunggu atau berjalan.</div>`;
+  const redo=()=>{el.dataset.key="";drawPane(el,full).catch(fail)};
+  const answer=async(id,text)=>{try{toast((await api(`/background/${id}/message`,"POST",{text})).info||"Terkirim")}catch(x){fail(x)}document.activeElement.blur();redo()};
+  wireAp(el,redo);
+  el.querySelectorAll("[data-ans]").forEach(b=>b.onclick=()=>{b.disabled=true;answer(b.dataset.ans,b.dataset.v)});
+  el.querySelectorAll("form[data-f]").forEach(f=>f.onsubmit=e=>{e.preventDefault();const v=f.querySelector("input").value.trim();if(v)answer(f.dataset.f,v)});
+  el.querySelectorAll("[data-conv]").forEach(b=>b.onclick=()=>+b.dataset.conv?openConv(+b.dataset.conv):go("tasks"));
+  el.querySelectorAll("[data-job]").forEach(b=>b.onclick=()=>go("automations"));el.querySelectorAll("[data-done]").forEach(b=>b.onclick=()=>go("tasks"))}
+// pemberitahuan versi baru (Setelan dan Ringkasan)
+const updBanner=p=>p.latest?`<div class="banner"><p><b>Versi baru ${esc(p.latest)} tersedia.</b> <span class="k">Terpasang ${esc(p.version)}. Update mengambil versi terbaru lalu me-restart agent (±1 menit); konfigurasi tetap.</span></p><button class="btn pri" id="upd">Update sekarang</button></div>`:"";
+function wireUpd(){if($("#upd"))$("#upd").onclick=async e=>{const b=e.target;b.disabled=true;b.textContent="Memperbarui…";
+  try{const r=await papi("/update",{});toast(r.message);setTimeout(()=>location.reload(),70000)}catch(x){b.disabled=false;b.textContent="Update sekarang";fail(x)}}}
 const R={
+async tugas(){$("#content").innerHTML='<div class="pane setup" id="pane"><div class="empty">Memuat…</div></div>';const el=$("#pane");await drawPane(el,true);
+  clearInterval(timer);timer=setInterval(()=>page==="tugas"&&drawPane($("#pane"),true).catch(()=>{}),8000)},
+async setelan(){const p=await papi("/status");if(page!=="setelan")return;
+  $("#content").innerHTML=`<div class="setup">${updBanner(p)}${SETUP.map(([t,k,d,ps])=>`<button class="sli" data-p="${ps[0]}">${ico(k)}<div><b>${t}</b><span class="k">${d}</span></div><span class="k">›</span></button>`).join("")}
+    <button class="btn" id="stopbtn" style="justify-content:center;min-height:48px;margin-top:10px"></button><span class="k">Versi server dan tombol keluar ada di Keamanan dan sistem.</span></div>`;
+  $("#content").querySelectorAll(".sli").forEach(b=>b.onclick=()=>go(b.dataset.p));wireUpd();stopText();$("#stopbtn").onclick=toggleStop},
 async overview(){const [s,h,y,p]=await Promise.all([api("/dashboard/summary"),api("/usage/history?days=14"),api("/system"),papi("/status")]);
-  const by=s.tasks.by_status||{};ST.approvals=s.approvals_pending;nav();
-  $("#content").innerHTML=(p.latest?`<div class="banner"><p><b>Versi baru ${esc(p.latest)} tersedia.</b> <span class="k">Terpasang ${esc(p.version)}. Update mengambil versi terbaru lalu me-restart agent (±1 menit); konfigurasi tetap.</span></p><button class="btn pri" id="upd">Update sekarang</button></div>`:"")+
+  const by=s.tasks.by_status||{};
+  $("#content").innerHTML=updBanner(p)+
   `<div class="grid">
   <div class="card stat"><div class="k">Sistem</div><div class="v ${s.emergency?"s-failed":"s-ok"}">${s.emergency?"Berhenti":"Sehat"}</div><div class="f">v${esc(s.version)} · aktif ${Math.floor((s.uptime||0)/3600)} jam</div></div>
   <div class="card stat"><div class="k">Tugas aktif</div><div class="v">${num(s.tasks.open)}</div><div class="f">${num(by.completed)} selesai</div></div>
@@ -216,15 +315,14 @@ async overview(){const [s,h,y,p]=await Promise.all([api("/dashboard/summary"),ap
   <div class="card stat"><div class="k">Jadwal aktif</div><div class="v">${num(s.workflows_active)}</div><div class="f">${s.busy?"agent sedang bekerja":"agent siaga"}</div></div></div>
   <div class="card"><h3>Pemakaian token 14 hari</h3>${bars(h.items)}</div>
   <div class="card"><h3>Aktivitas terbaru</h3><div class="feed">${(s.notices||[]).slice().reverse().map(n=>`<div><span class="k">${esc(n.t)}</span> &nbsp;${esc(n.text.split("\n")[0])}</div>`).join("")||'<div class="empty">Belum ada aktivitas.</div>'}</div></div>`;
-  if($("#upd"))$("#upd").onclick=async e=>{const b=e.target;b.disabled=true;b.textContent="Memperbarui…";
-    try{const r=await papi("/update",{});toast(r.message);setTimeout(()=>location.reload(),70000)}catch(x){b.disabled=false;b.textContent="Update sekarang";fail(x)}};
+  wireUpd();
   timer=setInterval(()=>page==="overview"&&R.overview().catch(()=>{}),15000)},
-async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,bgKey="";
-  $("#content").innerHTML=`<div class="split"><div class="chat"><div id="freebar"></div><div id="topics"></div><div class="msgs" id="msgs"><div class="empty">Mulai percakapan baru, atau pilih di kanan.</div></div>
+async chat(){let cid=null,pend=[],lastId=0,bgKey="",tick=0;
+  $("#content").innerHTML=`<div class="home"><div class="chat"><div id="freebar"></div><div id="topics"></div><div class="msgs" id="msgs"><div class="empty">Minta apa saja…</div></div>
   <div class="bgbar" id="bgbar"></div><form id="cf" class="composer"><div class="pend" id="pend"></div><div class="rowc"><button type="button" class="btn" id="attb" title="Lampirkan gambar atau dokumen">${ico("clip")}</button>
   <input type="file" id="fi" multiple hidden><select id="mode" title="Lawan bicara"><option value="agent">Agent</option><option value="ceo">CEO</option></select>
   <textarea id="txt" rows="2" placeholder="Tulis pesan… (Ctrl+Enter kirim; tarik atau tempel file untuk melampirkan)"></textarea><button class="btn pri" id="send">Kirim</button></div></form></div>
-  <div class="card"><div class="row"><h3>Percakapan</h3><button class="btn sm" id="newc">+ Baru</button></div><div id="convs"></div></div></div>`;
+  <aside class="side"><h3 style="margin:0 0 4px">Tugas</h3><div class="pane" id="pane"></div></aside></div>`;
   const box=$("#msgs");freeBar($("#freebar"));
   const add=(role,text,files)=>{if(box.querySelector(".empty"))box.innerHTML="";const d=document.createElement("div");d.className="m "+role;d.textContent=text;
     if(files&&files.length){const w=document.createElement("div");w.className="files";w.innerHTML=files.map(att).join("");d.appendChild(w)}box.appendChild(d);box.scrollTop=1e9;return d};
@@ -238,7 +336,7 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
   $("#txt").onpaste=e=>{const fs=[...(e.clipboardData||{}).files||[]];if(fs.length){e.preventDefault();pick(fs)}};
   // topik: percakapan bernama dengan riwayat dan catatan pendek sendiri
   let topics=[];
-  const fresh=()=>{cid=null;lastId=0;drawBg([]);ESS.forEach(x=>x.close());ESS.clear();box.innerHTML='<div class="empty">Percakapan baru.</div>';drawTopics()};
+  const fresh=()=>{cid=null;ST.cid=0;hist();lastId=0;drawBg([]);ESS.forEach(x=>x.close());ESS.clear();box.innerHTML='<div class="empty">Percakapan baru.</div>';drawTopics()};
   async function drawTopics(){try{topics=(await api("/topics")).items}catch(e){return}const el=$("#topics");if(!el)return;const t=topics.find(x=>x.conversation_id===cid);
     el.innerHTML=`<div class="topics"><button type="button" class="btn sm ${t?"":"on"}" data-c="">Umum</button>${topics.map(x=>`<button type="button" class="btn sm ${x.conversation_id===cid?"on":""}" data-c="${x.conversation_id}">${esc(x.name)}</button>`).join("")}<button type="button" class="btn sm" data-new>+ Topik</button></div>`+
       (t?`<div class="tnote"><span>Catatan topik: ${t.note?esc(t.note):"belum ada"}</span> <button type="button" class="btn sm" data-note>Ubah</button> <button type="button" class="btn sm" data-drop>Lepas topik</button></div>`:"");
@@ -247,7 +345,7 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
     el.querySelector("[data-new]").onclick=async()=>{const n=prompt("Nama topik baru (mis. Toko):");if(!n||!n.trim())return;try{const r=await api("/topics","POST",{name:n});await open(r.conversation_id)}catch(e){fail(e)}};
     if(t){el.querySelector("[data-note]").onclick=async()=>{const n=prompt("Catatan pendek untuk topik ini (maks 600 huruf):",t.note);if(n===null)return;try{await api("/topics/"+cid,"PATCH",{note:n});drawTopics()}catch(e){fail(e)}};
       el.querySelector("[data-drop]").onclick=async()=>{if(!confirm(`Lepas topik "${t.name}"? Percakapannya tetap ada di daftar.`))return;try{await api("/topics/"+cid,"DELETE");drawTopics()}catch(e){fail(e)}}}}
-  async function open(id){cid=id;drawTopics();box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';
+  async function open(id){cid=id;ST.cid=id;hist();drawTopics();box.innerHTML="";bgKey="";const m=await api(`/conversations/${id}/messages`);m.items.forEach(x=>add(x.role,x.content,(x.meta||{}).files));lastId=m.items.length?m.items[m.items.length-1].id:0;if(!m.items.length)box.innerHTML='<div class="empty">Kosong.</div>';
     ESS.forEach(x=>x.close());ESS.clear();try{const c1=await api(`/conversations/${id}`);(c1.active_task_ids||[]).forEach(t=>follow(t,`/api/v1/chat/stream/${t}`,true))}catch(e){}bgPoll()}
   // tugas latar belakang: chat tetap bisa dipakai; hasilnya masuk sebagai pesan baru
   const drawBg=items=>{const el=$("#bgbar");if(!el)return;el.innerHTML=items.map(b=>`<div class="bgi">${b.running?"⏳":"🕒"}<span title="${esc(b.title)}">#${b.id} ${esc(b.title)} · ${b.running?`${b.kind==="chat"?"dikerjakan":"berjalan"}, langkah ${b.steps}${b.last_tool?" ("+esc(b.last_tool)+")":""}`:b.status==="approval_required"?"menunggu izin":b.status==="review"?"menunggu jawabanmu (balas di chat)":"antre ke-"+(b.queue_position||"?")}</span><button class="btn sm" data-n="${b.id}">Arahkan</button><button class="btn sm" data-x="${b.id}">Hentikan</button></div>`+(b.ask?`<div class="bga" data-a="${b.id}"></div>`:"")).join("");
@@ -257,15 +355,18 @@ async chat(){const c=await api("/conversations");let cid=null,pend=[],lastId=0,b
   async function bgPoll(){if(page!=="chat"||!cid)return drawBg([]);try{const c2=await api(`/conversations/${cid}`);const items=c2.background||[];
       const key=items.map(b=>b.id+b.status+b.steps+(b.ask?b.ask.id:"")).join();if(key!==bgKey){bgKey=key;drawBg(items)}
       const m=await api(`/conversations/${cid}/messages?after=${lastId}`);m.items.forEach(x=>{lastId=Math.max(lastId,x.id);if((x.meta||{}).background&&x.role==="assistant")add("assistant",x.content,(x.meta||{}).files)})}catch(e){}}
-  timer=setInterval(()=>page==="chat"&&bgPoll(),4000);
-  table($("#convs"),c.items,[["title","Judul"],["updated_ts","Terakhir",r=>fmt(r.updated_ts)]],{onRow:r=>open(r.id).catch(fail),per:10});
-  $("#newc").onclick=fresh;drawTopics();
+  const side=()=>drawPane($("#pane"),false).catch(()=>{});
+  timer=setInterval(()=>{if(page!=="chat")return;bgPoll();if(++tick%3===0)side()},4000);side();
+  // buka percakapan terakhir; pertama kali: obrolan umum terbaru; 0 = percakapan baru
+  if(ST.cid==null){try{const [cv,tp]=await Promise.all([api("/conversations"),api("/topics")]);ST.convs=cv.items;const g=cv.items.find(x=>x.mode==="agent"&&x.title!=="⏰ Hasil jadwal"&&!tp.items.some(y=>y.conversation_id===x.id));ST.cid=g?g.id:0}catch(e){}}
+  if(page!=="chat")return;
+  if(ST.cid)open(ST.cid).catch(()=>{ST.cid=0;fresh()});else drawTopics();hist();
   $("#txt").onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))cf.requestSubmit()};
   cf.onsubmit=async e=>{e.preventDefault();const t=$("#txt").value.trim();if(!t&&!pend.length)return;$("#send").disabled=true;
     try{const ups=[];for(let i=0;i<pend.length;i++){$("#send").textContent=`Mengunggah ${i+1}/${pend.length}…`;ups.push(await upload(pend[i].file,cid))}
       $("#send").textContent="Kirim";
       const r=await api("/chat","POST",{text:t,conversation_id:cid,mode:$("#mode").value,...(ups.length?{files:ups.map(f=>f.id)}:{})});
-      if(cid!==r.conversation_id){cid=r.conversation_id;const m0=await api(`/conversations/${cid}/messages`);lastId=m0.items.length?m0.items[m0.items.length-1].id:0}$("#txt").value="";pend=[];drawPend();add("user",t,ups);
+      if(cid!==r.conversation_id){cid=r.conversation_id;ST.cid=cid;loadHist();const m0=await api(`/conversations/${cid}/messages`);lastId=m0.items.length?m0.items[m0.items.length-1].id:0}$("#txt").value="";pend=[];drawPend();add("user",t,ups);
       follow(r.task_id,r.stream,false);
     }catch(x){fail(x)}finally{$("#send").disabled=false;$("#send").textContent="Kirim"}};
   // setiap pesan dikerjakan di latar belakang: kolom chat tidak pernah dikunci, dan beberapa jawaban bisa berjalan bersamaan
@@ -307,7 +408,9 @@ async tasks(){const t=await api("/tasks?limit=500");
     if($("#cx"))$("#cx").onclick=async()=>{try{await api(`/tasks/${d.id}/cancel`,"POST",{});go("tasks")}catch(x){fail(x)}};
     if($("#tdel"))$("#tdel").onclick=async()=>{if(!confirm(`Hapus tugas #${d.id}?`))return;try{await api("/tasks/"+d.id,"DELETE",{});go("tasks")}catch(x){fail(x)}}}catch(x){fail(x)}}})},
 async approvals(){const a=await api("/approvals?limit=500");
-  $("#content").innerHTML='<div class="split"><div class="card" id="pt"></div><div class="detail" id="pd"><span class="ph">Pilih permintaan.</span></div></div>';
+  const wait=a.items.filter(x=>x.status==="pending");
+  $("#content").innerHTML=(wait.length?`<div class="pane setup" id="apnow" style="margin-bottom:16px"><h4>Menunggu kamu · ${wait.length}</h4>${wait.map(apCard).join("")}</div>`:"")+'<div class="split"><div class="card" id="pt"></div><div class="detail" id="pd"><span class="ph">Pilih permintaan.</span></div></div>';
+  if(wait.length)wireAp($("#apnow"),()=>{head();go("approvals")});
   table($("#pt"),a.items,[["id","#"],["role","Divisi"],["tool","Aksi"],["status","Status",r=>st(r.status)],["created","Dibuat"]],{filters:[["status","Status",["pending","approved","rejected","expired","running"]]],
    onRow:r=>{$("#pd").innerHTML=`<h3 style="margin:0">#${r.id} ${esc(r.tool)}</h3>${st(r.status)}\n\n${esc(r.why)}\n\n<pre>${esc(r.preview||r.args)}</pre>\n${esc(r.result||"")}\n`+(r.status==="pending"?`<div class="tools"><button class="btn pri" data-d="approve">Setujui</button><button class="btn" data-d="reject">Tolak</button></div>`:"");
     $("#pd").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{try{const x=await api(`/approvals/${r.id}/decision`,"POST",{decision:b.dataset.d});toast(x.result||"OK")}catch(x){fail(x)}go("approvals")})}})},
@@ -326,10 +429,14 @@ async automations(){const w=await api("/workflows");
   $("#content").innerHTML=`<form id="wf" class="card"><h3>Jadwal baru</h3><p class="hint">Contoh jadwal: <code>daily 07:00</code>, <code>every 2h</code>, <code>mon,thu 09:00</code>.</p>
   <div class="tools"><input id="ws" placeholder="Jadwal" required size="16"><input id="wp" placeholder="Perintah untuk agent" style="flex:1;min-width:240px" required>
   <label class="ck"><input type="checkbox" id="wa"> boleh mengubah file</label><label class="ck"><input type="checkbox" id="wsh"> boleh shell</label><button class="btn pri">Tambah</button></div></form><div class="card" id="wt"></div>`;
-  table($("#wt"),w.items,[["id","#"],["schedule","Jadwal"],["prompt","Perintah",r=>esc((r.prompt||r.kind).slice(0,90))],["model","Model",r=>esc(r.model||"utama")],["next_ts","Berikutnya",r=>fmt(r.next_ts)],
+  const draw=items=>table($("#wt"),items,[["id","#"],["schedule","Jadwal"],["prompt","Perintah",r=>esc((r.prompt||r.kind).slice(0,90))],["model","Model",r=>esc(r.model||"utama")],["next_ts","Berikutnya",r=>r.running_since?`<span class="s-running">⏳ Sedang dikerjakan sejak ${hm(r.running_since)}</span>`:fmt(r.next_ts)],
     ["enabled","Aktif",r=>`<input type="checkbox" data-w="${r.id}" ${r.enabled?"checked":""}>`],["run","",r=>`<div class="tools"><button class="btn sm" data-run="${r.id}">Jalankan</button><button class="btn bad sm" data-del="${r.id}">Hapus</button></div>`]],{filters:[["kind","Jenis",["prompt","company"]]]});
+  // tanda "sedang dikerjakan": tabel digambar ulang hanya bila statusnya berubah
+  const sig=items=>JSON.stringify(items.map(j=>[j.id,j.running_since]));let last=sig(w.items);draw(w.items);
+  clearInterval(timer);timer=setInterval(async()=>{if(page!=="automations"||$("#wt").contains(document.activeElement))return;
+    try{const n=await api("/workflows");if(sig(n.items)!==last){last=sig(n.items);draw(n.items)}}catch(e){}},5000);
   $("#wt").onclick=async e=>{const t=e.target;try{if(t.dataset.w)await api("/workflows/"+t.dataset.w,"PATCH",{enabled:t.checked});
-    if(t.dataset.run){await api(`/workflows/${t.dataset.run}/run`,"POST",{});toast("Dijalankan; hasilnya muncul di Ringkasan.")}
+    if(t.dataset.run){await api(`/workflows/${t.dataset.run}/run`,"POST",{});toast("Dijalankan; hasilnya masuk ke Chat ⏰ Hasil jadwal.")}
     if(t.dataset.del&&confirm(`Hapus jadwal #${t.dataset.del}?`)){await papi("/jobs/delete",{id:+t.dataset.del});go("automations")}}catch(x){fail(x)}};
   $("#wf").onsubmit=async e=>{e.preventDefault();try{const r=await api("/workflows","POST",{schedule:$("#ws").value,prompt:$("#wp").value,allow_actions:$("#wa").checked,allow_shell:$("#wsh").checked});toast(r.info);go("automations")}catch(x){fail(x)}}},
 async agents(){const s=await papi("/status");
@@ -378,7 +485,7 @@ async model(){
 async skills(){const s=await papi("/skills");
   $("#content").innerHTML=`<form id="sf" class="card tools"><input id="sn" placeholder="nama skill baru, mis. tulis-caption" required size="30"><button class="btn pri">Buat skill</button><span class="k">Disimpan di ~/.arve/skills/NAMA/SKILL.md</span></form>
   <div class="split" style="margin-top:16px"><div class="card" id="st"></div><div class="detail" id="sd" style="white-space:normal"><span class="ph">Pilih skill.</span></div></div>`;
-  const open=(name,text,own)=>{$("#sd").innerHTML=`<div class="row"><h3 style="margin:0">${esc(name)}</h3><div class="tools"><button class="btn pri sm" id="ssv">Simpan</button>${own?'<button class="btn bad sm" id="sdl">Hapus</button>':""}</div></div><textarea id="stx" class="code" spellcheck="false" style="margin-top:12px">${esc(text)}</textarea>`;
+  const open=(name,text,own)=>{sheet($("#sd"));$("#sd").innerHTML=`<div class="row"><h3 style="margin:0">${esc(name)}</h3><div class="tools"><button class="btn pri sm" id="ssv">Simpan</button>${own?'<button class="btn bad sm" id="sdl">Hapus</button>':""}</div></div><textarea id="stx" class="code" spellcheck="false" style="margin-top:12px">${esc(text)}</textarea>`;
     $("#ssv").onclick=async()=>{try{await papi("/skill",{name,text:$("#stx").value});toast("Tersimpan");go("skills")}catch(x){fail(x)}};
     if($("#sdl"))$("#sdl").onclick=async()=>{if(!confirm(`Hapus skill ${name}?`))return;try{await papi("/skill/delete",{name});go("skills")}catch(x){fail(x)}}};
   $("#sf").onsubmit=e=>{e.preventDefault();const n=$("#sn").value.trim();open(n,`---\nname: ${n}\ndescription: Kapan skill ini dipakai.\n---\n\nLangkah-langkah:\n1. `,false)};
@@ -386,7 +493,7 @@ async skills(){const s=await papi("/skills");
 async rules(){
   tabs($("#content"),[["rules","AGENTS.md global"],["memory","Memori agent"],["mcp","mcp.json"]],async(k,el)=>{el.innerHTML='<div class="empty">Memuat…</div>';
     try{const f=await papi("/file?which="+k);
-      const H={rules:"Aturan yang selalu dibaca agent di semua proyek.",memory:"Catatan yang diingat agent antar sesi. Boleh dirapikan atau dihapus.",mcp:"Daftar server MCP (JSON). Lebih mudah lewat menu Koneksi; simpan lalu muat ulang MCP."};
+      const H={rules:"Aturan yang selalu dibaca agent di semua proyek.",memory:"Catatan yang diingat agent antar sesi. Boleh dirapikan atau dihapus.",mcp:"Daftar server MCP (JSON). Lebih mudah lewat Setelan → Koneksi; simpan lalu muat ulang MCP."};
       editor(el,{title:{rules:"AGENTS.md",memory:"Memori",mcp:"mcp.json"}[k],hint:H[k],text:f.text,save:t=>papi("/file",{which:k,text:t}),extra:k==="mcp"?'<button class="btn" id="mrl">Muat ulang MCP</button>':""});
       if($("#mrl"))$("#mrl").onclick=async()=>{try{toast((await papi("/mcp/reload",{})).info)}catch(x){fail(x)}}}
     catch(x){el.innerHTML=`<div class="empty s-failed">${esc(x.message)}</div>`}})},
@@ -405,10 +512,10 @@ async integrations(){const [c,t]=await Promise.all([api("/connections"),api("/co
     ["tools","Tool",r=>r.type==="mcp"?`${r.tools}${r.tools_off?` (${r.tools_off} mati)`:""}`:Object.entries(r.reports).map(([x,d])=>`<button class="btn sm" data-s="${esc(r.id)}" data-r="${esc(x)}">${esc(d)}</button>`).join(" ")],
     ["id","Aksi",r=>`<div class="tools">`+(r.type==="mcp"?`<button class="btn sm" data-tl="${esc(r.id)}">Atur tool</button><button class="btn sm" data-on="${esc(r.id)}" data-v="${r.enabled?0:1}">${r.enabled?"Matikan":"Nyalakan"}</button>`:"")+`<button class="btn bad sm" data-rm="${esc(r.id)}">Hapus</button></div>`]],{per:20});
   $("#it").onclick=async e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
-    try{if(d.r){$("#ir").hidden=false;$("#ir").textContent="Memuat…";$("#ir").textContent=JSON.stringify(await api(`/reports/${d.s}/${d.r}`),null,2);return}
+    try{if(d.r){$("#ir").hidden=false;$("#ir").textContent="Memuat…";$("#ir").scrollIntoView({behavior:"smooth"});$("#ir").textContent=JSON.stringify(await api(`/reports/${d.s}/${d.r}`),null,2);return}
       if(d.rm){if(confirm(`Hapus koneksi ${d.rm}? Token-nya ikut dihapus dari server.`)){await api(`/connections/${d.rm}`,"DELETE");go("integrations")}return}
       if(d.on){await api(`/connections/${d.on}`,"PATCH",{enabled:d.v==="1"});go("integrations");return}
-      if(d.tl){const r=await api(`/connections/${d.tl}/tools`);$("#ir").hidden=false;
+      if(d.tl){const r=await api(`/connections/${d.tl}/tools`);$("#ir").hidden=false;$("#ir").scrollIntoView({behavior:"smooth"});
         $("#ir").innerHTML=`<b>Tool ${esc(d.tl)}</b> <span class="k">(baca = tanpa izin; ubah = selalu minta izin)</span><br>`+(r.items.length?r.items.map(x=>`<label style="display:block;margin:4px 0"><input type="checkbox" data-c="${esc(d.tl)}" data-t="${esc(x.name)}" ${x.enabled?"checked":""}> ${esc(x.name)} <span class="k">${x.readonly?"baca":"ubah"} · ${esc(x.description).slice(0,120)}</span></label>`).join(""):'<span class="k">Belum ada tool (koneksi mati atau gagal).</span>');
         $("#ir").onchange=async ev=>{const cb=ev.target;try{await api(`/connections/${cb.dataset.c}/tools`,"PATCH",{tool:cb.dataset.t,enabled:cb.checked})}catch(err){fail(err);cb.checked=!cb.checked}}}}
     catch(err){fail(err)}}},
@@ -418,7 +525,7 @@ async reports(){const [s,b]=await Promise.all([api("/report-sources"),api("/repo
   <li>Isi di .env projek: <code>ARVE_AGENT_REPORT_URL=${esc(url)}</code> dan <code>ARVE_AGENT_REPORT_TOKEN=&lt;token&gt;</code>.</li>
   <li>Projek mengirim <code>POST</code> JSON berisi <code>kind</code>, <code>period</code>, dan <code>data</code> (angka agregat, tanpa data pribadi pelanggan), misalnya tiap malam.</li>
   <li>Uji dengan contoh curl yang muncul setelah token dibuat. Jawaban <code>202</code> berarti diterima dan laporannya muncul di tabel bawah.</li>
-  <li>Minta agent menganalisis, atau buat jadwal mingguan di menu Jadwal, misalnya: "Tiap Senin 08.00 analisis laporan arvepos minggu lalu".</li></ol>
+  <li>Minta agent menganalisis, atau buat jadwal mingguan di Tugas → Jadwal, misalnya: "Tiap Senin 08.00 analisis laporan arvepos minggu lalu".</li></ol>
   <p class="k" style="margin-top:8px">Panduan lengkap dengan contoh Go, PHP/Laravel, Node, Python, tanda tangan HMAC, dan keamanan: <code>docs/REPORT_INGEST.md</code> di repo arve-agent. Terminal: <code>arve laporan</code>.</p></div>
   <div class="card"><h3>Tambah projek</h3><form id="rf" class="tools"><input id="rn" placeholder="nama (mis. arvepos)" size="18"><input id="rt" placeholder="judul (mis. ARVEPoS)" size="22"><button class="btn pri">Buat token</button></form><div id="rk"></div></div>
   <div class="card"><h3>Projek pengirim</h3><div id="rs"></div></div><div class="card"><h3>Laporan diterima</h3><div id="ri"></div></div><div class="detail" id="rd" style="margin-top:16px;position:static" hidden></div>`;
@@ -438,7 +545,7 @@ async reports(){const [s,b]=await Promise.all([api("/report-sources"),api("/repo
   table($("#ri"),b.items,[["source","Projek"],["kind","Jenis"],["period_end","Periode",r=>r.period_start===r.period_end?esc(r.period_end):`${esc(r.period_start)} – ${esc(r.period_end)}`],
     ["received_ts","Diterima",r=>fmt(r.received_ts)],["size","Ukuran",r=>size(r.size)]],
     {filters:[["source","Projek",[...new Set(b.items.map(x=>x.source))]],["kind","Jenis",[...new Set(b.items.map(x=>x.kind))]]],per:20,
-     onRow:async r=>{$("#rd").hidden=false;$("#rd").textContent="Memuat…";try{$("#rd").textContent=JSON.stringify((await api("/report-inbox/"+r.id)).report,null,2)}catch(x){fail(x)}}})},
+     onRow:async r=>{$("#rd").hidden=false;$("#rd").textContent="Memuat…";$("#rd").scrollIntoView({behavior:"smooth"});try{$("#rd").textContent=JSON.stringify((await api("/report-inbox/"+r.id)).report,null,2)}catch(x){fail(x)}}})},
 async usage(){const [s,h]=await Promise.all([api("/usage/summary"),api("/usage/history?days=60")]);
   $("#content").innerHTML=`<div class="grid"><div class="card stat"><div class="k">Hari ini</div><div class="v">${num(s.today_total)}</div><div class="f">batas ${s.limits.daily_tokens?num(s.limits.daily_tokens):"tanpa batas"}</div></div>
   <div class="card stat"><div class="k">Bulan ini</div><div class="v">${num(s.month_total)}</div><div class="f">batas ${s.limits.monthly_tokens?num(s.limits.monthly_tokens):"tanpa batas"}</div></div>
@@ -471,7 +578,7 @@ async settings(){const [s,t,e,p,sec,pu]=await Promise.all([api("/settings"),api(
   <div><label class="k">Password panel (sekali lagi)</label><input type="password" id="pkp" autocomplete="current-password" style="width:100%;margin-top:4px"></div>
   ${sec.two_factor?'<div><label class="k">Kode autentikator</label><input id="pkc" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="width:100%;margin-top:4px"></div>':""}</div><br>
   <button class="btn pri">${pu.enabled?"Ganti":"Pasang"}</button> ${pu.enabled?'<button type="button" class="btn" id="pkt">Kirim notifikasi uji</button> <button type="button" class="btn bad" id="pkx">Matikan</button>':""}</form>
-  <div class="card"><h3>Model & routing</h3><p class="hint">${esc(s.provider)} / ${esc(s.model)} · mode izin ${esc(s.approval_mode)}. Ganti di menu Model.</p><div class="k">${Object.entries(s.routing.workloads).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join(" · ")}</div></div>
+  <div class="card"><h3>Model & routing</h3><p class="hint">${esc(s.provider)} / ${esc(s.model)} · mode izin ${esc(s.approval_mode)}. Ganti di Setelan → Model dan pemakaian.</p><div class="k">${Object.entries(s.routing.workloads).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join(" · ")}</div></div>
   <form id="sf" class="card"><h3>Setelan langsung berlaku</h3><p class="hint">Tidak perlu restart.</p><div class="grid">${Object.entries(s.editable).map(([k,v])=>`<div><label class="k">${esc(k)}</label><input name="${esc(k)}" value="${esc(v)}" style="width:100%;margin-top:4px"></div>`).join("")}</div><br><button class="btn pri">Simpan</button></form>
   <div class="card"><h3>File .env</h3><p class="hint">${esc(e.file)} · nilai rahasia disamarkan dan tidak pernah dikirim ke browser. Perubahan berlaku setelah Restart. Setelan keamanan dan alamat server hanya lewat SSH (<code>arve config</code>).</p><div id="ev"></div></div>
   <div class="card"><h3>Perangkat yang login</h3><p class="hint">Token API aplikasi Android dan klien lain. Semua token juga dicabut otomatis saat password panel diganti.</p><button class="btn bad sm" id="tka">Cabut semua</button><div id="tk"></div></div>`;
@@ -491,14 +598,16 @@ async settings(){const [s,t,e,p,sec,pu]=await Promise.all([api("/settings"),api(
   $("#tka").onclick=async()=>{if(!confirm("Keluarkan semua perangkat dan browser lain? Browser ini tetap masuk."))return;try{const r=await api("/auth/tokens","DELETE");toast(r.revoked+" perangkat dikeluarkan");go("settings")}catch(x){fail(x)}};
   $("#tk").onclick=async ev=>{if(ev.target.dataset.t){try{await api("/auth/tokens/"+ev.target.dataset.t,"DELETE")}catch(x){fail(x)}go("settings")}}}};
 function chip(){$("#mchip").innerHTML=ST.model?`<span class="dot ${ST.emer?"bad":""}"></span>${esc(ST.model)}`:""}
-async function emer(){try{const e=await api("/emergency");ST.emer=e.active;$("#emer").hidden=!e.active;$("#emer").textContent=e.active?`EMERGENCY STOP AKTIF${e.state.reason?": "+e.state.reason:""}`:"";
-  $("#stopbtn").textContent=e.active?"Lanjutkan agent":"Emergency stop";$("#stopbtn").className="btn "+(e.active?"pri":"bad");$("#stopbtn").dataset.on=e.active?"1":"";chip()}catch(x){}}
-async function head(){try{const s=await api("/dashboard/summary");ST.model=s.model;ST.version=s.version;ST.approvals=s.approvals_pending;chip();nav()}catch(x){}}
-$("#stopbtn").onclick=async()=>{const on=!$("#stopbtn").dataset.on;let reason="";if(on){reason=prompt("Alasan emergency stop (boleh kosong):");if(reason===null)return}
-  try{await api("/emergency","POST",{active:on,reason})}catch(x){fail(x)}emer()};
-$("#out").onclick=async()=>{await fetch("/api/logout",{method:"POST",headers:{"X-Arve":"1"}});showLogin()};
-$("#menu").onclick=()=>$("#nav").classList.toggle("open");
-function showLogin(){$("#app").hidden=true;$("#login").hidden=false;clearInterval(timer)}
+function stopText(){const b=$("#stopbtn");if(!b)return;b.textContent=ST.emer?"Lanjutkan agent":"Hentikan semua (darurat)";b.className="btn "+(ST.emer?"pri":"bad")}
+async function emer(){try{const e=await api("/emergency");ST.emer=e.active;$("#emer").hidden=!e.active;
+  $("#emer").innerHTML=e.active?`<span>EMERGENCY STOP AKTIF${e.state.reason?": "+esc(e.state.reason):""}</span><button class="btn sm" id="resume">Lanjutkan agent</button>`:"";
+  if($("#resume"))$("#resume").onclick=toggleStop;stopText();chip()}catch(x){}}
+async function toggleStop(){const on=!ST.emer;let reason="";if(on){reason=prompt("Alasan emergency stop (boleh kosong):");if(reason===null)return}
+  try{await api("/emergency","POST",{active:on,reason})}catch(x){fail(x)}emer()}
+async function head(){try{const [s,a,t]=await Promise.all([api("/dashboard/summary"),api("/approvals?status=pending"),api("/tasks?status=review&owner=background&limit=50")]);
+  ST.model=s.model;ST.version=s.version;ST.waiting=a.items.length+t.items.length;ST.today=(s.usage||{}).today_total;ST.limit=((s.usage||{}).limits||{}).daily_tokens;chip();nav();loadHist()}catch(x){}}
+$("#menu").onclick=()=>drawer(true);
+function showLogin(){ST={};$("#app").hidden=true;$("#login").hidden=false;clearInterval(timer)}
 $("#lg1").innerHTML=LOGO(38);
 $("#lf").onsubmit=async e=>{e.preventDefault();const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json","X-Arve":"1"},body:JSON.stringify({password:$("#pw").value,code:$("#otp").value})});
   if(r.ok){$("#pw").value=$("#otp").value="";$("#otpbox").hidden=true;$("#lerr").textContent="";start();return}
@@ -507,7 +616,7 @@ $("#lf").onsubmit=async e=>{e.preventDefault();const r=await fetch("/api/login",
   $("#lerr").textContent=first?"":j.error||"Gagal masuk"};
 let started=false;
 async function start(){try{await api("/me")}catch(e){return}$("#login").hidden=true;$("#app").hidden=false;
-  if(!started){started=true;setInterval(emer,20000);setInterval(head,30000)}emer();head();go(location.hash.slice(1)||"overview")}
+  if(!started){started=true;setInterval(emer,20000);setInterval(head,30000)}emer();head();go(location.hash.slice(1)||"chat")}
 start();
 </script></body></html>"""
 

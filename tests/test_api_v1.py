@@ -258,7 +258,7 @@ class TestApiV1(unittest.TestCase):
             html = x.read().decode()
             self.assertIn("default-src 'self'", x.headers["Content-Security-Policy"])
         for p in ("overview", "chat", "tasks", "agents", "automations", "approvals", "usage", "integrations",
-                  "audit", "settings", "Emergency stop", "/api/v1"):
+                  "audit", "settings", "Hentikan semua (darurat)", "/api/v1"):
             self.assertIn(p, html)
 
     def test_chat_sse(self):

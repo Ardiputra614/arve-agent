@@ -44,7 +44,7 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | DELETE | `/approvals/{id}` · `/approvals` | hapus satu / semua riwayat persetujuan (yang menunggu tidak ikut) |
 | GET | `/agents` | divisi perusahaan (mode perusahaan) |
 | GET/PATCH | `/agents/{id}` | GET memuat `text` dan `tool_groups` (`id`, `label`, `description`, `enabled`, `locked`). PATCH `{"text"}` isi file peran (teks yang diawali `---` mengganti seluruh file) dan/atau `{"tools": ["read", "web"]}` kelompok alat; kelompok tak dikenal, daftar kosong, atau kelompok terkunci (CEO: write/shell/claude) → 400 |
-| GET/POST | `/workflows` | tugas terjadwal; POST `{"schedule", "prompt", "allow_actions", "allow_shell"}` |
+| GET/POST | `/workflows` | tugas terjadwal; POST `{"schedule", "prompt", "allow_actions", "allow_shell"}`. Tiap item punya `running_since` (waktu mulai bila sedang dikerjakan, selain itu `null`) |
 | GET/PATCH | `/workflows/{id}` | PATCH `{"enabled", "model"}` (model: nama atau `hemat`/`kuat`/`utama`) |
 | POST | `/workflows/{id}/run` | jalankan sekarang |
 | GET | `/skills` | skill terpasang: `{name, description, source, updatable}` |
