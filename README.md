@@ -411,7 +411,7 @@ Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Seja
 | Menu | Isi |
 |---|---|
 | **Chat** | chat dengan agent atau **CEO**, topik, lampirkan gambar/dokumen (tombol 📎, tarik, atau tempel), tombol izin di setiap aksi (Izinkan, Tolak, Selalu izinkan). Di layar lebar ada panel Tugas di sampingnya |
-| **Tugas** | **Sekarang** (menunggu kamu: izin dan pertanyaan yang bisa dijawab langsung; sedang dikerjakan; terjadwal; selesai), **Semua tugas** (tambah, ubah status, batalkan, hapus), **Persetujuan** (beserta riwayatnya), **Jadwal** (buat, jalankan, matikan, hapus) |
+| **Tugas** | **Sekarang** (menunggu kamu: izin dan pertanyaan yang bisa dijawab langsung; sedang dikerjakan, termasuk jadwal yang lagi berjalan; terjadwal; selesai), **Semua tugas** (tambah, ubah status, batalkan, hapus), **Persetujuan** (beserta riwayatnya), **Jadwal** (buat, jalankan, matikan, hapus) |
 | **Setelan** | **Koneksi** (GitHub, Buffer, server MCP, laporan bisnis) · **Model dan pemakaian** · **Izin** (jangan pernah / tanya dulu / tidak usah tanya, mode bebas, batas keras) · **Skill dan memori** (skill, `AGENTS.md`, memori, `mcp.json`) · **File** (dokumen, lampiran, laporan masuk) · **Keamanan dan sistem** (ringkasan dan tombol **Update sekarang**, izin file 10 menit, Firebase, `.env`, perangkat login, **Restart**, log, audit, **Keluar**) · **Lanjutan** (mode perusahaan: divisi, profil, siklus) |
 
 Di bawah menu ada **Riwayat** percakapan (bisa dicari, tombol **+ Baru**) dan jumlah token hari ini. Tombol darurat **Hentikan semua** ada di Setelan; selama aktif, pita merah dengan tombol **Lanjutkan agent** tampil di semua halaman. Angka dan kartu di panel Tugas diambil dari data server, tanpa panggilan AI.

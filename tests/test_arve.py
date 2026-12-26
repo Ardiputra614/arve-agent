@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 import urllib.error
@@ -1518,6 +1519,26 @@ class TestPanel(unittest.TestCase):
         finally:
             self.op = op_saved
         self.assertEqual(codes[-1], 429)
+
+
+class TestJobRunning(unittest.TestCase):
+    def test_running_since_only_while_job_runs(self):
+        """Panel menandai jadwal "sedang dikerjakan" hanya selama tugasnya berjalan, juga bila gagal."""
+        job = {"id": 7, "schedule": "daily 07:00", "prompt": "x", "next": time.time(), "enabled": True}
+        seen = []
+
+        def turn(*a, **k):
+            seen.append(A._v1_job(job)["running_since"])
+            raise RuntimeError("gagal")
+
+        class LLM:
+            def clone(self, model):
+                return types.SimpleNamespace()
+
+        with mock.patch.object(A, "turn", turn), mock.patch.object(A, "auto_post"), mock.patch.object(A, "push_notify"):
+            A.run_job(LLM(), job, lambda *a: None)
+        self.assertTrue(seen[0])
+        self.assertIsNone(A._v1_job(job)["running_since"])
 
 
 class TestPanelJS(unittest.TestCase):

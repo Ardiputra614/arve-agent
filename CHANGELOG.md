@@ -8,6 +8,7 @@
 - Tombol darurat pindah ke Setelan; Keluar pindah ke Setelan → Keamanan dan sistem.
 - Perbaikan di HP: Persetujuan yang menunggu tampil di atas dengan tombol **Izinkan**/**Tolak**; mengetuk baris (Persetujuan, Semua tugas, Skill, Perusahaan) membuka detail sebagai lembar di bawah layar, dan tabel tidak lagi melebar melewati layar.
 - Menu samping di HP bisa ditutup dengan **✕** atau ketuk di luarnya, tanpa pindah halaman.
+- Jadwal yang sedang berjalan ditandai **Sedang dikerjakan** di Tugas → Sekarang (juga panel samping Chat) dan Tugas → Jadwal.
 
 **Shell: pipa dan proses latar**
 - `run_shell` menerima `|` dan `&&`. Tiap bagian diperiksa dengan daftar program, path, dan aturan izin yang sama seperti perintah tunggal.

@@ -261,6 +261,7 @@ function editor(el,{title,hint="",text,save,extra=""}){
 const att=f=>`<a class="att" href="${esc(f.url||("/api/v1/files/"+f.id+"/content"))}" download title="Unduh ${esc(f.name)}">📎 <span>${esc(f.name)}</span><small>${size(f.size)}</small></a>`;
 const b64=file=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(String(r.result).split(",")[1]||"");r.onerror=()=>no(new Error("file tidak bisa dibaca"));r.readAsDataURL(file)});
 async function upload(file,cid){return api("/files","POST",{name:file.name||"tempel.png",mime:file.type||"",data:await b64(file),...(cid?{conversation_id:cid}:{})})}
+const hm=ts=>new Date(ts*1000).toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"});
 const clip=(t,n)=>{t=String(t||"");return t.length>n?t.slice(0,n)+"…":t};
 const apCard=x=>`<div class="tc"><b>Butuh izinmu</b><div class="t">${esc(clip(x.preview||x.why||x.tool,400))}</div><div class="tools"><button class="btn bad" data-ap="${x.id}" data-d="reject">Tolak</button><button class="btn pri" data-ap="${x.id}" data-d="approve">Izinkan</button></div></div>`;
 const wireAp=(el,done)=>el.querySelectorAll("[data-ap]").forEach(b=>b.onclick=async()=>{b.disabled=true;try{const x=await api(`/approvals/${b.dataset.ap}/decision`,"POST",{decision:b.dataset.d});toast(x.result||"OK")}catch(x){fail(x)}done()});
@@ -269,15 +270,16 @@ async function drawPane(el,full){if(!el)return;
   const [a,t,w]=await Promise.all([api("/approvals?status=pending"),api("/tasks?owner=background&limit=60"),api("/workflows")]);
   const open=t.items.filter(x=>!FINAL.includes(x.status)).slice(0,12);
   const cards=(await Promise.all(open.map(x=>api(`/background/${x.id}?after=999999999999`).catch(()=>null)))).filter(Boolean);
-  const ask=cards.filter(c=>c.state==="waiting"),work=cards.filter(c=>c.state==="running"||c.state==="queued"),jobs=w.items.filter(j=>j.enabled),done=full?t.items.filter(x=>FINAL.includes(x.status)).slice(0,8):[];
+  const ask=cards.filter(c=>c.state==="waiting"),work=cards.filter(c=>c.state==="running"||c.state==="queued"),running=w.items.filter(j=>j.running_since),jobs=w.items.filter(j=>j.enabled&&!j.running_since),done=full?t.items.filter(x=>FINAL.includes(x.status)).slice(0,8):[];
   ST.waiting=a.items.length+ask.length;nav();
-  const key=JSON.stringify([a.items.map(x=>x.id),cards.map(c=>[c.id,c.state,c.steps_done,c.steps_total,c.current,c.question]),jobs,done.map(x=>x.id)]);
+  const key=JSON.stringify([a.items.map(x=>x.id),cards.map(c=>[c.id,c.state,c.steps_done,c.steps_total,c.current,c.question]),running,jobs,done.map(x=>x.id)]);
   if(el.dataset.key===key||(el.contains(document.activeElement)&&document.activeElement.tagName==="INPUT"))return;el.dataset.key=key;
   const h=(t,n)=>n?`<h4>${t} · ${n}</h4>`:"";
   el.innerHTML=h("Menunggu kamu",a.items.length+ask.length)+
     a.items.map(apCard).join("")+
     ask.map(c=>`<div class="tc"><b class="t">${esc((c.question||{}).text||"Menunggu jawabanmu")}</b><span class="k">Dari tugas: ${esc(c.title)}</span>${((c.question||{}).options||[]).length?`<div class="tools">${c.question.options.map(o=>`<button class="btn" data-ans="${c.id}" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>`:""}<form class="tools" data-f="${c.id}"><input placeholder="Jawab…" aria-label="Jawaban"><button class="btn">Kirim</button></form></div>`).join("")+
-    h("Sedang dikerjakan",work.length)+
+    h("Sedang dikerjakan",work.length+running.length)+
+    running.map(j=>`<button type="button" class="tc go" data-job><b>${esc(clip(j.prompt||j.kind,80))}</b><span class="k s-running">⏳ Jadwal ${esc(j.schedule)} · sejak ${hm(j.running_since)}</span></button>`).join("")+
     work.map(c=>`<button type="button" class="tc go" data-conv="${c.conversation_id||0}"><b>${esc(c.title)}</b>${c.steps_total?`<div class="prog"><div style="width:${100*c.steps_done/c.steps_total}%"></div></div>`:""}<span class="k">${c.state==="queued"?"Antre":"Dikerjakan"}${c.steps_total?` · ${c.steps_done} dari ${c.steps_total} langkah`:""}${c.current?" · "+esc(clip(c.current,60)):""}</span></button>`).join("")+
     h("Terjadwal",jobs.length)+
     jobs.map(j=>`<button type="button" class="tc go" data-job><b>${esc(clip(j.prompt||j.kind,80))}</b><span class="k">${esc(j.schedule)}</span></button>`).join("")+
@@ -427,10 +429,14 @@ async automations(){const w=await api("/workflows");
   $("#content").innerHTML=`<form id="wf" class="card"><h3>Jadwal baru</h3><p class="hint">Contoh jadwal: <code>daily 07:00</code>, <code>every 2h</code>, <code>mon,thu 09:00</code>.</p>
   <div class="tools"><input id="ws" placeholder="Jadwal" required size="16"><input id="wp" placeholder="Perintah untuk agent" style="flex:1;min-width:240px" required>
   <label class="ck"><input type="checkbox" id="wa"> boleh mengubah file</label><label class="ck"><input type="checkbox" id="wsh"> boleh shell</label><button class="btn pri">Tambah</button></div></form><div class="card" id="wt"></div>`;
-  table($("#wt"),w.items,[["id","#"],["schedule","Jadwal"],["prompt","Perintah",r=>esc((r.prompt||r.kind).slice(0,90))],["model","Model",r=>esc(r.model||"utama")],["next_ts","Berikutnya",r=>fmt(r.next_ts)],
+  const draw=items=>table($("#wt"),items,[["id","#"],["schedule","Jadwal"],["prompt","Perintah",r=>esc((r.prompt||r.kind).slice(0,90))],["model","Model",r=>esc(r.model||"utama")],["next_ts","Berikutnya",r=>r.running_since?`<span class="s-running">⏳ Sedang dikerjakan sejak ${hm(r.running_since)}</span>`:fmt(r.next_ts)],
     ["enabled","Aktif",r=>`<input type="checkbox" data-w="${r.id}" ${r.enabled?"checked":""}>`],["run","",r=>`<div class="tools"><button class="btn sm" data-run="${r.id}">Jalankan</button><button class="btn bad sm" data-del="${r.id}">Hapus</button></div>`]],{filters:[["kind","Jenis",["prompt","company"]]]});
+  // tanda "sedang dikerjakan": tabel digambar ulang hanya bila statusnya berubah
+  const sig=items=>JSON.stringify(items.map(j=>[j.id,j.running_since]));let last=sig(w.items);draw(w.items);
+  clearInterval(timer);timer=setInterval(async()=>{if(page!=="automations"||$("#wt").contains(document.activeElement))return;
+    try{const n=await api("/workflows");if(sig(n.items)!==last){last=sig(n.items);draw(n.items)}}catch(e){}},5000);
   $("#wt").onclick=async e=>{const t=e.target;try{if(t.dataset.w)await api("/workflows/"+t.dataset.w,"PATCH",{enabled:t.checked});
-    if(t.dataset.run){await api(`/workflows/${t.dataset.run}/run`,"POST",{});toast("Dijalankan; hasilnya muncul di Ringkasan.")}
+    if(t.dataset.run){await api(`/workflows/${t.dataset.run}/run`,"POST",{});toast("Dijalankan; hasilnya masuk ke Chat ⏰ Hasil jadwal.")}
     if(t.dataset.del&&confirm(`Hapus jadwal #${t.dataset.del}?`)){await papi("/jobs/delete",{id:+t.dataset.del});go("automations")}}catch(x){fail(x)}};
   $("#wf").onsubmit=async e=>{e.preventDefault();try{const r=await api("/workflows","POST",{schedule:$("#ws").value,prompt:$("#wp").value,allow_actions:$("#wa").checked,allow_shell:$("#wsh").checked});toast(r.info);go("automations")}catch(x){fail(x)}}},
 async agents(){const s=await papi("/status");
