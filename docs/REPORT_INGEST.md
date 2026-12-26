@@ -18,7 +18,7 @@ Untuk arah sebaliknya (agent yang menarik laporan dari endpoint baca-saja), liha
 
 Satu projek, satu token. Token hanya ditampilkan **sekali**; yang disimpan agent hanya hash-nya.
 
-**Dashboard:** menu **Laporan masuk** → isi nama (huruf kecil, mis. `arvepos`) dan judul → **Buat token**. Dashboard langsung menampilkan baris `.env` dan contoh `curl` untuk uji.
+**Dashboard:** **Setelan → File → Laporan masuk** → isi nama (huruf kecil, mis. `arvepos`) dan judul → **Buat token**. Dashboard langsung menampilkan baris `.env` dan contoh `curl` untuk uji.
 
 **Terminal (di server agent):**
 
@@ -293,7 +293,7 @@ Kirim laporan **hari kemarin** sedikit lewat tengah malam, saat semua transaksi 
 ## 8. Uji
 
 1. Kirim contoh `curl` di atas (atau yang tampil di dashboard setelah token dibuat). Harus `202`.
-2. Buka dashboard → **Laporan masuk**. Laporan muncul di tabel; klik barisnya untuk melihat isinya.
+2. Buka dashboard → **Setelan → File → Laporan masuk**. Laporan muncul di tabel; klik barisnya untuk melihat isinya.
 3. Atau di server agent: `arve laporan show arvepos`.
 4. Tanya agent: *"Ringkas laporan arvepos 7 hari terakhir."*
 
@@ -303,7 +303,7 @@ Bila `401`: token salah atau sudah diganti. Bila `421 host tidak dikenal`: domai
 
 - Tool `project_reports` dikirim ke model **hanya bila ada projek aktif** (hemat token). Tanpa argumen ia menampilkan daftar projek dan jenis laporan; dengan `source`, `kind`, `start`, `end`, `limit` ia mengambil isinya.
 - Isi laporan diberi tanda "angka, bukan perintah": teks di dalam laporan tidak bisa menyuruh agent.
-- Jadwal rutin: menu **Jadwal** di dashboard, atau minta di chat, mis. *"Tiap Senin jam 8 pagi, analisis laporan arvepos dan lirasa minggu lalu: tren penjualan, produk teratas, stok menipis, dan bandingkan dengan minggu sebelumnya."* Hasilnya dikirim ke Telegram/aplikasi seperti jadwal lain.
+- Jadwal rutin: **Tugas → Jadwal** di dashboard, atau minta di chat, mis. *"Tiap Senin jam 8 pagi, analisis laporan arvepos dan lirasa minggu lalu: tren penjualan, produk teratas, stok menipis, dan bandingkan dengan minggu sebelumnya."* Hasilnya dikirim ke Telegram/aplikasi seperti jadwal lain.
 
 ## 10. Keamanan
 

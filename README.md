@@ -259,7 +259,7 @@ cd ~/arve-workspace && arve                  # chat
 arve "jelaskan struktur proyek ini"         # sekali jalan
 ```
 
-**Ganti model:** di terminal dan Telegram, `/models` menampilkan daftar, `/models claude` mencari, `/models 3` memilih nomor, `/models openrouter` pindah provider. Dari dashboard: menu **Model**.
+**Ganti model:** di terminal dan Telegram, `/models` menampilkan daftar, `/models claude` mencari, `/models 3` memilih nomor, `/models openrouter` pindah provider. Dari dashboard: **Setelan → Model dan pemakaian**.
 
 ### Pakai kuota ChatGPT (Sign in with ChatGPT)
 
@@ -288,7 +288,7 @@ Seperti *combo* di 9Router: satu nama untuk beberapa model, boleh lintas penyedi
 /combo hapus kerja
 ```
 
-- Berlaku di chat aplikasi, dashboard, Telegram, dan terminal. Di dashboard → Model, combo juga muncul sebagai provider `combo`.
+- Berlaku di chat aplikasi, dashboard, Telegram, dan terminal. Di dashboard → Setelan → Model dan pemakaian, combo juga muncul sebagai provider `combo`.
 - Ditulis `penyedia:model`. Tanpa model, dipakai model bawaan penyedia itu. `custom` adalah URL sendiri (`ARVE_BASE_URL`, mis. 9Router).
 - Tiap penyedia memakai key-nya sendiri di `.env`. Permintaan hanya dikirim ke penyedia yang tertulis di combo yang sedang dipakai.
 - Yang baru gagal dicoba paling akhir selama 2 menit, supaya tidak menunggu di tiap pesan.
@@ -344,7 +344,7 @@ Contoh: *"buat 3 poster promo Lirasa ukuran IG feed, caption, lalu tunggu perset
 ## 7. Mode perusahaan
 
 > Mode ini **mati secara default**. Aktifkan dengan `ARVE_COMPANY=1` di `~/.arve/.env`, lalu restart.
-> Bisa juga lewat pemasang, atau dashboard → Setelan → tombol "Nyalakan mode perusahaan".
+> Bisa juga lewat pemasang, atau dashboard → Setelan → Keamanan dan sistem → Sistem → tombol "Nyalakan mode perusahaan".
 > Kalau mati, perintah dan tab perusahaan disembunyikan dan tidak memakai token sama sekali.
 
 Ada satu **CEO** dan beberapa divisi (**Riset, Coding, Marketing, Sosmed & Iklan**). Setiap divisi adalah subagent dengan model, skill, tool, dan folder kerjanya sendiri.
@@ -383,7 +383,7 @@ Saat siklus otomatis berjalan, aksi yang aman langsung dikerjakan: menulis file 
 Aksi berisiko (memposting, mengirim, deploy, `git push`, atau perintah yang tidak dikenal) masuk **antrean persetujuan**. Kamu akan menerima tombol ✅/❌ di Telegram.
 Kalau disetujui, aksi dijalankan **persis** seperti yang kamu lihat.
 
-- **Tool per divisi:** paling mudah lewat **Dashboard → Perusahaan → Divisi** (atau menu AI Agents di aplikasi): pilih divisi, centang alatnya, lalu **Simpan alat**. Di balik layar ini mengubah baris `tools:` di file divisi, berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`, `image`. Lewat chat: `/role <nama> tools read,web,memory`.
+- **Tool per divisi:** paling mudah lewat **Dashboard → Setelan → Lanjutan → Divisi** (atau menu AI Agents di aplikasi): pilih divisi, centang alatnya, lalu **Simpan alat**. Di balik layar ini mengubah baris `tools:` di file divisi, berisi kelompok `read`, `write`, `shell`, `web`, `memory`, `mcp`, `claude`, `image`. Lewat chat: `/role <nama> tools read,web,memory`.
   - CEO **tidak bisa** menulis file, menjalankan shell, atau memakai Claude Code, dan centangnya terkunci. Tugasnya membaca, riset, dan mendelegasikan.
   - CEO dan Coding secara default bisa memakai **koneksi** (kelompok `mcp`: GitHub, server MCP lain). Aksi koneksi yang mengubah sesuatu tetap minta persetujuanmu. Divisi tanpa `mcp` diberi tahu bahwa ia tidak bisa memakai koneksi. Cabut dengan `/role ceo tools read,web,memory`.
 - **Workspace per divisi:** setiap divisi bekerja di folder sendiri, `workspace/divisi/<nama>`.
@@ -406,29 +406,15 @@ Detail lengkap ada di [SECURITY.md](SECURITY.md).
 
 ## 7b. Admin panel
 
-Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Sejak 2.3.0 hanya ada satu panel, yaitu dashboard di `/dashboard`. Alamat `/` otomatis diarahkan ke sana. Menunya dikelompokkan di sidebar:
+Panel web untuk mengurus semuanya dari browser, dan nyaman dipakai dari HP. Sejak 2.3.0 hanya ada satu panel, yaitu dashboard di `/dashboard`. Alamat `/` otomatis diarahkan ke sana. Menunya tiga:
 
-| Kelompok | Menu | Isi |
-|---|---|---|
-| Utama | Ringkasan | kesehatan sistem, tugas, persetujuan, token, server, aktivitas terbaru, tombol **Update sekarang** bila ada versi baru |
-| | Chat | chat dengan agent atau **CEO**, lampirkan gambar/dokumen (tombol 📎, tarik, atau tempel), tombol izin di setiap aksi (Izinkan, Tolak, Selalu izinkan) |
-| | Dokumen | file tersimpan dan semua lampiran chat: unggah, unduh, simpan permanen, hapus |
-| | Tugas | papan tugas: tambah, ubah status + catatan, batalkan, hapus |
-| | Persetujuan | setujui/tolak aksi berisiko, beserta riwayatnya |
-| | Aturan izin | jangan pernah / tanya dulu / tidak usah tanya per jenis tindakan, daftar batas keras |
-| Otomasi | Jadwal | buat (dengan izin file/shell), jalankan sekarang, matikan, hapus tugas terjadwal |
-| | Perusahaan | divisi (tambah/ubah/hapus), profil perusahaan, jalankan siklus, jadwal siklus, `settings.json` (izin otomatis) |
-| Agent | Model | cari & ganti model / provider |
-| | Skill | lihat, edit, buat, hapus skill |
-| | Aturan & Memori | edit `AGENTS.md` global, memori, `mcp.json` (+ muat ulang MCP) |
-| | Koneksi | GitHub, Buffer, server MCP lain, dan laporan bisnis |
-| | Laporan masuk | projek yang mengirim ringkasan ke agent, dan cara memasangnya |
-| Sistem | Pemakaian | token per hari dan per model |
-| | Log | aktivitas, log perusahaan, log tiap jadwal, pemakaian token |
-| | Audit | catatan semua aksi yang mengubah sesuatu |
-| | Setelan | izin file 10 menit, mode perusahaan, **Restart**, setelan langsung berlaku, `.env` (nilai rahasia disamarkan), perangkat yang login |
+| Menu | Isi |
+|---|---|
+| **Chat** | chat dengan agent atau **CEO**, topik, lampirkan gambar/dokumen (tombol 📎, tarik, atau tempel), tombol izin di setiap aksi (Izinkan, Tolak, Selalu izinkan). Di layar lebar ada panel Tugas di sampingnya |
+| **Tugas** | **Sekarang** (menunggu kamu: izin dan pertanyaan yang bisa dijawab langsung; sedang dikerjakan; terjadwal; selesai), **Semua tugas** (tambah, ubah status, batalkan, hapus), **Persetujuan** (beserta riwayatnya), **Jadwal** (buat, jalankan, matikan, hapus) |
+| **Setelan** | **Koneksi** (GitHub, Buffer, server MCP, laporan bisnis) · **Model dan pemakaian** · **Izin** (jangan pernah / tanya dulu / tidak usah tanya, mode bebas, batas keras) · **Skill dan memori** (skill, `AGENTS.md`, memori, `mcp.json`) · **File** (dokumen, lampiran, laporan masuk) · **Keamanan dan sistem** (ringkasan dan tombol **Update sekarang**, izin file 10 menit, Firebase, `.env`, perangkat login, **Restart**, log, audit, **Keluar**) · **Lanjutan** (mode perusahaan: divisi, profil, siklus) |
 
-Tombol **Emergency stop** selalu ada di bagian atas.
+Di bawah menu ada **Riwayat** percakapan (bisa dicari, tombol **+ Baru**) dan jumlah token hari ini. Tombol darurat **Hentikan semua** ada di Setelan; selama aktif, pita merah dengan tombol **Lanjutkan agent** tampil di semua halaman. Angka dan kartu di panel Tugas diambil dari data server, tanpa panggilan AI.
 
 **Menyalakan:** jalankan `arve panel-password` (minimal 16 karakter, boleh kalimat). Pemasang juga menanyakannya. Yang disimpan di `.env` hanya hash-nya. Panel ikut berjalan di dalam service yang sama, dan hanya memakai beberapa MB RAM.
 Tanpa Telegram juga bisa: `arve --panel` menjalankan panel + penjadwal.
@@ -474,7 +460,7 @@ Setelah aktif, semua perangkat harus login lagi. Di aplikasi yang belum punya ko
 Keamanan bawaan panel:
 - Login password (disimpan sebagai hash) + kode autentikator opsional, dengan cookie sesi HttpOnly (berlaku 12 jam).
 - Dikunci 15 menit setelah 8 kali salah password, dihitung per pengunjung.
-- Ganti password atau kode autentikator = semua perangkat keluar. Tombol **Cabut semua** ada di Setelan.
+- Ganti password atau kode autentikator = semua perangkat keluar. Tombol **Cabut semua** ada di Setelan → Keamanan dan sistem → Sistem.
 - Setelan keamanan (persetujuan, sandbox, folder, password, Telegram, alamat server) hanya bisa diubah lewat SSH: `arve config`, `arve access`, `arve panel-password`. Mode izin dari web hanya bisa diperketat.
 - Proteksi CSRF dan nilai rahasia `.env` tidak pernah ditampilkan.
 - Nama file dan variabel divalidasi.
@@ -552,7 +538,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 ```
 - Integrasi langsung tersambung tanpa restart.
 - Di Telegram, pesan berisi key **otomatis dihapus** dari chat.
-- Bisa juga lewat dashboard → **Koneksi** → Tambah koneksi → **Buffer**: cukup tempel API key. Alamatnya otomatis https://mcp.buffer.com/mcp; alamat Buffer lama seperti `api.buffer.com` juga diarahkan ke sana.
+- Bisa juga lewat dashboard → **Setelan → Koneksi** → Tambah koneksi → **Buffer**: cukup tempel API key. Alamatnya otomatis https://mcp.buffer.com/mcp; alamat Buffer lama seperti `api.buffer.com` juga diarahkan ke sana.
 - Key yang ditolak Buffer (HTTP 401/403) tidak disimpan. HTTP 404 berarti alamat server MCP salah.
 - Kalau key diisi lewat `arve config` atau editor `.env` di dashboard (`BUFFER_API_KEY=…`), jalankan `arve restart` agar terpakai. Key yang salah tampil sebagai `HTTP 401 (API key salah atau kedaluwarsa)` di status integrasi (`/mcp`).
 - Integrasi yang diaktifkan di satu chat hanya aktif di chat itu, jadi tidak menambah token di chat lain.
@@ -573,7 +559,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 **Laporan masuk dari projek** (ARVEPoS, Lirasa, toko, aplikasi apa pun):
 - Projek **mengirim** ringkasan angka (penjualan, pesanan, stok) ke `POST /api/v1/reports/ingest`. Agent tidak masuk ke projek, dan projek tidak bisa membaca apa pun dari agent.
-- Satu token per projek, bisa diganti atau dicabut: dashboard → **Laporan masuk**, atau `arve laporan add arvepos "ARVEPoS"`.
+- Satu token per projek, bisa diganti atau dicabut: dashboard → **Setelan → File → Laporan masuk**, atau `arve laporan add arvepos "ARVEPoS"`.
 - Di `.env` projek: `ARVE_AGENT_REPORT_URL` dan `ARVE_AGENT_REPORT_TOKEN`. Projek di VPS yang sama boleh lewat `http://127.0.0.1:8090`; server luar lewat HTTPS.
 - Agent membaca laporan dengan tool `project_reports` (hanya dikirim ke model bila ada projek aktif). Cocok untuk jadwal mingguan: *"Tiap Senin jam 8, analisis laporan arvepos minggu lalu."*
 - Panduan lengkap (format, tanda tangan HMAC, contoh Go, PHP/Laravel, Node, Python, curl, jadwal, uji, keamanan): [docs/REPORT_INGEST.md](docs/REPORT_INGEST.md).
