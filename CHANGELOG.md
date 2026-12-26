@@ -10,6 +10,9 @@
 - Menu samping di HP bisa ditutup dengan **✕** atau ketuk di luarnya, tanpa pindah halaman.
 - Jadwal yang sedang berjalan ditandai **Sedang dikerjakan** di Tugas → Sekarang (juga panel samping Chat) dan Tugas → Jadwal.
 
+**Cari obrolan lama**
+- Tool `search_history`: mencari di chat aplikasi/web tersimpan saat pesan merujuk pembicaraan sebelumnya. Tanpa panggilan AI tambahan.
+
 **Shell: pipa dan proses latar**
 - `run_shell` menerima `|` dan `&&`. Tiap bagian diperiksa dengan daftar program, path, dan aturan izin yang sama seperti perintah tunggal.
 - `background=true` untuk server atau watcher, dipantau dan dihentikan dengan `shell_jobs`. Selalu minta izin.
