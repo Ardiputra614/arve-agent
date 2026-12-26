@@ -48,6 +48,9 @@
 **Hemat token**
 - **Riwayat obrolan dibatasi** di aplikasi, dashboard, dan Telegram: setelah 12 giliran, yang dikirim ke AI tinggal 8 giliran terakhir dari percakapan itu. Semua pesan tetap tersimpan. Setelan `ARVE_HISTORY_TURNS` (bawaan 12, `0` = tanpa batas).
 
+**Topik terpisah**
+- Buat topik (mis. Toko) dari deretan di atas Chat. Tiap topik punya riwayat dan catatan pendek sendiri; hanya itu yang ikut ke AI untuk topik tersebut. API baru `/api/v1/topics`. Perlu aplikasi 1.0.13 untuk di HP.
+
 ## 2.19.0
 
 **Notifikasi HP lewat Firebase**

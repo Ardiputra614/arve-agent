@@ -307,3 +307,22 @@ class TestChatTurnsNotTasks(unittest.TestCase):
         self.assertIn(old_chat, [t["id"] for t in A._board()])        # menunggu izin tetap tampil
         A.DB.task_delete(path, old_chat)
         A.DB.task_delete(path, board)
+
+
+class TestTopicNotes(unittest.TestCase):
+    def test_note_only_for_its_topic(self):
+        path = A.db_path()
+        topic, other = A.DB.conv_create(path, "Toko"), A.DB.conv_create(path, "Umum")
+        A.DB.topic_set(path, topic, "Toko", "buka jam 7")
+        try:
+            self.assertIn("buka jam 7", A.topic_text(topic))
+            self.assertEqual(A.topic_text(other), "")
+            with mock.patch.object(A, "UI", mock.Mock(cid=topic)):
+                self.assertIn("disimpan", A.t_topic_note("buka jam 8"))
+            with mock.patch.object(A, "UI", mock.Mock(cid=other)):
+                self.assertIn("bukan topik", A.t_topic_note("abc"))
+            self.assertEqual(A.DB.topic_get(path, topic)["note"], "buka jam 8")
+        finally:
+            A.DB.conv_delete(path, topic)
+            A.DB.conv_delete(path, other)
+        self.assertIsNone(A.DB.topic_get(path, topic))

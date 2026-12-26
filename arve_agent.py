@@ -1632,6 +1632,7 @@ DEFERRED_TOOLS = {
     "save_skill": r"skill",
     "documents": r"dokumen|lampiran|document|file tersimpan",
     "permission_rules": r"izin|aturan|tanya dulu|jangan pernah|tidak usah tanya|ga usah tanya|gak usah tanya|permission",
+    "topic_note": r"topik",
     "multi_edit": r"multi_edit|refactor|ganti nama|rename|banyak (bagian|tempat|baris)",
     "explore": r"jelajah|explore|/rencana|codebase|repo|struktur|arsitektur|seluruh (kode|projek|proyek)|di mana|dimana",
     "send_to_user": r"kirim|send|unduh|download|lampir|gambar|foto|poster|desain|pdf|png|file|laporan|dokumen",
@@ -6291,6 +6292,31 @@ TOOLS["documents"] = (t_documents, "Dokumen dan lampiran yang dikirim pengguna. 
 ALWAYS_TOOLS.add("documents")
 TOOL_GROUPS["read"].add("documents")
 
+TOPIC_NAME_MAX, TOPIC_NOTE_MAX = 40, 600
+
+def topic_fields(name, note):
+    """Rapikan nama (satu baris) dan catatan topik."""
+    return " ".join(str(name or "").split())[:TOPIC_NAME_MAX], str(note or "").strip()[:TOPIC_NOTE_MAX]
+
+def topic_text(cid):
+    """Tambahan prompt untuk percakapan topik: nama dan catatan pendeknya. Kosong bila bukan topik."""
+    t = DB.topic_get(db_path(), cid) if cid else None
+    if not t:
+        return ""
+    return f"Percakapan ini topik \"{t['name']}\"." + (f" Catatan topik:\n{t['note']}" if t["note"] else "")
+
+def t_topic_note(note):
+    cid = getattr(UI, "cid", None)
+    t = DB.topic_get(db_path(), cid) if cid else None
+    if not t:
+        return "Percakapan ini bukan topik. Minta pengguna membuat topik dulu (tombol + di deretan topik pada Chat)."
+    DB.topic_set(db_path(), cid, t["name"], topic_fields(t["name"], note)[1])
+    return f"OK, catatan topik \"{t['name']}\" disimpan."
+
+TOOLS["topic_note"] = (t_topic_note,
+    "Ganti catatan pendek topik percakapan ini (maks 600 huruf), mis. saat pengguna bilang 'catat di topik ini'. "
+    "Kirim catatan lengkap yang baru, gabungan dengan yang lama.", {"note": "string"})
+
 def rules_text():
     rows = RULES.load(HOME)
     out = [f"Mode izin: {approval_mode()} (ARVE_APPROVAL). Mode bebas: {free_text()}; berlaku di chat, tugas latar "
@@ -6543,6 +6569,7 @@ def _chat_run_locked(llm, cid, tid, text, mode, stream, files=None):
                         prompt += f"\n(gambar {f['name']} tidak bisa dibuka: {e})"
             others = bg_on() and any(b["id"] != tid for b in bg_items())
             extra = bg_summary(cid, exclude=tid) if others else ""     # ringkasan saja, bukan log tugas
+            extra = "\n\n".join(x for x in (topic_text(cid), extra) if x)
             try:
                 turn(llm, h, prompt, extra_system=extra, images=images or None, auto_continue=auto_rounds())
                 for _ in range(3):    # arahan yang datang saat langkah terakhir tetap dibaca, tidak hilang
@@ -7391,9 +7418,38 @@ def api_v1(llm, method, path, q, body, actor="api"):
     parts = [x for x in path[len("/api/v1"):].split("/") if x]
     head, rid = (parts[0] if parts else ""), (parts[1] if len(parts) > 1 else None)
     sub = parts[2] if len(parts) > 2 else None
-    if rid is not None and head in ("tasks", "approvals", "workflows", "conversations") and not rid.isdigit():
+    if rid is not None and head in ("tasks", "approvals", "workflows", "conversations", "topics") and not rid.isdigit():
         return 404, {"error": "id tidak valid"}
     # ---- percakapan dan chat
+    if head == "topics":
+        if rid is None and method == "GET":
+            return 200, {"items": DB.topics(db_path())}
+        if rid is None and method == "POST":
+            name, note = topic_fields(g("name"), g("note"))
+            if not name:
+                return 400, {"error": "name wajib diisi"}
+            cid = g("conversation_id")
+            if cid is None:
+                cid = DB.conv_create(db_path(), name, "agent")
+            else:
+                c = DB.conv_get(db_path(), int(cid)) if str(cid).isdigit() else None
+                if not c or c["mode"] != "agent":
+                    return 400, {"error": "conversation_id harus percakapan agent yang ada"}
+            DB.topic_set(db_path(), int(cid), name, note)
+            return 201, DB.topic_get(db_path(), int(cid))
+        t = DB.topic_get(db_path(), rid) if rid else None
+        if not t:
+            return 404, {"error": "topik tidak ada"}
+        if method == "PATCH":
+            name, note = topic_fields(g("name") if g("name") is not None else t["name"],
+                                      g("note") if g("note") is not None else t["note"])
+            if not name:
+                return 400, {"error": "name wajib diisi"}
+            DB.topic_set(db_path(), rid, name, note)
+            return 200, DB.topic_get(db_path(), rid)
+        if method == "DELETE":                 # hanya label topiknya; percakapan tetap ada di riwayat
+            DB.topic_remove(db_path(), rid)
+            return 200, {"ok": True}
     if head == "conversations":
         if rid is None and method == "GET":
             return 200, {"items": DB.convs(db_path(), _qi(q, "limit", 50))}
