@@ -2,6 +2,10 @@
 
 ## Belum dirilis
 
+**Perintah Telegram di aplikasi dan dashboard**
+- Semua perintah "/" Telegram bisa diketik di chat (`/help` untuk daftarnya), dijawab server tanpa memakai AI. API key yang diketik tidak disimpan di riwayat.
+- API: `GET /api/v1/commands`, `GET` dan `PATCH /api/v1/skills/{nama}` (baca dan edit skill dari aplikasi).
+
 **Dashboard web: tiga menu**
 - 16 menu jadi **Chat**, **Tugas**, dan **Setelan**. Halaman lama tetap ada sebagai tab di dalamnya, dan tautan lama (`#model`, `#tasks`, dst.) tetap jalan.
 - Halaman awal sekarang Chat, dengan panel Tugas di samping: izin dan pertanyaan bisa dijawab langsung. Riwayat percakapan pindah ke bawah menu.

@@ -103,6 +103,7 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
   - Login diperiksa sebelum isi permintaan dibaca (sebelum login maks. 8 KB), koneksi diam diputus 30 detik, maksimal 32 koneksi bersamaan.
   - Request dibatasi 1 MB, ada header CSP (skrip dikunci dengan hash, tanpa `unsafe-inline`), X-Frame-Options, dan nosniff.
   - Nilai rahasia `.env` tidak pernah dikirim ke browser.
+- **Perintah "/" di chat aplikasi dan web** setara dengan menu aplikasi, panel, atau Telegram: tidak ada perintah yang melonggarkan mode persetujuan, mematikan sandbox, menambah folder yang diizinkan, atau mengubah password. API key yang diketik di perintah diganti `••••` sebelum disimpan atau dicatat, dan tidak dikirim ke model. Perintah hanya dikenali dari pesan yang dikirim pemilik lewat `POST /api/v1/chat`, bukan dari teks yang dibuat agent atau jadwal.
 - **Jangan** membuka panel ke internet tanpa HTTPS (reverse proxy) atau jaringan privat (Tailscale/SSH tunnel).
 - **Penerima laporan** (`POST /api/v1/reports/ingest`): token per projek (`arvr_...`, hash saja) yang hanya bisa mengirim laporan; token ini ditolak di API lain dan token API ditolak di sini. Jawaban tidak berisi data. Tanda tangan HMAC opsional dengan jendela 5 menit. Batas 256 KB dan 60 kiriman/jam/projek. 8 token salah dari satu alamat dikunci 15 menit tanpa menolak token yang sah. Kunci data pribadi pelanggan ditolak. Isi laporan diberikan ke model sebagai data, bukan perintah. Lihat `docs/REPORT_INGEST.md`.
 
