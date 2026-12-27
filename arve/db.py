@@ -669,6 +669,16 @@ def msgs_recent(path, cid, n=20):
     return out[::-1]
 
 
+def msgs_search(path, words, skip_task=None, limit=500):
+    """Pesan pengguna/agent terbaru yang memuat salah satu kata. Percakapan yang dihapus tidak ikut (cascade)."""
+    like = ["%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for w in words]
+    any_word = " OR ".join(["m.content LIKE ? ESCAPE '\\'"] * len(like))
+    return rows(path, "SELECT m.id, m.conversation_id, m.role, m.content, m.ts, c.title FROM messages m "
+                      "JOIN conversations c ON c.id = m.conversation_id WHERE m.role IN ('user', 'assistant') "
+                      f"AND ({any_word}) AND (m.task_id IS NULL OR m.task_id != ?) ORDER BY m.id DESC LIMIT ?",
+                (*like, skip_task or -1, int(limit)))
+
+
 def task_link(path, tid, cid):
     with tx(path) as con:
         con.execute("UPDATE tasks SET conversation_id = ? WHERE id = ?", (int(cid), int(tid)))
