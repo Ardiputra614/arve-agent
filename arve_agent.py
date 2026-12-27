@@ -1962,6 +1962,42 @@ def skill_list():
         out.append({"name": name, "description": desc, "source": src, "updatable": bool(src)})
     return out
 
+SKILL_TEXT_MAX = 100_000
+
+def _editable_skill(name):
+    """(path SKILL.md, boleh diedit). Hanya skill di ~/.arve/skills; skill milik proyek hanya bisa dilihat."""
+    s = find_skills().get(name)
+    if not s:
+        return None, False
+    f = s[1]
+    return f, f.parent.parent == HOME / "skills" and not f.is_symlink() and not f.parent.is_symlink()
+
+def skill_read(name):
+    f, editable = _editable_skill(name)
+    if not f:
+        return 404, {"error": "skill tidak ada"}
+    return 200, {"name": name, "text": f.read_text(errors="replace"), "editable": editable,
+                 "source": skill_source(name) if editable else None}
+
+def skill_write(name, text, actor="pemilik"):
+    """Simpan isi SKILL.md skill yang sudah ada (tidak membuat skill baru)."""
+    if not isinstance(text, str) or not text.strip():
+        return 400, {"error": "isi skill kosong"}
+    if len(text) > SKILL_TEXT_MAX:
+        return 413, {"error": f"isi skill terlalu panjang (maks {SKILL_TEXT_MAX} karakter)"}
+    with SKILL_LOCK:
+        f, editable = _editable_skill(name)
+        if not f:
+            return 404, {"error": "skill tidak ada"}
+        if not editable:
+            return 403, {"error": "skill milik proyek hanya bisa diubah di folder proyeknya"}
+        tmp = f.with_name("SKILL.md.tmp")
+        tmp.write_text(text.replace("\r\n", "\n").rstrip() + "\n")
+        tmp.replace(f)
+    audit_log("skill.edit", name, actor)
+    new = _parse_skill(f)[0]               # nama di frontmatter bisa ikut diubah
+    return 200, {"ok": True, "name": new}
+
 def skill_update(name):
     """Perbarui satu skill terpasang dari sumbernya sendiri (tidak menerima alamat dari pemanggil)."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name) or not (HOME / "skills" / name / "SKILL.md").is_file():
@@ -4541,20 +4577,221 @@ def auto_command(arg):
     os.environ["ARVE_AUTO_HEMAT"] = val
     return "✅ Mode hemat otomatis " + ("aktif." if val == "1" else "dimatikan: jawaban, model, dan memori seperti biasa.")
 
-def chat_command(llm, text):
-    """Perintah hemat yang juga berlaku di chat aplikasi dan dashboard. None = pesan biasa."""
-    cmd, _, arg = (text or "").strip().partition(" ")
+# ---- perintah "/" di chat aplikasi dan dashboard: sama dengan perintah Telegram, dijawab tanpa AI
+# (perintah, argumen, keterangan). Urutan ini dipakai /help dan daftar saran saat mengetik "/" di aplikasi.
+CHAT_COMMANDS = (
+    ("/help", "", "daftar perintah"),
+    ("/status", "", "versi, model, dan mode aktif"),
+    ("/usage", "", "pemakaian token"),
+    ("/rencana", "<tugas>", "agent hanya membaca lalu menulis rencana"),
+    ("/stop", "", "hentikan tugas di percakapan ini"),
+    ("/reset", "", "mulai dari awal (AI melupakan pesan di atas)"),
+    ("/undo", "[n]", "batalkan perubahan file terakhir"),
+    ("/models", "[kata|nomor|provider]", "lihat, cari, atau ganti model"),
+    ("/model", "<nama>", "pakai nama model persis"),
+    ("/combo", "[nama|simpan|hapus]", "beberapa model jadi satu"),
+    ("/hemat", "[on|off]", "mode hemat otomatis"),
+    ("/ringkas", "[on|off]", "jawaban lebih padat"),
+    ("/padatkan", "[memori|agents]", "padatkan memori dan AGENTS.md"),
+    ("/skills", "[cari|add|update|remove]", "daftar dan kelola skill"),
+    ("/memory", "", "isi memori"),
+    ("/rules", "", "aturan izin yang aktif"),
+    ("/jobs", "", "tugas terjadwal"),
+    ("/runjob", "<ID>", "jalankan tugas terjadwal sekarang"),
+    ("/deljob", "<ID>", "hapus tugas terjadwal"),
+    ("/mode", "[ceo|agent]", "agent utama untuk Telegram"),
+    ("/company", "[run|start|stop|profil]", "mode perusahaan"),
+    ("/ceo", "<pesan>", "bicara dengan CEO"),
+    ("/role", "[nama]", "atur divisi"),
+    ("/tasks", "[all]", "papan tugas perusahaan"),
+    ("/approvals", "", "yang menunggu persetujuan"),
+    ("/approve", "<ID>", "setujui"),
+    ("/reject", "<ID>", "tolak"),
+    ("/yes", "", "izin tulis file 10 menit (ketik lagi untuk cabut)"),
+    ("/claude", "<tugas>", "coding lewat Claude CLI"),
+    ("/mcp", "[add|remove|off|on|reload]", "koneksi server MCP"),
+    ("/buffer", "[key|off]", "koneksi Buffer"),
+    ("/composio", "[key|off]", "koneksi Composio"),
+    ("/tavily", "[key|off]", "pencarian web Tavily"),
+    ("/jina", "[key|off]", "pembaca halaman Jina"),
+    ("/imagegen", "[key|off]", "generator gambar AI"),
+    ("/darurat", "[off]", "hentikan semua tugas dan jadwal"),
+)
+CHAT_ALIASES = {"/start": "/help", "/version": "/status", "/batal": "/stop"}
+CHAT_WHILE_EMERGENCY = {"/darurat", "/help", "/status", "/usage", "/stop"}   # tetap bisa saat emergency stop aktif
+
+def split_command(text):
+    """('/perintah', argumen) bila teks diawali perintah yang dikenal, selain itu ('', ''). Teks lain yang
+    diawali "/" (mis. path file) tetap dikirim ke agent."""
+    parts = (text or "").strip().split(None, 1)
+    if not parts or not parts[0].startswith("/"):
+        return "", ""
+    cmd = parts[0].split("@")[0].lower()
+    cmd = CHAT_ALIASES.get(cmd, cmd)
+    if cmd not in {c for c, _, _ in CHAT_COMMANDS}:
+        return "", ""
+    return cmd, parts[1].strip() if len(parts) > 1 else ""
+
+def secret_command(cmd, arg):
+    """True bila perintah membawa API key/token: tidak boleh disimpan atau dikirim ke AI."""
+    if cmd.lstrip("/") in INTEGRATION_KEYS:
+        return bool(arg) and arg.lower() not in ("off", "hapus", "matikan")
+    return cmd == "/mcp" and arg.split()[:1] in (["add"], ["tambah"])
+
+def redact_command(text):
+    """Teks yang disimpan di riwayat, daftar tugas, dan log: key/token diganti titik-titik."""
+    cmd, arg = split_command(text)
+    if not secret_command(cmd, arg):
+        return text
+    if cmd == "/mcp":
+        return " ".join([cmd, *arg.split()[:2], "••••"])
+    return f"{cmd} ••••"
+
+def commands_list():
+    return [{"command": c, "args": a, "description": d} for c, a, d in CHAT_COMMANDS
+            if company_on() or c not in COMPANY_CMDS]
+
+def chat_help(llm):
+    return (f"ARVE AGENT ({llm.label}). Kirim tugas biasa saja, atau pakai perintah:\n\n"
+            + "\n".join(f"- `{c['command']}{' ' + c['args'] if c['args'] else ''}`: {c['description']}"
+                        for c in commands_list()))
+
+def chat_stop(cid, tid, actor="pemilik"):
+    """/stop: batalkan pekerjaan percakapan ini yang sedang berjalan atau antre."""
+    done = []
+    for t in DB.tasks(db_path()):
+        if (t.get("conversation_id") != cid or t["id"] == tid or t["status"] in DB.FINAL
+                or (t["owner"] == BG_OWNER and t["status"] == DB.REVIEW)):    # menunggu jawaban: tidak berjalan
+            continue
+        try:
+            task_cancel(t["id"], actor, "/stop")
+            done.append(t["id"])
+        except DB.TransitionError:
+            pass
+    if done:
+        return f"⏹ Dihentikan ({len(done)} tugas)."
+    busy = BUSY_WITH["tid"] or BG_STATE["running"]
+    return "Tidak ada tugas yang berjalan di percakapan ini." + (
+        " Ada pekerjaan lain yang berjalan: hentikan dari tab Tugas, atau /darurat." if busy else "")
+
+def since_reset(msgs):
+    """Buang pesan sebelum /reset terakhir (dan balasan reset itu), supaya tidak dibaca AI lagi."""
+    for i in range(len(msgs) - 1, -1, -1):
+        if msgs[i]["role"] == "user" and split_command(msgs[i]["content"])[0] == "/reset":
+            rest = msgs[i + 1:]
+            return rest[1:] if rest and rest[0]["role"] == "assistant" else rest
+    return msgs
+
+def chat_reset(cid):
+    CONV_MSGS[cid] = [{"role": "system", "content": ""}]
+    CONV_SIDE.pop(cid, None)
+    CONV_TOOLS.pop(cid, None)
+    return "🔄 Percakapan direset. Pesan di atas tetap terlihat, tetapi tidak lagi dibaca AI."
+
+def chat_approve(arg, ok):
+    """/approve ID dan /reject ID. None = butuh agent utama (aksi antrean dijalankan sekarang)."""
+    if not arg.isdigit():
+        return "Pakai: /approve <ID> atau /reject <ID>. Daftar: /approvals"
+    a = DB.approval_get(db_path(), int(arg))
+    if a and a["status"] == "pending" and a["tool"] == CHAT_APPROVAL_TOOL:
+        return chat_approval_decide(a, ok)          # chat yang menunggu sedang memegang agent: jangan ikut antre
+    return None
+
+def needs_agent(cmd, arg):
+    """Perintah yang mengubah hal yang sedang dipakai agent: dikerjakan bergantian dengan pesan lain."""
+    if cmd in ("/undo", "/claude", "/approve", "/reject"):
+        return True
+    return bool(arg) and (cmd == "/mcp" or cmd.lstrip("/") in INTEGRATION_KEYS)
+
+def chat_command(llm, cid, tid, cmd, arg, actor="pemilik"):
+    """Jawaban satu perintah. Fungsinya sama dengan yang dipakai Telegram dan terminal."""
+    if cmd == "/help":
+        return chat_help(llm)
+    if cmd in COMPANY_CMDS and not company_on():
+        return COMPANY_OFF_MSG
+    if cmd == "/status":
+        return status_text(llm)
+    if cmd == "/usage":
+        return usage_text()
+    if cmd == "/rencana":
+        return "Pakai: /rencana <tugas>. Agent hanya membaca lalu menulis rencana; balas \"kerjakan\" bila setuju."
+    if cmd == "/stop":
+        return chat_stop(cid, tid, actor)
+    if cmd == "/reset":
+        return chat_reset(cid)
+    if cmd == "/undo":
+        return undo(int(arg) if arg.isdigit() else 1)
+    if cmd in ("/model", "/models"):
+        if cmd == "/model" and arg and not arg.isdigit():
+            arg = "set " + arg
+        try:
+            return cmd_models(llm, arg)[0]
+        except RuntimeError as e:
+            return f"⚠️ {e}\nTetap bisa ganti manual: /model <nama-model>"
+    if cmd == "/combo":
+        return combo_command(llm, arg)
     if cmd == "/hemat":
         return auto_command(arg)
     if cmd == "/ringkas":
         return concise_command(arg)
-    if cmd == "/rencana" and not arg.strip():
-        return "Pakai: /rencana <tugas>. Agent hanya membaca lalu menulis rencana; balas \"kerjakan\" bila setuju."
     if cmd == "/padatkan":
         return compact_command(llm, arg, stoppable=False)
-    if cmd == "/combo":
-        return combo_command(llm, arg)
-    return None
+    if cmd == "/skills":
+        with SKILL_LOCK:
+            return skill_command(arg)
+    if cmd == "/memory":
+        return (MEMORY_FILE.read_text() if MEMORY_FILE.exists() else "") or "Memori kosong."
+    if cmd == "/rules":
+        return rules_text()
+    if cmd == "/jobs":
+        return t_list_tasks()
+    if cmd in ("/runjob", "/deljob"):
+        jobs = load_jobs()
+        job = next((j for j in jobs if str(j["id"]) == arg), None)
+        if not job:
+            return f"Pakai: {cmd} <ID>. Daftar ID: /jobs"
+        if cmd == "/deljob":
+            save_jobs([j for j in jobs if j["id"] != job["id"]])
+            return f"OK: tugas #{job['id']} dihapus."
+        if job.get("kind") == "company":
+            _bg(run_company_job, llm, job["id"], panel_deliver)
+        else:
+            _bg(run_job, llm, job, panel_deliver)
+        return f"▶️ Tugas #{job['id']} dijalankan; hasilnya muncul di percakapan {AUTO_CHAT_TITLE}."
+    if cmd == "/mode":
+        return mode_command(arg) + "\n\nDi aplikasi/dashboard, lawan bicara dipilih di chat (mode CEO) atau /ceo <pesan>."
+    if cmd == "/company":
+        if arg.split()[:1] == ["run"]:
+            _bg(company_command, llm, arg, panel_deliver, NOTIFY_APPROVAL)
+            return "▶️ Siklus perusahaan dimulai; laporannya muncul saat selesai."
+        return company_command(llm, arg, panel_deliver, NOTIFY_APPROVAL) or "OK."
+    if cmd == "/ceo":
+        return "Pakai: /ceo <pesan untuk CEO>"
+    if cmd == "/role":
+        return role_command(arg)
+    if cmd == "/tasks":
+        co_init()
+        return t_task_list(include_done="all" in arg)
+    if cmd == "/approvals":
+        return approvals_text()
+    if cmd in ("/approve", "/reject"):
+        return chat_approve(arg, cmd == "/approve") or approval_decide(int(arg), cmd == "/approve")[:4000]
+    if cmd == "/yes":
+        if grant_active():
+            GRANT["until"] = 0
+            return "Izin sementara dicabut."
+        return "📁 " + grant_files()
+    if cmd == "/claude":
+        if not arg:
+            return "Pakai: /claude <tugas coding>. Dijalankan Claude CLI di folder kerja, dengan izinmu."
+        return t_claude_code(arg)[:12000]
+    if cmd == "/mcp":
+        return mcp_command(arg)
+    if cmd.lstrip("/") in INTEGRATION_KEYS:
+        return integration_key_command(cmd.lstrip("/"), arg)
+    if cmd == "/darurat":
+        return emergency_command(arg, actor)
+    return f"Perintah {cmd} belum tersedia di sini."
 
 def system_prompt(exclude=()):
     return "\n\n".join(t for _, t in _prompt_parts(exclude))
@@ -6523,26 +6760,65 @@ def _conv_history(cid):
     h = CONV_MSGS.get(cid)
     if h is None:                      # setelah restart: susun ulang dari pesan tersimpan (teks saja)
         CONV_SIDE.pop(cid, None)       # pesan chat samping sudah ikut dari database
+        recent = since_reset([m for m in DB.msgs_recent(db_path(), cid, 20) if m["role"] in ("user", "assistant")])
         h = [{"role": "system", "content": ""}] + [
-            {"role": m["role"], "content": m["content"]} for m in DB.msgs_recent(db_path(), cid, 20)
-            if m["role"] in ("user", "assistant")][:-1]     # pesan pengguna terakhir dikirim lewat turn()
+            {"role": m["role"], "content": m["content"]} for m in recent][:-1]   # pesan terakhir dikirim lewat turn()
         CONV_MSGS[cid] = h
         while len(CONV_MSGS) > 20:
             CONV_MSGS.pop(next(iter(CONV_MSGS)))
     return h
 
-def chat_run_command(llm, cid, tid, text, stream):
-    """/hemat, /ringkas, /padatkan dari chat aplikasi/web: dijawab langsung, tanpa agent. False = bukan perintah itu."""
-    path = db_path()
+def _run_command(llm, cid, tid, cmd, arg, stream, actor):
+    """Perintah yang butuh agent utama: antre sebentar, lalu jalankan dengan kartu izin di chat ini."""
+    global UI, CURRENT_TASK, CURRENT_CALL
+    if cmd in ("/approve", "/reject") and company_on():
+        answer = chat_approve(arg, cmd == "/approve")
+        if answer is not None:
+            return answer
+    if not AGENT_LOCK.acquire(timeout=side_wait()):
+        return ("Agent sedang mengerjakan hal lain, jadi perintah ini belum dijalankan. Kirim lagi setelah "
+                "selesai, atau hentikan dengan /stop.")
+    saved = (UI, CURRENT_TASK, CURRENT_CALL)
     try:
-        answer = chat_command(llm, text)
+        UI, CURRENT_TASK = ApiUI(stream, cid), tid
+        if cmd == "/claude":
+            CURRENT_CALL = ("claude_code", json.dumps({"task": arg}))
+        BUSY_WITH.update(tid=tid, cid=cid, title=f"{cmd} …", steps=0, last="", started=time.time())
+        return chat_command(llm, cid, tid, cmd, arg, actor)
+    finally:
+        UI, CURRENT_TASK, CURRENT_CALL = saved
+        BUSY_WITH.update(tid=None, cid=None, title="", steps=0, last="", started=0.0)
+        STOP.clear()
+        AGENT_LOCK.release()
+
+def chat_run_command(llm, cid, tid, text, stream, files=None):
+    """Perintah "/" dari chat aplikasi/web: dijawab langsung. False = pesan biasa untuk agent."""
+    path = db_path()
+    cmd, arg = split_command(text)
+    if (text or "").strip().lower() in STOP_WORDS and any(              # "stop"/"batal" saat ada yang berjalan
+            t.get("conversation_id") == cid and t["id"] != tid and t["status"] not in DB.FINAL
+            and t["owner"] != BG_OWNER for t in DB.tasks(path)):
+        cmd, arg = "/stop", ""
+    # lampiran butuh agent; kecuali perintah berisi key, yang tidak boleh sampai ke AI
+    if not cmd or (files and not secret_command(cmd, arg)) or (cmd == "/rencana" and arg):
+        return False
+    task = DB.task_get(path, tid)
+    actor = (task or {}).get("by") or "pemilik"
+    DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
+    try:
+        if needs_agent(cmd, arg):
+            answer = _run_command(llm, cid, tid, cmd, arg, stream, actor)
+        else:
+            answer = chat_command(llm, cid, tid, cmd, arg, actor)
     except Exception as e:
         answer = f"⚠️ {type(e).__name__}: {e}"
-    if answer is None:
-        return False
-    DB.task_update(path, tid, _now_label(), status=DB.RUNNING, actor="agent")
-    stream.emit("assistant.delta", text=answer)
+    answer = answer or "OK."
+    audit_log("chat.command", cmd, actor)
     DB.msg_add(path, cid, "assistant", answer, task_id=tid)
+    if DB.task_get(path, tid)["status"] == DB.CANCELLED:
+        stream.emit("task.failed", error="Dibatalkan.", conversation_id=cid, cancelled=True)
+        return True
+    stream.emit("assistant.delta", text=answer)
     DB.task_update(path, tid, _now_label(), status=DB.COMPLETED, actor="agent", result=answer[:20000], force=True)
     stream.emit("task.completed", text=answer, conversation_id=cid, files=[])
     return True
@@ -6550,7 +6826,10 @@ def chat_run_command(llm, cid, tid, text, stream):
 def chat_run(llm, cid, tid, text, mode, stream, files=None):
     """Jalankan satu pesan chat sebagai tugas. Dipanggil di thread terpisah."""
     global UI, CURRENT_TASK
-    if not files and (text or "").lstrip().startswith("/") and chat_run_command(llm, cid, tid, text, stream):
+    cmd, arg = split_command(text)
+    if cmd == "/ceo" and arg and company_on() and not files:     # sama dengan pesan di percakapan mode CEO
+        text, mode = arg, "ceo"
+    elif chat_run_command(llm, cid, tid, text, stream, files):
         return
     if not AGENT_LOCK.acquire(timeout=side_wait()):
         # agent utama sibuk (tugas latar belakang, pesan lain, jadwal): jawab lewat chat samping. Pesan berlampiran
@@ -6668,27 +6947,28 @@ def chat_start(llm, text, cid=None, mode="agent", actor="api", files=None):
         return 400, {"error": "pesan kosong"}
     if len(text) > 20000:
         return 413, {"error": "pesan terlalu panjang (maks 20.000 karakter)"}
-    if emergency_state():
+    if emergency_state() and split_command(text)[0] not in CHAT_WHILE_EMERGENCY:
         return 423, {"error": emergency_text()}
     path = db_path()
+    shown = redact_command(text)           # yang disimpan dan dicatat: tanpa API key/token
     if cid is None:
-        cid = DB.conv_create(path, (found[0]["name"] if found and text.startswith("Tolong lihat dan analisa")
-                                    else text.splitlines()[0])[:80], mode)
+        cid = DB.conv_create(path, (found[0]["name"] if found and shown.startswith("Tolong lihat dan analisa")
+                                    else shown.splitlines()[0])[:80], mode)
     else:
         c = DB.conv_get(path, cid)
         if not c:
             return 404, {"error": "percakapan tidak ada"}
         mode = c["mode"]
-    tid = DB.task_add(path, text.splitlines()[0][:120], CHAT_OWNER, DB.PENDING, text[:4000], actor, _now_label())
+    tid = DB.task_add(path, shown.splitlines()[0][:120], CHAT_OWNER, DB.PENDING, shown[:4000], actor, _now_label())
     DB.task_link(path, tid, cid)
     for f in found:
         DB.file_set(path, f["id"], conversation_id=cid, task_id=tid)
-    DB.msg_add(path, cid, "user", text, task_id=tid,
+    DB.msg_add(path, cid, "user", shown, task_id=tid,
                **({"files": [_v1_file(DB.file_get(path, f["id"])) for f in found]} if found else {}))
     stream = TaskStream.open(tid)
     stream.emit("task.status", status=DB.PENDING)
     BG_STATE["llm"] = llm
-    activity(f"💬 API: {text[:80]}")
+    activity(f"💬 API: {shown[:80]}")
     threading.Thread(target=chat_run, args=(llm, cid, tid, text, mode, stream, [f["id"] for f in found]),
                      daemon=True).start()
     return 202, {"task_id": tid, "conversation_id": cid, "stream": f"/api/v1/chat/stream/{tid}"}
@@ -7198,7 +7478,7 @@ def side_messages(cid, text):
     """Prompt chat samping: prompt pendek + ringkasan status + 8 pesan terakhir (dipotong)."""
     summary = bg_summary(cid) or "Tidak ada pekerjaan yang berjalan."
     sys_msg = f"{SIDE_SYSTEM}\n\n{summary}\n\nSekarang {dt.datetime.now().strftime('%A %Y-%m-%d %H:%M')}."
-    hist = [m for m in DB.msgs_recent(db_path(), cid, 9)[:-1] if m["role"] in ("user", "assistant")]
+    hist = [m for m in since_reset(DB.msgs_recent(db_path(), cid, 9))[:-1] if m["role"] in ("user", "assistant")]
     return ([{"role": "system", "content": sys_msg}] +
             [{"role": m["role"], "content": (m["content"] or "")[:600]} for m in hist] +
             [{"role": "user", "content": text}])
@@ -7626,6 +7906,12 @@ def api_v1(llm, method, path, q, body, actor="api"):
             return skill_add(g("source"), g("digest"), actor)
         if rid and sub == "update" and len(parts) == 3 and method == "POST":
             return skill_update(rid)
+        if rid and len(parts) == 2 and method == "GET":
+            return skill_read(rid)
+        if rid and len(parts) == 2 and method == "PATCH":
+            return skill_write(rid, g("text"), actor)
+    if head == "commands" and rid is None and method == "GET":
+        return 200, {"items": commands_list()}
     if head == "push":
         if rid == "config" and method == "GET":
             return 200, PUSH.status(HOME, db_path())

@@ -48,6 +48,9 @@ Cookie panel juga diterima. Untuk permintaan selain GET dengan cookie, header `X
 | GET/PATCH | `/workflows/{id}` | PATCH `{"enabled", "model"}` (model: nama atau `hemat`/`kuat`/`utama`) |
 | POST | `/workflows/{id}/run` | jalankan sekarang |
 | GET | `/skills` | skill terpasang: `{name, description, source, updatable}` |
+| GET | `/skills/{nama}` | isi SKILL.md: `{name, text, editable, source}`. `editable` false untuk skill milik proyek |
+| PATCH | `/skills/{nama}` | `{"text"}` menyimpan isi SKILL.md skill yang sudah ada (maks 100.000 karakter). Hasil `{ok, name}`; 403 skill proyek, 404 tidak ada |
+| GET | `/commands` | perintah "/" yang bisa diketik di chat: `{items: [{command, args, description}]}`. Kirim perintahnya lewat `POST /chat` seperti pesan biasa |
 | GET | `/skills/search?q=…&limit=30` | cari skill tanpa AI. `items` = `[{name, description, source, files, installed}]`, `catalog` = `{skills, repos, updated_at, building, error}` (`building`: katalog pertama masih diunduh, hasil bisa bertambah). `q` berupa `owner/repo` atau link GitHub → semua skill di repo itu (`catalog` null). 424 GitHub gagal |
 | GET | `/skills/preview?source=…` | isi skill sebelum dipasang: `{name, description, source, web_url, text, files: [{path, size, script}], warnings, digest, installed}` |
 | POST | `/skills/install` | `{"source", "digest"}` dari pratinjau. 400 tanpa digest, 409 isi berubah sejak pratinjau atau nama sudah ada, 424 GitHub gagal |
