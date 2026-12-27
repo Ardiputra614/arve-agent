@@ -230,6 +230,53 @@ class TestCommand(Base):
             self.assertIn("Mode hemat otomatis AKTIF", t["result"])
         self.assertEqual(llm.log, [])
 
+    def test_reset_forgets_earlier_messages_also_after_restart(self):
+        path, llm = A.db_path(), LLM()
+        cid = A.DB.conv_create(path, "x", "agent")
+        A.DB.msg_add(path, cid, "user", "rahasia lama")
+        A.DB.msg_add(path, cid, "assistant", "oke")
+
+        def send(text):
+            tid = A.DB.task_add(path, text, "chat", A.DB.PENDING, text, "api", "x")
+            A.DB.task_link(path, tid, cid)
+            A.DB.msg_add(path, cid, "user", text, task_id=tid)
+            A.chat_run(llm, cid, tid, text, "agent", A.TaskStream.open(tid))
+            return A.DB.task_get(path, tid)["result"]
+
+        A.CONV_MSGS.pop(cid, None)
+        self.assertIn("direset", send("/reset"))
+        A.DB.msg_add(path, cid, "user", "pesan baru")
+        A.DB.msg_add(path, cid, "assistant", "jawaban baru")
+        A.DB.msg_add(path, cid, "user", "sekarang")
+        A.CONV_MSGS.pop(cid, None)                          # seperti setelah server dimulai ulang
+        seen = [m["content"] for m in A._conv_history(cid)[1:]]
+        self.assertEqual(seen, ["pesan baru", "jawaban baru"])
+        self.assertEqual(llm.log, [])
+
+    def test_stop_command_cancels_this_conversation_only(self):
+        path = A.db_path()
+        mine, other = A.DB.conv_create(path, "a", "agent"), A.DB.conv_create(path, "b", "agent")
+
+        def running(cid):
+            tid = A.DB.task_add(path, "kerja", "chat", A.DB.PENDING, "kerja", "api", "x")
+            A.DB.task_link(path, tid, cid)
+            A.DB.task_update(path, tid, "x", status=A.DB.RUNNING, actor="agent")
+            return tid
+
+        a, b = running(mine), running(other)
+        self.assertIn("Dihentikan", A.chat_stop(mine, 0))
+        self.assertEqual(A.DB.task_get(path, a)["status"], A.DB.CANCELLED)
+        self.assertEqual(A.DB.task_get(path, b)["status"], A.DB.RUNNING)
+        A.DB.task_update(path, b, "x", status=A.DB.CANCELLED, actor="agent")
+        self.assertIn("Tidak ada tugas", A.chat_stop(mine, 0))
+
+    def test_split_and_redact(self):
+        self.assertEqual(A.split_command("  /Status@bot  "), ("/status", ""))
+        self.assertEqual(A.split_command("/etc/hosts isinya apa"), ("", ""))
+        self.assertEqual(A.redact_command("/tavily tvly-abc12345"), "/tavily ••••")
+        self.assertEqual(A.redact_command("/tavily off"), "/tavily off")
+        self.assertEqual(A.redact_command("/mcp add x https://a.b/mcp?k=1 tok123456"), "/mcp add x ••••")
+
 
 if __name__ == "__main__":
     unittest.main()

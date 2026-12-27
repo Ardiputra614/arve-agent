@@ -679,6 +679,13 @@ Yang bisa kamu lakukan:
 
 ## 11. Daftar perintah
 
+Perintah ini berjalan di **Telegram, chat aplikasi Android, dan dashboard web** (di terminal juga). Di aplikasi (1.0.15 atau lebih baru), ketik `/` untuk memunculkan daftarnya. Jawabannya datang dari server tanpa memakai AI, kecuali `/rencana`, `/ceo`, `/claude`, dan `/padatkan`.
+
+Catatan khusus aplikasi dan dashboard:
+- `/stop` menghentikan tugas di percakapan yang sedang dibuka. `/reset` membuat AI melupakan pesan sebelumnya di percakapan itu; pesannya tetap terlihat.
+- API key di `/tavily`, `/buffer`, `/composio`, `/jina`, `/imagegen`, dan `/mcp add` disimpan di riwayat sebagai `••••`, tidak sebagai key aslinya.
+- `/undo`, `/claude`, `/approve`, dan pengaturan koneksi menunggu agent selesai; bila agent sedang bekerja, kirim lagi setelahnya.
+
 | Perintah | Fungsi |
 |---|---|
 | `/start`, `/help` | bantuan |

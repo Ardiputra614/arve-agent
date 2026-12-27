@@ -74,6 +74,78 @@ class TestApiV1(unittest.TestCase):
         summary = self.r("GET", "/api/v1/dashboard/summary")[1]["tasks"]
         self.assertEqual(sum(summary["by_status"].values()), len(listed))
 
+    def say(self, text, cid=None):
+        """Kirim satu pesan chat dan tunggu selesai. Hasil: (conversation_id, jawaban)."""
+        code, c = self.r("POST", "/api/v1/chat", {"text": text, **({"conversation_id": cid} if cid else {})})
+        self.assertEqual(code, 202, c)
+        for _ in range(150):
+            t = self.r("GET", f"/api/v1/tasks/{c['task_id']}")[1]
+            if t["status"] in A.DB.FINAL:
+                break
+            time.sleep(0.1)
+        msgs = self.r("GET", f"/api/v1/conversations/{c['conversation_id']}/messages")[1]["items"]
+        return c["conversation_id"], msgs[-1]["content"]
+
+    def test_slash_commands_answer_without_ai(self):     # penyedia AI sengaja mati: jawaban harus dari server
+        cid, out = self.say("/help")
+        self.assertIn("/skills", out)
+        self.assertIn("/company", out)
+        for text, want in (("/status", "ARVE AGENT"), ("/usage", "Sesi ini"), ("/skills", "Perbarui"),
+                           ("/jobs", ""), ("/memory", ""), ("/rules", "Mode izin"),
+                           ("/version", "ARVE AGENT"), ("/role", "ceo"), ("/approvals", "persetujuan"),
+                           ("/stop", "Tidak ada tugas"), ("/deljob 99", "/jobs"), ("/approve x", "Pakai"),
+                           ("/undo", "")):
+            _, out = self.say(text, cid)
+            self.assertNotIn("Error", out, (text, out))
+            self.assertIn(want, out, (text, out))
+
+    def test_commands_list_for_the_app(self):
+        code, r = self.r("GET", "/api/v1/commands")
+        self.assertEqual(code, 200, r)
+        names = [x["command"] for x in r["items"]]
+        self.assertIn("/status", names)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(self.req("GET", "/api/v1/commands")[0], 401)
+
+    def test_key_in_command_is_not_stored(self):
+        cid, _ = self.say("/tavily off")
+        _, out = self.say("/imagegen sk-rahasia-sekali-123", cid)
+        self.assertIn("aktif", out)
+        self.say("/mcp add contoh http://127.0.0.1:9/mcp token-rahasia-456", cid)
+        msgs = self.r("GET", f"/api/v1/conversations/{cid}/messages")[1]["items"]
+        tasks = self.r("GET", "/api/v1/tasks?owner=chat&limit=500")[1]["items"]
+        audit = self.r("GET", "/api/v1/audit?limit=200")[1]
+        for blob in (json.dumps(msgs), json.dumps(tasks), json.dumps(audit)):
+            self.assertNotIn("rahasia-sekali", blob)
+            self.assertNotIn("token-rahasia", blob)
+        self.say("/imagegen off", cid)
+        self.say("/mcp remove contoh", cid)
+
+    def test_darurat_from_chat_can_be_switched_off_again(self):
+        cid, out = self.say("/darurat")
+        try:
+            self.assertIn("AKTIF", out)
+            self.assertEqual(self.r("POST", "/api/v1/chat", {"text": "halo", "conversation_id": cid})[0], 423)
+            self.assertEqual(self.r("POST", "/api/v1/chat", {"text": "/undo", "conversation_id": cid})[0], 423)
+        finally:
+            _, out = self.say("/darurat off", cid)
+        self.assertIn("dimatikan", out)
+
+    def test_skill_read_and_edit(self):
+        folder = self.home / ".arve" / "skills" / "coba-edit"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "SKILL.md").write_text("---\nname: coba-edit\ndescription: lama\n---\n\nisi lama\n")
+        code, sk = self.r("GET", "/api/v1/skills/coba-edit")
+        self.assertEqual((code, sk["editable"]), (200, True), sk)
+        self.assertIn("isi lama", sk["text"])
+        new = sk["text"].replace("isi lama", "isi baru")
+        self.assertEqual(self.r("PATCH", "/api/v1/skills/coba-edit", {"text": new})[0], 200)
+        self.assertEqual((folder / "SKILL.md").read_text(), new)
+        self.assertEqual(self.r("PATCH", "/api/v1/skills/coba-edit", {"text": "  "})[0], 400)
+        self.assertEqual(self.r("PATCH", "/api/v1/skills/tidak-ada", {"text": "x"})[0], 404)
+        self.assertEqual(self.r("PATCH", "/api/v1/skills/..", {"text": "x"})[0], 404)
+        self.assertEqual(self.req("PATCH", "/api/v1/skills/coba-edit", {"text": "x"})[0], 401)
+
     def test_topics(self):
         code, t = self.r("POST", "/api/v1/topics", {"name": "  Toko  ", "note": "jual kopi"})
         self.assertEqual((code, t["name"], t["note"]), (201, "Toko", "jual kopi"), t)
