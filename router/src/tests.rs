@@ -121,6 +121,25 @@ fn cache_marks_only_reach_providers_that_know_them() {
 }
 
 #[test]
+fn limit_wording_counts_as_limit_and_the_pause_grows() {
+    assert_eq!(classify(413, "HTTP 413: Limit 6000 tokens per minute"), 429);
+    assert_eq!(classify(400, "maximum context length exceeded"), 400);
+    assert_eq!(classify(402, "insufficient credit"), 402);
+    let pauses: Vec<u64> = (0..7).map(|n| rest_for(429, None, n)).collect();
+    assert_eq!(pauses, [15, 30, 60, 120, 240, 300, 300]);
+    assert_eq!(rest_for(429, Some(90), 4), 90);
+}
+
+#[test]
+fn empty_stream_moves_to_the_next_model() {
+    let (empty, _) = upstream("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: [DONE]\n\n", 0);
+    let (good, _) = upstream(SSE, 0);
+    let entries = vec![format!("test:{empty}"), format!("test:{good}")];
+    let ok = route(&state(), &Env::new(), &entries, &ask(true), LIMITS).unwrap();
+    assert!(ok.note.contains("jawaban kosong"), "{}", ok.note);
+}
+
+#[test]
 fn env_file_and_keys() {
     let e = parse_env("# x\nexport GROQ_API_KEY=\"a\"\nGROQ_API_KEY_3 = c\n");
     assert_eq!(resolve("groq:llama", &e).unwrap().keys, ["a", "c"]);

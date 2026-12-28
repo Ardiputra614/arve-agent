@@ -192,8 +192,14 @@ fn body_for(req: &Value, t: &Target) -> Value {
 
 // ---------------------------------------------------------------- istirahat (cooldown)
 
-/// (entri, urutan key) → sampai kapan dicoba paling akhir.
-type Cooling = Mutex<HashMap<(String, usize), Instant>>;
+/// (entri, urutan key) → sampai kapan dicoba paling akhir, dan berapa kali berturut-turut kena limit.
+type Cooling = Mutex<HashMap<(String, usize), Rest>>;
+
+#[derive(Clone, Copy)]
+struct Rest {
+    until: Instant,
+    strikes: u32,
+}
 
 struct State {
     dir: PathBuf,
@@ -201,12 +207,36 @@ struct State {
     active: AtomicUsize,
 }
 
-fn rest_for(status: u16, retry_after: Option<u64>) -> u64 {
+fn rest_for(status: u16, retry_after: Option<u64>, strikes: u32) -> u64 {
     match status {
-        429 => retry_after.unwrap_or(60).clamp(5, 3600),
+        // tanpa petunjuk penyedia: 15, 30, 60, 120, 240, lalu 300 detik; kembali ke awal setelah berhasil
+        429 => retry_after.unwrap_or_else(|| (15u64 << strikes.min(5)).min(300)).clamp(5, 3600),
         401..=403 => 600,
         400 | 404 | 413 | 422 => 0, // soal permintaannya (mis. konteks kepanjangan), bukan penyedianya
         _ => 120,
+    }
+}
+
+/// Pesan yang berarti kena limit atau saldo habis, apa pun status HTTP-nya (mis. Groq memakai 413).
+const LIMIT_WORDS: &[&str] = &[
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    "tokens per minute",
+    "requests per minute",
+    "quota exceeded",
+    "exceeded your current quota",
+    "insufficient credit",
+    "credit balance is too low",
+    "overloaded",
+];
+
+fn classify(status: u16, message: &str) -> u16 {
+    let message = message.to_lowercase();
+    if !matches!(status, 401..=403) && LIMIT_WORDS.iter().any(|w| message.contains(w)) {
+        429
+    } else {
+        status
     }
 }
 
@@ -306,7 +336,7 @@ fn attempt(t: &Target, key: &str, body: &Value, wait: Duration) -> Result<Reply,
         let mut text = Vec::new();
         let _ = reader.take(4096).read_to_end(&mut text);
         let reason = format!("HTTP {status}: {}", error_text(&String::from_utf8_lossy(&text)));
-        return Err(Failure { status, retry_after, reason });
+        return Err(Failure { status: classify(status, &reason), retry_after, reason });
     }
     if !content_type.contains("event-stream") {
         let mut full = Vec::new();
@@ -348,7 +378,11 @@ fn attempt(t: &Target, key: &str, body: &Value, wait: Duration) -> Result<Reply,
         if let Some(data) = first_data(&head) {
             let v: Value = serde_json::from_str(&data).unwrap_or(Value::Null);
             if !v["error"].is_null() && v["choices"].is_null() {
-                return Err(failure(0, format!("galat: {}", error_text(&data))));
+                let reason = format!("galat: {}", error_text(&data));
+                return Err(failure(classify(0, &reason), reason));
+            }
+            if data == "[DONE]" {
+                return Err(failure(0, "jawaban kosong"));
             }
             break;
         }
@@ -391,7 +425,7 @@ fn route(state: &State, env: &Env, entries: &[String], request: &Value, limits: 
     }
     {
         let cooling = state.cooling.lock().unwrap_or_else(|e| e.into_inner());
-        queue.sort_by_key(|(e, _, i)| cooling.get(&(e.clone(), *i)).is_some_and(|until| *until > now));
+        queue.sort_by_key(|(e, _, i)| cooling.get(&(e.clone(), *i)).is_some_and(|r| r.until > now));
     }
     let mut skip: Vec<String> = Vec::new(); // entri yang galatnya bukan soal key
     for (n, (entry, target, key_index)) in queue.iter().enumerate() {
@@ -415,11 +449,15 @@ fn route(state: &State, env: &Env, entries: &[String], request: &Value, limits: 
                 return Ok(Success { reply, entry: entry.clone(), note });
             }
             Err(f) => {
-                let rest = rest_for(f.status, f.retry_after);
-                if rest > 0 {
-                    let until = Instant::now() + Duration::from_secs(rest);
+                {
                     let mut cooling = state.cooling.lock().unwrap_or_else(|e| e.into_inner());
-                    cooling.insert((entry.clone(), *key_index), until);
+                    let slot = (entry.clone(), *key_index);
+                    let strikes = cooling.get(&slot).map_or(0, |r| r.strikes);
+                    let rest = rest_for(f.status, f.retry_after, strikes);
+                    if rest > 0 {
+                        let strikes = if f.status == 429 { strikes + 1 } else { strikes };
+                        cooling.insert(slot, Rest { until: Instant::now() + Duration::from_secs(rest), strikes });
+                    }
                 }
                 let label = if target.keys.len() > 1 { format!("{entry} (key {})", key_index + 1) } else { entry.clone() };
                 eprintln!("arve-router: {label} gagal: {}", f.reason);
