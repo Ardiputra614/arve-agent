@@ -389,6 +389,15 @@ Agent lalu mengunduh ulang perakitnya sendiri bila yang ada di folder kerja masi
 - Maskot dan logo: PNG di folder kerja (mis. `brand/maskot.png`, `brand/logo.png`).
 - Hasil dikirim ke chat (aplikasi, dashboard, Telegram) dan tersimpan di Dokumen. Contoh permintaan: *"buat poster feed IG: Stok barang sering nggak cocok?, kata 'cocok' kuning, pill SEGERA HADIR, CTA Ikuti @arvepos"*.
 
+**Video promo otomatis — skill `video-promo`:** minta *"buatkan video promo arvemart.com"*. Hasilnya video vertikal 12 atau 15 detik (1080×1920, 30 fps, musik buatan sendiri) yang dikirim ke chat.
+
+- AI hanya menulis naskah dan memilih potongan (JSON kecil, jadi model gratis pun bisa); tool `video_promo` memeriksa aturan tanpa AI lalu merender dengan Pillow, numpy, dan ffmpeg. Tidak memakai AI video berbayar.
+- Potongan: 4 tema warna, 3 gaya judul, 4 partikel, 3 gerak HP, 3 tata kartu, 2 transisi; diacak kalau tidak diminta.
+- Aturan: pembuka, 2-3 isi, penutup (tiap 3 detik); maksimal 2 baris 4 kata; tanpa harga, diskon, atau klaim yang tidak ada di situs; tidak boleh sama dengan 5 video terakhir (`video/riwayat.json`).
+- Gambar: diambil dari situsmu (`video/aset/<situs>/`), kartu buatan sendiri dari nama layanan, atau file kirimanmu. Layar HP memakai tangkapan layar web bila kamu mengirimnya, kalau tidak gambar situs.
+- Posting tetap menunggu persetujuanmu.
+- Paket `python3-pil`, `python3-numpy`, `ffmpeg` dipasang installer / `arve update`. Di VPS dengan batas CPU bawaan (50%), satu video butuh beberapa menit dan memakai sekitar 370 MB memori selama render.
+
 **Membaca gambar:** kirim foto (atau gambar sebagai file) ke bot, boleh dengan keterangan — mis. *"cek poster ini, ada typo?"*. Foto disimpan di `telegram/` dalam folder kerja lalu dilihat AI. Agent juga bisa melihat gambar di folder kerja sendiri (tool `view_image`), mis. memeriksa poster yang baru dibuatnya. Syarat: **model yang mendukung gambar (vision)** — bila model tidak bisa, bot memberi tahu agar memilih model lain lewat `/models`. Gambar hanya dikirim ke AI pada giliran itu; di riwayat diganti catatan agar tidak boros token.
 
 Contoh: *"buat 3 poster promo Lirasa ukuran IG feed, caption, lalu tunggu persetujuanku sebelum dijadwalkan di Buffer"*.
@@ -573,7 +582,7 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   Di aplikasi Android (1.0.8+, server 2.14.0+): **Setelan → Skill → Perbarui**, tanpa terminal.
   **Pencari skill** (server 2.15.0+, aplikasi 1.0.9+): kolom cari di **Setelan → Skill**. Server yang mencari, bukan AI, jadi nol token dan hasilnya tidak masuk prompt. Sumbernya katalog ±700 skill dari 16 repo GitHub publik (Anthropic, OpenAI, Google, Vercel, Flutter, Supabase, Cloudflare, HashiCorp, Expo, Remotion, Hugging Face, dan beberapa kumpulan komunitas; daftarnya di `arve/skill_search.py`). Katalog disimpan di `~/.arve/skill-catalog.json`, diunduh saat pencarian pertama, dan disegarkan tiap 7 hari. Tambah repo lewat `.env`: `ARVE_SKILL_REPOS=owner/repo,owner2/repo2`, atau ketik `owner/repo` di kolom cari untuk melihat isi satu repo.
   Batas pencari: hanya repo di katalog (bukan seluruh GitHub), repo publik, dan mencocokkan kata (bukan makna). Melihat dan memasang skill memakai API GitHub, jatahnya 60 permintaan/jam tanpa `GITHUB_TOKEN`. Ada di katalog bukan berarti sudah diperiksa: baca isinya di layar pratinjau sebelum memasang. Tiap skill terpasang menambah satu baris pendek di prompt, jadi pasang yang dipakai saja.
-  Skill tambahan dari repo ini ada di folder `skills/` (mis. `poster-sosmed`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
+  Skill tambahan dari repo ini ada di folder `skills/` (`poster-sosmed` dan `video-promo`, lihat bagian 6b). Installer dan `arve update` memasangnya ke `~/.arve/skills/` bila belum ada; skill yang sudah ada tidak ditimpa, dan skill yang kamu hapus tidak dipasang lagi (dicatat di `~/.arve/skills/.dari-repo`).
   Batas: 60 file / 2 MB per skill. Skrip di dalamnya disimpan tanpa izin eksekusi dan tidak pernah dijalankan otomatis.
   Skill adalah instruksi untuk agent: baca dulu isinya bila sumbernya tidak kamu kenal. Repo private: set `GITHUB_TOKEN`.
   Hanya kamu yang bisa memasang skill (perintah), bukan agent sendiri.
@@ -663,7 +672,7 @@ Lihat `/mcp` untuk memastikan status "tersambung".
 
 Sudah otomatis:
 - Tool Buffer, Composio, dan tool perusahaan hanya dikirim ke AI saat dibutuhkan, dan hanya di chat yang memakainya.
-- Tool yang jarang dipakai (`schedule_task`, `list_tasks`, `delete_task`, `generate_image`, `view_image`, `save_skill`, `documents`, `permission_rules`, `multi_edit`, `send_to_user`) hanya dikirim bila pesan menyebut kebutuhannya (mis. "jadwalkan", "poster", "kirim", "refactor", "izin") atau skill yang dimuat menyebut namanya. Kalau perlu di luar itu, agent memanggil `use_tools`. `use_integration` hanya dikirim bila ada koneksi.
+- Tool yang jarang dipakai (`schedule_task`, `list_tasks`, `delete_task`, `generate_image`, `view_image`, `save_skill`, `documents`, `permission_rules`, `multi_edit`, `send_to_user`, `video_promo`) hanya dikirim bila pesan menyebut kebutuhannya (mis. "jadwalkan", "poster", "kirim", "refactor", "izin") atau skill yang dimuat menyebut namanya. Kalau perlu di luar itu, agent memanggil `use_tools`. `use_integration` hanya dikirim bila ada koneksi.
 - Skill hanya dikirim nama dan deskripsi pendeknya (100 huruf); isi lengkap dimuat lewat `load_skill` saat dipakai.
 - Prompt dasar dibuat pendek. Penjelasan panjang soal izin hanya ikut bila kamu membahas izin; status izinnya (mode, Mode bebas, jumlah aturan) selalu ada. Memori dikirim maksimal 2.000 huruf terakhir, catatan yang sama persis cukup sekali.
 - Mode perusahaan: baris template yang masih "(TULIS DI SINI)" tidak dikirim, pesan yang sedang dijawab tidak ikut di papan tugas, dan papan tugas maksimal 20 baris.

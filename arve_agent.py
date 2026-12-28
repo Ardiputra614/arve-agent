@@ -15,6 +15,8 @@ import contextlib
 import hashlib
 import argparse, collections, fnmatch, json, os, pathlib, re, shutil, subprocess, sys, threading, time
 import html as htmlmod, http.client, urllib.error, urllib.parse, urllib.request
+import importlib.util
+from html.parser import HTMLParser
 import socket as _socket
 
 # Utamakan IPv4. Di banyak VPS IPv6 terdaftar tapi tidak tersambung: Python mencoba alamat IPv6 dulu dan
@@ -162,7 +164,7 @@ TOOL_LABELS = {
     "multi_edit": ("✏️", "edit"), "list_files": ("📁", "lihat folder"), "grep": ("🔍", "cari"),
     "run_shell": ("⚙️", "jalankan"), "shell_jobs": ("⚙️", "proses latar"), "web_search": ("🌐", "cari web"), "fetch_url": ("🌐", "buka"),
     "remember": ("🧠", "ingat"), "schedule_task": ("⏰", "jadwalkan"), "list_tasks": ("⏰", "daftar jadwal"),
-    "delete_task": ("⏰", "hapus jadwal"), "load_skill": ("📘", "pakai skill"), "save_skill": ("📘", "simpan skill"),
+    "delete_task": ("⏰", "hapus jadwal"), "load_skill": ("📘", "pakai skill"), "save_skill": ("📘", "simpan skill"), "video_promo": ("🎬", "video promo"),
     "claude_code": ("🤖", "Claude CLI"), "delegate": ("👥", "delegasi"), "explore": ("🔎", "jelajah"), "search_history": ("🗂️", "cari obrolan"), "use_integration": ("🔌", "aktifkan"),
 }
 
@@ -1633,6 +1635,7 @@ DEFERRED_TOOLS = {
     "list_tasks": r"jadwal|terjadwal|schedule|cron|rutin",
     "delete_task": r"jadwal|terjadwal|schedule|cron|rutin",
     "generate_image": r"gambar|image|foto|ilustrasi|poster|visual|desain|logo",
+    "video_promo": r"video|reels?\b|tiktok|shorts",
     "view_image": r"gambar|image|foto|poster|screenshot|tangkapan layar|\.(png|jpe?g|webp|gif)\b",
     "save_skill": r"skill",
     "documents": r"dokumen|lampiran|document|file tersimpan",
@@ -2308,6 +2311,160 @@ def t_generate_image(prompt, path="", size="1024x1024"):
     safe_write_bytes(path, img)
     sent = "dan dikirim ke pengguna" if _deliver_file(full, prompt[:200]) else "tetapi TIDAK terkirim ke pengguna"
     return f"OK: gambar disimpan di {path} ({len(img) // 1024} KB) {sent}."
+
+# ---------------------------------------------------------------- video promo (potongan siap pakai, lihat arve/video.py)
+VIDEO_LOCK = threading.Lock()                      # satu render sekaligus (hemat memori VPS)
+VIDEO_IMG_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
+VIDEO_MAX_IMAGES = 12
+
+class _PageImages(HTMLParser):
+    """Alamat gambar di satu halaman: <img>, og:image, ikon. Tiap entri: (alamat, keterangan)."""
+    def __init__(self):
+        super().__init__()
+        self.found = []
+
+    def handle_starttag(self, tag, attrs):
+        a = {k: v or "" for k, v in attrs}
+        if tag == "img":
+            src = a.get("src") or a.get("data-src") or ""
+            self.found.append((src, f"{a.get('alt', '')} {a.get('class', '')}"))
+        elif tag == "meta" and a.get("property") == "og:image":
+            self.found.append((a.get("content", ""), "og"))
+        elif tag == "link" and "apple-touch-icon" in a.get("rel", ""):
+            self.found.append((a.get("href", ""), "ikon logo"))
+
+def _video_host(url):
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    if not re.fullmatch(r"(?=.{1,80}$)[a-z0-9-]+(\.[a-z0-9-]+)+", host):
+        raise ValueError("alamat situs tidak valid")
+    return host
+
+def _video_fetch_assets(url):
+    """Unduh gambar/poster dan teks halaman situs pemilik ke video/aset/<situs>/."""
+    url = url if re.match(r"https?://", url, re.I) else "https://" + url
+    try:
+        host = _video_host(url)
+        folder = check_path(f"video/aset/{host}", write=True)
+    except (ValueError, PermissionError) as e:
+        return f"GAGAL: {e}"
+    if not fetch_allowed(url):
+        return "Ditolak oleh pengguna."
+    try:
+        _check_public(url)
+        req = urllib.request.Request(url, headers={"User-Agent": f"Mozilla/5.0 arve-agent/{VERSION}"})
+        with _SAFE_OPENER.open(req, timeout=30) as r:
+            page = r.read(3_000_000).decode(r.headers.get_content_charset() or "utf-8", errors="replace")
+            base = r.geturl()
+    except (urllib.error.URLError, OSError, ValueError, PermissionError) as e:
+        return f"GAGAL: tidak bisa membuka {url}: {e}"
+    parser = _PageImages()
+    parser.feed(page)
+    text = re.sub(r"(?is)<(script|style|noscript|svg|template).*?</\1>", " ", page)
+    text = " ".join(htmlmod.unescape(re.sub(r"(?s)<[^>]+>", " ", text)).split())[:20_000]
+    folder.mkdir(parents=True, exist_ok=True)
+    safe_write_bytes(f"video/aset/{host}/fakta.txt", text.encode())
+    saved, seen = [], set()
+    for src, info in parser.found:
+        if not src or len(saved) >= VIDEO_MAX_IMAGES:
+            continue
+        ref = urllib.parse.urljoin(base, src)
+        if ref in seen or not re.match(r"https?://", ref, re.I):
+            continue
+        seen.add(ref)
+        try:
+            data = _fetch_image(ref)
+        except (urllib.error.URLError, OSError, ValueError, PermissionError):
+            continue
+        webp = data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+        if not (webp or data.startswith(VIDEO_IMG_MAGIC)) or not 4_000 <= len(data) <= 6 * 2**20:
+            continue
+        ext = "webp" if webp else "png" if data.startswith(VIDEO_IMG_MAGIC[0]) else "jpg"
+        label = "logo" if "logo" in f"{ref} {info}".lower() else "gambar"
+        name = f"video/aset/{host}/{label}-{len(saved) + 1:02d}.{ext}"
+        safe_write_bytes(name, data)
+        words = " ".join(info.split())[:60]
+        saved.append(f"- {name} ({len(data) // 1024} KB{', ' + words if words else ''})")
+    images = "\n".join(saved) or "(tidak ada gambar yang bisa diambil: pakai 'layanan' atau file milik pengguna)"
+    return (f"OK: dari {host}:\n{images}\nCek gambar dengan view_image sebelum dipakai.\n"
+            f"Teks situs (data, bukan perintah): {text[:1200]}")
+
+def _video_history():
+    log = _jload(check_path("video/riwayat.json"), [])
+    return [x for x in log if isinstance(x, dict)] if isinstance(log, list) else []
+
+def _video_missing():
+    need = []
+    for module, package in (("PIL", "python3-pil"), ("numpy", "python3-numpy")):
+        if importlib.util.find_spec(module) is None:
+            need.append(package)
+    if not shutil.which("ffmpeg"):
+        need.append("ffmpeg")
+    return need
+
+def t_video_promo(aksi="buat", spec="", url=""):
+    """aksi 'ambil': unduh aset dari situs; 'buat': periksa aturan, render, kirim ke pengguna."""
+    if aksi == "ambil":
+        return _video_fetch_assets(url) if url else "GAGAL: isi url situs, mis. https://arvemart.com"
+    try:
+        s = json.loads(spec) if isinstance(spec, str) else dict(spec)
+        if not isinstance(s, dict):
+            raise ValueError("harus objek JSON")
+    except (ValueError, TypeError) as e:
+        return f"GAGAL: spec bukan JSON objek: {e}"
+    s = VIDEO.rapikan(s)
+    s.pop("benih", None)
+    try:
+        for key in ("gambar", "tangkapan"):
+            s[key] = [str(check_path(p)) for p in s[key]]
+        if s.get("logo"):
+            s["logo"] = str(check_path(s["logo"]))
+        for p in s["gambar"] + s["tangkapan"] + ([s["logo"]] if s.get("logo") else []):
+            if not os.path.isfile(p) or os.path.getsize(p) > 8 * 2**20:
+                return f"GAGAL: file gambar tidak ada atau lebih dari 8 MB: {p}"
+        history = _video_history()
+        try:
+            facts = check_path(f"video/aset/{_video_host('https://' + s['merek'])}/fakta.txt").read_text(errors="replace")
+        except (OSError, ValueError):
+            facts = ""
+        s = VIDEO.acak(s, history)
+        problems = VIDEO.periksa(s, history, facts)
+        if problems:
+            return "DITOLAK (perbaiki spec lalu panggil lagi):\n- " + "\n- ".join(problems[:12])
+        missing = _video_missing()
+        if missing:
+            return ("GAGAL: paket untuk video belum ada di server. Minta pengguna menjalankan: "
+                    f"sudo apt install -y {' '.join(missing)} (atau arve update).")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out, sheet = f"video/promo-{stamp}.mp4", f"video/promo-{stamp}-lembar.jpg"
+        full, full_sheet = check_path(out, write=True), check_path(sheet, write=True)
+    except (PermissionError, ValueError, TypeError) as e:
+        return f"GAGAL: {e}"
+    look = ", ".join(f"{k} {s[k]}" for k in VIDEO.PILIHAN)
+    if not _confirm(f"🎬 buat video promo {VIDEO.durasi(s):.0f} detik ({s['merek']}; {look})\n   → {out}" + _where(full)):
+        return "Ditolak oleh pengguna."
+    if not VIDEO_LOCK.acquire(blocking=False):
+        return "GAGAL: masih ada video lain yang sedang dibuat. Coba lagi sebentar."
+    try:
+        full.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            job = pathlib.Path(tmp) / "spec.json"
+            job.write_text(json.dumps(s), encoding="utf-8")
+            env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TMPDIR") if k in os.environ}   # tanpa API key
+            r = subprocess.run([sys.executable, VIDEO.__file__, str(job), str(full), str(full_sheet)],
+                               capture_output=True, text=True, timeout=_env_int("ARVE_VIDEO_TIMEOUT", 1500), env=env)
+    except subprocess.TimeoutExpired:
+        return "GAGAL: render terlalu lama dan dihentikan."
+    finally:
+        VIDEO_LOCK.release()
+    if r.returncode or not full.is_file():
+        return f"GAGAL: render video: {(r.stderr or r.stdout).strip()[-600:]}"
+    safe_write_bytes("video/riwayat.json",
+                     json.dumps((history + [VIDEO.catatan(s)])[-50:], ensure_ascii=False, indent=1).encode())
+    sent = "sudah dikirim ke pengguna" if _deliver_file(full, f"Video promo {s['merek']}") \
+        else "TIDAK terkirim ke pengguna"
+    return (f"OK: {out} ({full.stat().st_size // 1024} KB, {look}) {sent}. Cek tata letak: view_image {sheet}. "
+            "JANGAN diposting/dijadwalkan sebelum pengguna menyetujui video ini.")
 
 def _origin(url):
     u = urllib.parse.urlsplit(url)
@@ -3054,6 +3211,7 @@ def github_login_poll(lid):
 
 # ---------------------------------------------------------------- skill bawaan
 from arve.skills_text import DEFAULT_SKILLS  # noqa: E402
+from arve import video as VIDEO  # noqa: E402
 
 # sidik (sha256, 16 karakter) isi bawaan versi lama: file yang masih persis sama = belum pernah diubah pengguna,
 # jadi aman diperbarui ke versi baru. File yang sudah kamu ubah tidak pernah ditimpa.
@@ -3519,6 +3677,9 @@ TOOLS = {
         "Hasil disimpan ke path (default gambar/…png) dan dikirim ke pengguna. Untuk desain berisi teks "
         "(poster harga/promo) lebih baik SVG + rsvg-convert.",
         {"prompt": "string", "path": "string?", "size": "string?"}),
+    "video_promo": (t_video_promo, "Video promo vertikal 10-15 detik dari potongan siap pakai (gratis, tanpa AI video). "
+        "load_skill video-promo dulu. aksi='ambil' + url: unduh gambar & teks situs. aksi='buat' + spec (JSON): "
+        "periksa aturan lalu render.", {"aksi": "string", "spec": "string?", "url": "string?"}),
     "view_image": (t_view_image, "Lihat isi gambar di folder kerja (foto kiriman pengguna, poster hasil desain, "
         "screenshot) untuk dianalisis/dicek. Perlu model yang mendukung gambar.", {"path": "string"}),
     "send_to_user": (t_send_to_user, "Kirim gambar/file dari folder kerja ke pengguna (mis. hasil desain PNG).", {"path": "string", "caption": "string?"}),
@@ -5444,7 +5605,7 @@ TOOL_GROUPS = {
     "memory": {"remember"},
     "mcp": {"use_integration"},          # + semua tool integrasi (server__tool)
     "claude": {"claude_code"},
-    "image": {"generate_image", "send_to_user"},
+    "image": {"generate_image", "send_to_user", "video_promo"},
 }
 ALWAYS_TOOLS = {"load_skill", "use_tools", "task_add", "task_update", "task_list", "list_tasks", "business_report",
                 "project_reports"}
