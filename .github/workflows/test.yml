@@ -62,6 +62,8 @@ jobs:
         run: |
           command -v rsvg-convert && command -v fc-match
           fc-list : family | grep -qi '^inter'
+          command -v ffmpeg && python3 -c 'import PIL, numpy'
+          sudo test -f /home/arve/.arve/skills/video-promo/SKILL.md
           test "$(sudo stat -c '%U' /home/arve/.arve/skills/poster-sosmed/SKILL.md)" = "arve"
           sudo -u arve grep -qx poster-sosmed /home/arve/.arve/skills/.dari-repo
           sudo ARVE_NONINTERACTIVE=1 bash install.sh | tee /tmp/ulang.txt
