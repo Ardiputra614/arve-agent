@@ -167,7 +167,7 @@ const ico=k=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-
 const PAGES=[["chat","Chat","Minta apa saja; kirim gambar dan dokumen"],
  ["tugas","Sekarang","Yang menunggu kamu, sedang dikerjakan, dan terjadwal"],["tasks","Semua tugas","Tambah, ubah status, batalkan, hapus"],
  ["approvals","Persetujuan","Aksi berisiko dan riwayat keputusanmu"],["automations","Jadwal","Tugas terjadwal: buat, jalankan, matikan, hapus"],
- ["setelan","Setelan",""],["integrations","Koneksi","Server MCP dan laporan bisnis"],["model","Model","Provider dan model yang dipakai agent"],
+ ["setelan","Setelan",""],["integrations","Koneksi","Server MCP dan laporan bisnis"],["model","Model","Provider dan model yang dipakai agent"],["router","Router","Penyedia, combo, dan tes model"],
  ["usage","Pemakaian","Token per hari dan per model"],["perms","Aturan izin","Jangan pernah, tanya dulu, atau tidak usah tanya; batas keras"],
  ["skills","Skill","Lihat, ubah, buat, dan hapus skill"],["rules","Aturan & Memori","AGENTS.md global, memori agent, dan mcp.json"],
  ["documents","Dokumen","File yang disimpan dan lampiran chat"],["reports","Laporan masuk","Projek yang mengirim ringkasan ke agent, dan cara memasangnya"],
@@ -177,7 +177,7 @@ const PAGES=[["chat","Chat","Minta apa saja; kirim gambar dan dokumen"],
 const SECTIONS=[["chat","Chat"],["tugas","Tugas"],["setelan","Setelan"]];
 const TASKTABS=["tugas","tasks","approvals","automations"];
 // kelompok Setelan: [judul, ikon, keterangan, halaman]
-const SETUP=[["Koneksi","integrations","GitHub dan server MCP",["integrations"]],["Model dan pemakaian","model","Model aktif dan pemakaian token",["model","usage"]],
+const SETUP=[["Koneksi","integrations","GitHub dan server MCP",["integrations"]],["Model dan pemakaian","model","Model aktif, combo, dan pemakaian token",["model","router","usage"]],
  ["Izin","perms","Aturan izin, mode bebas, batas keras",["perms"]],["Skill dan memori","skills","Pasang skill, aturan, ingatan",["skills","rules"]],
  ["File","documents","Dokumen, lampiran, laporan masuk",["documents","reports"]],["Keamanan dan sistem","settings","Ringkasan, perangkat, audit, log, restart",["overview","settings","logs","audit"]],
  ["Lanjutan","agents","Mode perusahaan dan divisi",["agents"]]];
@@ -468,6 +468,48 @@ async agents(){const s=await papi("/status");
       $("#cstop").onclick=async()=>{try{toast((await papi("/company/schedule",{schedule:""})).info);go("agents")}catch(x){fail(x)}}}
     if(k==="cfg")editor(el,{title:"settings.json",hint:"Setelan mode perusahaan, termasuk izin otomatis per divisi. Harus JSON valid.",text:c.settings,save:t=>papi("/company/settings",{text:t})});
    }catch(x){el.innerHTML=`<div class="empty s-failed">${esc(x.message)}</div>`}})},
+async router(){
+  $("#content").innerHTML=`<div class="card"><h3>Penyedia</h3><p class="hint" id="rst">…</p><div class="list" id="rp"></div></div>
+  <div class="card"><h3>Combo</h3><p class="hint">Model dicoba dari atas. Kena limit, galat, atau terlalu lambat: pindah ke bawahnya.</p><div class="list" id="rc"></div>
+  <div class="tools" style="margin-top:12px"><input id="cn" placeholder="nama combo, mis. kerja" size="20"><select id="cp"></select><input id="cm" list="cml" placeholder="model (cari atau ketik)" style="flex:1"><datalist id="cml"></datalist><button class="btn" id="cadd">Tambah model</button></div>
+  <p class="k" id="cerr"></p><div class="list" id="cs"></div>
+  <div class="tools" style="margin-top:10px"><button class="btn pri" id="csv">Simpan combo</button><button class="btn" id="cnew">Kosongkan</button></div></div>
+  <div class="card"><h3>Aplikasi luar</h3><p class="hint" id="xst">…</p><div class="list" id="xk"></div>
+  <div class="tools" style="margin-top:10px"><input id="xn" placeholder="nama aplikasi, mis. cursor" size="22"><input id="xt" type="number" min="1" placeholder="token per hari (200000)"><button class="btn" id="xadd">Buat key</button></div>
+  <p class="k" id="xnew" style="word-break:break-all;user-select:all"></p></div>`;
+  let data=null,sel=[];
+  const test=async(m,el)=>{el.textContent="menguji…";el.className="k";
+    try{const r=await papi("/router/test",{model:m});el.textContent=(r.ok?"✅ ":"❌ ")+r.info}catch(x){el.textContent="❌ "+x.message}};
+  const drawSel=()=>{$("#cs").innerHTML=sel.map((m,i)=>`<div class="li"><span>${i+1}. ${esc(m)} <span class="k" data-o="${i}"></span></span><span class="tools"><button class="btn sm" data-t="${i}">Tes</button><button class="btn sm" data-u="${i}" title="Naikkan">↑</button><button class="btn bad sm" data-x="${i}">Lepas</button></span></div>`).join("")||'<div class="empty">Belum ada model dipilih.</div>';
+    $("#cs").querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>test(sel[b.dataset.t],$(`#cs [data-o="${b.dataset.t}"]`)));
+    $("#cs").querySelectorAll("[data-u]").forEach(b=>b.onclick=()=>{const i=+b.dataset.u;if(i){[sel[i-1],sel[i]]=[sel[i],sel[i-1]];drawSel()}});
+    $("#cs").querySelectorAll("[data-x]").forEach(b=>b.onclick=()=>{sel.splice(+b.dataset.x,1);drawSel()})};
+  const act=async body=>{try{toast((await papi("/router/combo",body)).info.split("\n")[0]);await load()}catch(x){fail(x)}};
+  const list=async()=>{const p=$("#cp").value;$("#cm").value="";$("#cml").innerHTML="";$("#cerr").textContent="";
+    try{const r=await api_models(p);if($("#cp").value!==p)return;$("#cml").innerHTML=r.models.map(m=>`<option value="${esc(m)}">`).join("");$("#cerr").textContent=r.error||""}catch(x){fail(x)}};
+  const api_models=p=>papi("/router/models?provider="+encodeURIComponent(p));
+  const load=async()=>{data=await papi("/router");
+    $("#rst").textContent=data.router.running?"Router aktif di "+data.router.url+" (kunci: ARVE_ROUTER_KEY di .env)":"Router belum menyala; combo tetap jalan dengan cara bawaan.";
+    $("#rp").innerHTML=data.providers.map(p=>`<div class="li"><span><b>${esc(p.name)}</b> <span class="k">${p.login?"login aktif":p.keys?p.keys+" key":p.ready?"siap":"belum diisi"}${p.login_command&&!p.login?" · login di server: "+esc(p.login_command):""}</span></span>
+      <span class="tools"><span class="pill ${p.ready?"s-ok":""}">${p.ready?"siap":"-"}</span>${p.web_key?`<button class="btn sm" data-k="${esc(p.env)}" data-n="${p.keys}">${p.keys?"Tambah/ganti key":"Isi API key"}</button>`:""}</span></div>`).join("");
+    $("#rp").querySelectorAll("[data-k]").forEach(b=>b.onclick=async()=>{let key=b.dataset.k;
+      const n=prompt("Key ke berapa? 1 = utama, 2 sampai 5 = cadangan saat kena limit",String(Math.min(+b.dataset.n+1,5)));if(!n)return;if(+n>1)key+="_"+(+n);
+      const v=prompt("Tempel "+key+":");if(!v)return;try{toast((await papi("/router/key",{key,value:v})).info);await load()}catch(x){fail(x)}});
+    const names=Object.keys(data.combos).sort();
+    $("#rc").innerHTML=names.map(n=>`<div class="li"><span><b>${esc(n)}</b> ${n===data.active?'<span class="pill s-ok">dipakai</span>':""}<br><span class="k">${data.combos[n].map(esc).join(" → ")}</span></span><span class="tools"><button class="btn sm" data-use="${esc(n)}">Pakai</button><button class="btn sm" data-ed="${esc(n)}">Ubah</button><button class="btn bad sm" data-del="${esc(n)}">Hapus</button></span></div>`).join("")||'<div class="empty">Belum ada combo.</div>';
+    $("#rc").querySelectorAll("[data-use]").forEach(b=>b.onclick=()=>act({action:"use",name:b.dataset.use}));
+    $("#rc").querySelectorAll("[data-ed]").forEach(b=>b.onclick=()=>{$("#cn").value=b.dataset.ed;sel=[...data.combos[b.dataset.ed]];drawSel()});
+    $("#rc").querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{if(confirm(`Hapus combo ${b.dataset.del}?`))act({action:"delete",name:b.dataset.del})});
+    $("#xst").textContent=data.external.enabled?`Aktif di ${location.origin}/v1 (wajib https). Model = nama combo.`:"Mati. Nyalakan di server: arve apikey on, lalu arve restart.";
+    $("#xk").innerHTML=data.external.keys.map(k=>`<div class="li"><span><b>${esc(k.name)}</b> <span class="k">hari ini ${num(k.tokens_today)} / ${num(k.daily_tokens)} token · ${k.requests_today} permintaan</span></span><button class="btn bad sm" data-rv="${esc(k.name)}">Cabut</button></div>`).join("")||'<div class="empty">Belum ada key.</div>';
+    $("#xk").querySelectorAll("[data-rv]").forEach(b=>b.onclick=async()=>{if(!confirm(`Cabut key ${b.dataset.rv}?`))return;try{await papi("/router/apikey",{action:"revoke",name:b.dataset.rv});await load()}catch(x){fail(x)}});
+    if(!$("#cp").value){$("#cp").innerHTML=data.providers.map(p=>`<option>${esc(p.name)}</option>`).join("");const r=data.providers.find(p=>p.ready);if(r)$("#cp").value=r.name;list()}};
+  $("#cp").onchange=list;
+  $("#cadd").onclick=()=>{const m=$("#cm").value.trim();const e=m?$("#cp").value+":"+m:$("#cp").value;if(sel.includes(e))return toast("Sudah dipilih",1);sel.push(e);$("#cm").value="";drawSel()};
+  $("#csv").onclick=()=>{const n=$("#cn").value.trim();if(!n||!sel.length)return toast("Isi nama dan pilih minimal satu model",1);act({action:"save",name:n,members:sel})};
+  $("#cnew").onclick=()=>{sel=[];$("#cn").value="";drawSel()};
+  $("#xadd").onclick=async()=>{try{const r=await papi("/router/apikey",{action:"add",name:$("#xn").value.trim(),daily_tokens:$("#xt").value});$("#xnew").textContent="Simpan sekarang, hanya tampil sekali: "+r.key;$("#xn").value="";await load()}catch(x){fail(x)}};
+  drawSel();await load()},
 async model(){
   $("#content").innerHTML=`<div class="card"><h3>Model aktif</h3><p class="hint" id="cur">…</p>
   <div class="tools"><select id="mp" title="Provider"></select><input id="mq" class="q" placeholder="Cari model…" style="flex:1"><input id="mm" placeholder="atau ketik ID model" size="26"><button class="btn pri" id="msv">Pakai model ini</button></div>

@@ -227,3 +227,18 @@ bisa dipakai sebagai cadangan. Tidak perlu menyiapkan apa pun: server memakai OA
 `arve connect github` (ganti dengan `GITHUB_CLIENT_ID` bila punya sendiri, Device Flow harus aktif). Token juga disimpan
 sebagai `GITHUB_TOKEN` untuk alat GitHub bawaan. Kode perangkat hanya disimpan di memori server dan
 tidak pernah dikirim ke aplikasi.
+
+## Router combo
+
+Dipakai halaman Router di dashboard dan aplikasi. Server lama menjawab 404 `rute tidak ada`.
+
+| Rute | Isi |
+|---|---|
+| `GET /api/v1/router` | `providers` (nama, `ready`, `keys`, `login`, `login_command`, `env`, `web_key`), `combos`, `active`, `router`, `external` |
+| `GET /api/v1/router/models?provider=groq` | `models`, `error` |
+| `POST /api/v1/router/combo` | `{"action":"save","name":"kerja","members":["groq:llama","deepseek"]}` · `use` · `delete` |
+| `POST /api/v1/router/test` | `{"model":"groq:llama"}` → `ok`, `info` (satu pesan sangat pendek ke penyedia itu) |
+| `POST /api/v1/router/key` | `{"key":"GROQ_API_KEY_2","value":"…"}`: hanya key penyedia; langsung berlaku |
+| `POST /api/v1/router/apikey` | `{"action":"add","name":"cursor","daily_tokens":200000}` → `key` (sekali saja) · `revoke` |
+
+API key penyedia tidak pernah dikembalikan.

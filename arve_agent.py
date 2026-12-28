@@ -34,15 +34,18 @@ VERSION = "2.19.0"
 HOME = pathlib.Path.home() / ".arve"
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/ di samping file ini
 from arve import db as DB  # noqa: E402
+from arve import external as EXT  # noqa: E402
 from arve import skill_search as SKILLCAT  # noqa: E402
 from arve import business as BIZ  # noqa: E402
 from arve import cards as CARDS  # noqa: E402
 from arve import chatgpt as CHATGPT  # noqa: E402
 from arve import combo as COMBO  # noqa: E402
 from arve import files as FILES  # noqa: E402
+from arve import gemini as GEMINI  # noqa: E402
 from arve import inbox as INBOX  # noqa: E402
 from arve import panel_auth as PAUTH  # noqa: E402
 from arve import push as PUSH  # noqa: E402
+from arve import router as ROUTER  # noqa: E402
 from arve import rules as RULES  # noqa: E402
 MEMORY_FILE = HOME / "memory.md"
 MAX_OUT = int(os.environ.get("ARVE_MAX_OUT", 12_000))   # batas karakter output tool
@@ -57,6 +60,8 @@ PROVIDERS = {
     "gemini":     ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-2.5-flash"),
     "groq":       ("https://api.groq.com/openai/v1", "GROQ_API_KEY", "llama-3.3-70b-versatile"),
     "deepseek":   ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
+    # OpenCode Console/Zen, model berbayar (model gratisnya hanya boleh dipakai aplikasi OpenCode)
+    "opencode":   ("https://opencode.ai/inference/openai/v1", "OPENCODE_API_KEY", "deepseek-v4-pro"),
     # kuota paket ChatGPT lewat login resmi (arve chatgpt login), bukan API key
     "chatgpt":    (CHATGPT.API, None, ""),
     "ollama":     ("http://localhost:11434/v1", None, "qwen2.5-coder:7b"),
@@ -1527,7 +1532,7 @@ def smart_blocked(cmd):
 def smart_judge(cmd):
     """Minta penilai. Mengembalikan dict {'decision','reason'} atau None bila gagal (=> minta izin)."""
     llm = _concrete(ACTIVE_LLM)
-    if llm is None or not llm.base or llm.provider == "chatgpt":      # penilai hanya lewat chat/completions
+    if llm is None or not llm.base or llm.provider == "chatgpt" or (llm.provider == "gemini" and not llm.key):   # penilai
         return None
     body = json.dumps({"model": os.environ.get("ARVE_SMART_MODEL") or model_for("classification", llm.model),
                        "stream": False, "temperature": 0,
@@ -3946,6 +3951,8 @@ class LLM:
         self.retries = self.timeout = None   # None = ARVE_LLM_RETRIES / ARVE_LLM_TIMEOUT
         self.exclude = set()      # tool yang tidak boleh dipakai (mis. delegate untuk staf)
         self.pinned = False       # True: model dipilih khusus untuk peran ini, mode hemat otomatis tidak menggantinya
+        self.marks = False        # lewat router: kirim penanda cache bila ada anggota combo yang memakainya
+        self.note = ""            # lewat router: catatan bila yang menjawab bukan model pertama
 
     def clone(self, model=None):
         name = resolve_model(model, self.model) or self.model
@@ -3976,7 +3983,7 @@ class LLM:
             default_model = (CHATGPT.models(CHATGPT_FILE) or [""])[0]
             if not default_model:
                 raise RuntimeError("Akun ChatGPT ini tidak punya model yang bisa dipakai.")
-        elif env and not key:
+        elif env and not key and not (prov == "gemini" and GEMINI.signed_in(GEMINI_FILE)):
             raise RuntimeError(f"{env} belum diset di .env, jadi tidak bisa pindah ke {prov}.")
         self.base, self.key, self.provider, self.model = base, key, prov, default_model
 
@@ -3990,7 +3997,12 @@ class LLM:
             h["Authorization"] = f"Bearer {self.key}"
             if self.provider == "anthropic":
                 h.update({"x-api-key": self.key, "anthropic-version": "2023-06-01"})
-        req = urllib.request.Request(self.base + "/models", headers=h)
+        elif self.provider == "gemini" and GEMINI.signed_in(GEMINI_FILE):
+            h.update(GEMINI.headers(GEMINI_FILE))
+        url = self.base + "/models"
+        if self.provider == "opencode":               # daftar modelnya ada di alamat lain dari endpoint chat
+            url = self.base.replace("/openai/v1", "/v1") + "/models"
+        req = urllib.request.Request(url, headers=h)
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 data = json.loads(r.read())
@@ -4015,7 +4027,7 @@ class LLM:
         if tools is None:
             tools = [t for t in tool_schemas() if t["function"]["name"] not in self.exclude]
         msgs = [{k: v for k, v in m.items() if k not in ("_c", "_h", "_s", "_t")} for m in messages]
-        if cache_breakpoints(self.provider, self.model):
+        if self.marks or cache_breakpoints(self.provider, self.model):
             # prompt caching eksplisit (Claude; Gemini lewat OpenRouter): tools + system dan riwayat sampai pesan
             # pengguna terakhir disimpan di penyedia, langkah berikutnya membacanya ulang dengan harga jauh lebih murah.
             # Penyedia lain (OpenAI, DeepSeek, Gemini, Groq) menyimpan cache otomatis bila awal prompt sama persis.
@@ -4037,6 +4049,9 @@ class LLM:
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         url, chatgpt, token = self.base + "/chat/completions", self.provider == "chatgpt", None
+        if self.provider == "gemini" and not self.key:          # login Google, bukan API key
+            headers.update(GEMINI.headers(GEMINI_FILE))
+        routed = {}                      # header dari router: model mana yang menjawab
         if chatgpt:          # Responses API; alamatnya tetap, supaya token tidak pernah terkirim ke tempat lain
             req_body = CHATGPT.request_body(self.model, msgs, tools)
             url = CHATGPT.API + "/responses"
@@ -4061,6 +4076,9 @@ class LLM:
                 def _fetch(req=req, gone=gone):
                     with urllib.request.urlopen(req, timeout=timeout) as r:
                         ctype = r.headers.get("Content-Type", "")
+                        if self.provider == "router":
+                            routed.update(model=r.headers.get("X-Arve-Router-Model", ""),
+                                          note=r.headers.get("X-Arve-Router-Note", ""))
                         if on_delta and "event-stream" in ctype:
                             return _read_live(r, on_delta, gone), ctype
                         return r.read(), ctype
@@ -4080,8 +4098,13 @@ class LLM:
                         continue
                     raise RuntimeError(f"API mengembalikan error: {str(msg)[:300]}")
                 u = data.get("usage") or {}
+                who = (self.provider, self.model)
+                if routed.get("model"):
+                    prov, model = COMBO.split(routed["model"])
+                    who = (prov, model or PROVIDERS.get(prov, ("", "", ""))[2])
+                    self.note = routed.get("note", "")
                 add_usage(u.get("prompt_tokens") or 0, u.get("completion_tokens") or 0, cached_tokens(u),
-                          self.provider, self.model, task_id)
+                          *who, task_id)
                 if fell_back:          # tanpa stream berhasil → penyedia ini memang tidak mendukung stream
                     NO_STREAM.add((self.base, self.model))
                 return data["choices"][0]["message"], u
@@ -4124,6 +4147,9 @@ class LLM:
         entries = combos().get(self.model)
         if not entries:
             raise RuntimeError(f"Combo '{self.model}' tidak ada. Lihat daftarnya: /combo")
+        via_router = self._router_chat(entries, messages, tools, stoppable, task_id, on_delta)
+        if via_router:
+            return via_router
         order, errors = COMBO.order(entries), {}
         for i, entry in enumerate(order):
             try:
@@ -4131,6 +4157,9 @@ class LLM:
                 m.exclude, m.timeout = self.exclude, self.timeout
                 # ada cadangan berikutnya: jangan berlama-lama mencoba ulang yang gagal
                 m.retries = self.retries if self.retries is not None else (1 if i < len(order) - 1 else None)
+                if i < len(order) - 1 and _llm_stream_on() and (m.base, m.model) not in NO_STREAM:   # diam → pindah
+                    m.timeout = min(self.timeout or _env_int("ARVE_LLM_TIMEOUT", 180),
+                                    _env_int("ARVE_ROUTER_SLOW", 45))
                 msg, usage = m.chat(messages, tools, stoppable=stoppable, task_id=task_id, on_delta=on_delta)
             except RuntimeError as e:
                 errors[entry] = (str(e).splitlines() or ["gagal"])[0][:100]
@@ -4145,6 +4174,37 @@ class LLM:
             return msg, usage
         raise RuntimeError(f"Semua model di combo '{self.model}' gagal:\n"
                            + "\n".join(f"- {e}: {why}" for e, why in errors.items()))
+
+    def _router_chat(self, entries, messages, tools, stoppable, task_id, on_delta):
+        """Combo lewat arve-router. None bila router tidak dipakai (mati, atau combo berisi login ChatGPT,
+        yang hanya boleh dipakai agent sendiri)."""
+        parts = [COMBO.split(e) for e in entries]
+        if not ROUTER.alive() or any(p == "chatgpt" for p, _ in parts):
+            return None
+        if any(p == "gemini" for p, _ in parts) and not os.environ.get("GEMINI_API_KEY") \
+                and GEMINI.signed_in(GEMINI_FILE):
+            try:
+                GEMINI.access_token(GEMINI_FILE)         # router membaca token segar dari gemini.json
+            except RuntimeError:
+                pass                                     # anggota lain tetap bisa menjawab
+        m = LLM(ROUTER.URL, os.environ.get("ARVE_ROUTER_KEY", ""), self.model, "router")
+        m.exclude, m.retries = self.exclude, 1           # router yang mengurus pindah model
+        m.marks = any(cache_breakpoints(p, model or PROVIDERS.get(p, ("", "", ""))[2]) for p, model in parts)
+        total = self.timeout or _env_int("ARVE_LLM_TIMEOUT", 180)
+        m.timeout = total + _env_int("ARVE_ROUTER_SLOW", 45) * len(entries)
+        try:
+            msg, usage = m.chat(messages, tools, stoppable=stoppable, task_id=task_id, on_delta=on_delta)
+        except RuntimeError as e:
+            if not ROUTER.alive():                       # router mati di tengah jalan
+                return None
+            found = re.search(r"HTTP 424: (\{.*)", str(e), re.S)
+            try:
+                raise RuntimeError(json.loads(found.group(1))["error"]["message"]) from None
+            except (AttributeError, ValueError, KeyError, TypeError):
+                raise e
+        if m.note:
+            usage = {**usage, "combo_note": f"(Combo {self.model}: {m.note})"}
+        return msg, usage
 
 # HTTP yang layak dicoba ulang: batas laju, galat server, dan galat Cloudflare 520–524 (524 = origin terlalu lama)
 RETRY_CODES = (429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
@@ -4174,11 +4234,65 @@ def chatgpt_command(action):
         return CHATGPT.logout(CHATGPT_FILE)
     return "Sudah masuk ChatGPT." if CHATGPT.signed_in(CHATGPT_FILE) else CHATGPT.LOGIN_HINT
 
+GEMINI_FILE = HOME / "gemini.json"       # login Google (izin 600, tidak bisa dibaca tool agent)
+
+def gemini_command(action, client_file=""):
+    """arve gemini login [client_secret.json] | logout | status"""
+    if action == "login":
+        try:
+            if client_file:
+                text = pathlib.Path(client_file).expanduser().read_text()
+            else:
+                print("Tempel isi client_secret.json (OAuth client tipe Desktop app) dalam satu baris, lalu Enter:")
+                text = input()
+            GEMINI.login(GEMINI_FILE, text)
+        except (OSError, RuntimeError, ValueError, EOFError) as e:
+            return f"Gagal login Google: {e}"
+        audit_log("gemini.login")
+        return ("✅ Login Google berhasil. Pakai di chat: /models gemini · di combo: /combo simpan kerja "
+                "gemini:gemini-2.5-flash, groq\nBila app OAuth masih berstatus Testing, login habis setelah 7 hari.")
+    if action == "logout":
+        audit_log("gemini.logout")
+        return GEMINI.logout(GEMINI_FILE)
+    return "Sudah login Google." if GEMINI.signed_in(GEMINI_FILE) else GEMINI.LOGIN_HINT
+
 # ---- combo: beberapa model jadi satu nama
 COMBO_FILE = HOME / "combos.json"
 
 def combos():
     return COMBO.load(COMBO_FILE)
+
+# ---- API untuk aplikasi luar
+APIKEY_FILE = HOME / "apikeys.json"
+EXTERNAL_SLOTS = threading.BoundedSemaphore(4)     # sisakan tempat di router untuk agent sendiri
+
+def apikey_command(args):
+    """arve apikey [list] · add <nama> [token-per-hari] [permintaan-per-hari] · revoke <nama> · on · off"""
+    cmd, rest = (args[0], args[1:]) if args else ("list", [])
+    if cmd in ("on", "off"):
+        env_write("ARVE_EXTERNAL_API", "1" if cmd == "on" else "0")
+        audit_log("external." + cmd)
+        return (f"API aplikasi luar {'dinyalakan' if cmd == 'on' else 'dimatikan'}. Berlaku setelah: arve restart")
+    if cmd == "add" and rest:
+        try:
+            key = EXT.add(APIKEY_FILE, *rest[:3])
+        except ValueError as e:
+            return f"Gagal: {e}"
+        audit_log("external.key_add", rest[0])
+        return (f"Key untuk {rest[0].lower()} (hanya ditampilkan sekali, simpan sekarang):\n{key}\n"
+                "Alamat: https://DOMAIN-PANEL-KAMU/v1 · model: nama combo"
+                + ("" if EXT.enabled() else "\nAPI luar masih mati. Nyalakan: arve apikey on && arve restart"))
+    if cmd == "revoke" and rest:
+        if not EXT.revoke(APIKEY_FILE, rest[0]):
+            return f"Key '{rest[0]}' tidak ada."
+        audit_log("external.key_revoke", rest[0])
+        return f"✅ Key {rest[0]} dicabut."
+    if cmd == "list":
+        rows = [f"• {k['name']}: hari ini {k['tokens_today']}/{k['daily_tokens']} token, "
+                f"{k['requests_today']}/{k['daily_requests']} permintaan" for k in EXT.keys(APIKEY_FILE)]
+        return (f"API aplikasi luar: {'aktif' if EXT.enabled() else 'mati (arve apikey on)'}\n"
+                + ("\n".join(rows) or "Belum ada key. Buat: arve apikey add <nama>"))
+    return apikey_command.__doc__
 
 def member_llm(entry):
     """LLM untuk satu anggota combo, memakai key penyedianya sendiri (key penyedia lain tidak pernah dikirim)."""
@@ -4191,7 +4305,7 @@ def member_llm(entry):
         base, default_model = custom_base(), os.environ.get("ARVE_MODEL", "")
         if not base:
             raise RuntimeError("ARVE_BASE_URL belum diisi")
-    elif env and not key:
+    elif env and not key and not (provider == "gemini" and GEMINI.signed_in(GEMINI_FILE)):
         raise RuntimeError(f"{env} belum diisi")
     if provider == "chatgpt" and not CHATGPT.signed_in(CHATGPT_FILE):
         raise RuntimeError(CHATGPT.LOGIN_HINT)
@@ -4210,19 +4324,68 @@ def _concrete(llm):
             continue
     return None
 
+def test_model(entry):
+    """Satu pesan sangat pendek ke satu model, untuk tombol Tes. Hanya penyedia itu yang dikirimi."""
+    started = time.time()
+    try:
+        m = member_llm(entry)
+        m.retries, m.timeout = 1, 45
+        msg, _ = m.chat([{"role": "system", "content": "Jawab sesingkat mungkin."},
+                         {"role": "user", "content": "Balas: OK"}], tools=[], stoppable=False)
+    except RuntimeError as e:
+        return {"model": entry, "ok": False, "info": (str(e).splitlines() or ["gagal"])[0][:200]}
+    seconds = time.time() - started
+    return {"model": entry, "ok": True, "info": f"{seconds:.1f} dtk, jawab: {str(msg.get('content') or '')[:40]!r}"}
+
+def router_info(llm):
+    """Daftar penyedia (siap atau belum), combo, dan status router, untuk halaman Router di dashboard."""
+    providers = []
+    for name, (base, env, default) in PROVIDERS.items():
+        if name == "combo":
+            continue
+        keys = [k for k in [env] + [f"{env}_{n}" for n in range(2, 6)] if env and os.environ.get(k)]
+        login = {"chatgpt": CHATGPT.signed_in(CHATGPT_FILE), "gemini": GEMINI.signed_in(GEMINI_FILE)}.get(name)
+        if name == "ollama":
+            ready = True
+        elif name == "custom":
+            ready = bool(custom_base())
+        else:
+            ready = bool(keys or login)
+        providers.append({"name": name, "env": env or "", "default": default, "ready": ready, "keys": len(keys),
+                          "login": login, "login_command": f"arve {name} login" if name in ("chatgpt", "gemini") else "",
+                          "web_key": bool(env) and PAUTH.web_env_ok(env)})
+    return {"providers": providers, "combos": combos(), "active": llm.model if llm.provider == "combo" else None,
+            "router": {"running": ROUTER.alive(), "url": ROUTER.URL if ROUTER.alive() else ""},
+            "external": {"enabled": EXT.enabled(), "keys": EXT.keys(APIKEY_FILE)}}
+
+def provider_models(name):
+    """Model yang ditawarkan satu penyedia, untuk dipilih ke dalam combo."""
+    if name not in PROVIDERS or name == "combo":
+        raise RuntimeError("penyedia tidak dikenal")
+    base, env, _ = PROVIDERS[name]
+    return LLM(custom_base() if name == "custom" else base, os.environ.get(env) if env else None, "", name).models()
+
 def combo_command(llm, arg):
     """/combo                                  daftar
     /combo simpan <nama> <penyedia:model>, …  buat atau ganti
     /combo <nama>                             pakai
-    /combo hapus <nama>"""
+    /combo hapus <nama>
+    /combo tes <nama | penyedia:model>        kirim pesan pendek ke tiap model"""
     choices = [p for p in PROVIDERS if p != "combo"]
     all_ = combos()
     cmd, _, rest = (arg or "").strip().partition(" ")
     cmd = cmd.lower()
+    if cmd == "tes":
+        target = rest.strip()
+        entries = all_.get(target.lower()) or ([target] if COMBO.split(target)[0] in choices else None)
+        if not entries:
+            return "Pakai: /combo tes <nama combo> atau /combo tes <penyedia:model>"
+        results = [test_model(e) for e in entries]
+        return "\n".join(f"{'✅' if r['ok'] else '❌'} {r['model']} — {r['info']}" for r in results)
     if cmd == "simpan":
         name, _, members = rest.strip().partition(" ")
         name = name.lower()
-        if not COMBO.NAME_RE.fullmatch(name) or name in ("simpan", "hapus"):
+        if not COMBO.NAME_RE.fullmatch(name) or name in ("simpan", "hapus", "tes"):
             return "Nama combo: huruf kecil, angka, '-' atau '_'. Contoh: /combo simpan hemat deepseek:deepseek-chat, groq"
         if name not in all_ and len(all_) >= COMBO.MAX_COMBOS:
             return f"Sudah {COMBO.MAX_COMBOS} combo. Hapus yang tidak dipakai dulu."
@@ -4260,6 +4423,7 @@ def combo_command(llm, arg):
     return ("Combo (beberapa model jadi satu; yang pertama dipakai, gagal pindah ke berikutnya):\n"
             + ("\n".join(lines) or "belum ada") +
             "\n\nBuat: /combo simpan <nama> <penyedia:model>, <penyedia:model>\nPakai: /combo <nama> · Hapus: /combo hapus <nama>"
+            "\nTes: /combo tes <nama>"
             f"\nPenyedia: {', '.join(choices)}")
 
 class BadResponse(RuntimeError):
@@ -7774,9 +7938,9 @@ def _bg(fn, *args):
                 panel_deliver(None, f"⚠️ {e}")
     threading.Thread(target=run, daemon=True).start()
 
-ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$")
+ENV_SECRET = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)(_\d+)?$")
 ENV_KEYS = ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY",
-            "DEEPSEEK_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
+            "DEEPSEEK_API_KEY", "OPENCODE_API_KEY", "ARVE_PROVIDER", "ARVE_MODEL", "ARVE_BASE_URL", "ARVE_API_KEY", "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_ALLOWED_USERS", "BUFFER_API_KEY", "COMPOSIO_API_KEY", "TAVILY_API_KEY", "JINA_API_KEY",
             "ARVE_DAILY_TOKENS", "ARVE_MONTHLY_TOKENS", "ARVE_MODEL_ECONOMICAL", "ARVE_MODEL_STRONG", "ARVE_BACKGROUND", "ARVE_SIDE_WAIT", "ARVE_MAX_STEPS", "ARVE_AUTO_CONTINUE", "ARVE_HISTORY_TURNS", "ARVE_AUTO_HEMAT", "ARVE_CONCISE", "ARVE_LIGHT_CHAT", "ARVE_LLM_STREAM", "ARVE_LLM_RETRIES", "ARVE_LLM_TIMEOUT", "ARVE_COMPANY", "TZ", "ARVE_PANEL_PASSWORD", "ARVE_PANEL_HOST", "ARVE_PANEL_PORT",
             "ARVEPOS_REPORT_URL", "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_URL", "ARVEMART_REPORT_TOKEN"]
@@ -7905,6 +8069,9 @@ def api_v1(llm, method, path, q, body, actor="api"):
     sub = parts[2] if len(parts) > 2 else None
     if rid is not None and head in ("tasks", "approvals", "workflows", "conversations", "topics") and not rid.isdigit():
         return 404, {"error": "id tidak valid"}
+    # ---- router: penyedia, combo, tes model, key aplikasi luar (sama dengan halaman Router di dashboard)
+    if head == "router":
+        return panel_api(llm, method, "/".join(["/api"] + parts), q, body if isinstance(body, dict) else {})
     # ---- percakapan dan chat
     if head == "topics":
         if rid is None and method == "GET":
@@ -8460,7 +8627,7 @@ def panel_audit(path, body, actor):
     (nilai .env, isi file, dan teks bisa berisi rahasia)."""
     if not isinstance(body, dict):
         body = {}
-    tgt = {k: str(body[k])[:120] for k in _AUDIT_TARGET if k in body and not (k == "key" and path != "/api/env")}
+    tgt = {k: str(body[k])[:120] for k in _AUDIT_TARGET if k in body and not (k == "key" and path not in ("/api/env", "/api/router/key"))}
     audit_log(path[len("/api/"):].replace("/", "."), tgt.get("id") or tgt.get("name") or tgt.get("source") or tgt.get("key") or tgt.get("path") or "",
           actor, fields=sorted(body)[:20], **{k: v for k, v in tgt.items() if k in ("status", "ok", "model", "provider", "schedule", "tool", "enabled")})
 
@@ -8512,6 +8679,58 @@ def panel_api(llm, method, path, q, body):
         llm.save()
         activity(f"🧠 model → {llm.label}")
         return 200, {"ok": True, "model": llm.label}
+    # ---- router: penyedia dan combo
+    if path == "/api/router" and method == "GET":
+        return 200, router_info(llm)
+    if path == "/api/router/models" and method == "GET":
+        try:
+            return 200, {"models": provider_models(q.get("provider", [""])[0])[:500]}
+        except RuntimeError as e:
+            return 200, {"models": [], "error": str(e)}
+    if path == "/api/router/combo":
+        name, action = str(g("name") or "").strip().lower(), g("action")
+        if action == "save":
+            members = g("members")
+            if not isinstance(members, list) or any(not isinstance(m, str) or re.search(r"[\s,]", m) for m in members):
+                return 400, {"error": "daftar model tidak valid"}
+            out = combo_command(llm, f"simpan {name} {', '.join(members)}")
+        elif action == "delete":
+            out = combo_command(llm, f"hapus {name}")
+        elif action == "use" and name in combos():
+            out = combo_command(llm, name)
+        else:
+            return 400, {"error": "aksi tidak dikenal"}
+        return (200, {"ok": True, "info": out}) if out.startswith("✅") else (400, {"error": out})
+    if path == "/api/router/apikey":
+        name, action = str(g("name") or "").strip().lower(), g("action")
+        if action == "add":
+            try:
+                key = EXT.add(APIKEY_FILE, name, g("daily_tokens") or EXT.DAILY_TOKENS)
+            except (ValueError, TypeError) as e:
+                return 400, {"error": str(e)}
+            audit_log("external.key_add", name, "panel")
+            return 200, {"ok": True, "key": key}
+        if action == "revoke" and EXT.revoke(APIKEY_FILE, name):
+            audit_log("external.key_revoke", name, "panel")
+            return 200, {"ok": True}
+        return 400, {"error": "aksi tidak dikenal"}
+    if path == "/api/router/test":
+        entry = str(g("model") or "").strip()
+        if COMBO.split(entry)[0] not in PROVIDERS or COMBO.split(entry)[0] == "combo":
+            return 400, {"error": "tulis penyedia:model"}
+        return 200, test_model(entry)
+    if path == "/api/router/key":
+        key, value = str(g("key") or ""), str(g("value") or "").strip()
+        envs = {env for _, env, _ in PROVIDERS.values() if env}
+        if re.sub(r"_[2-5]$", "", key) not in envs or not PAUTH.web_env_ok(key):
+            return 400, {"error": "nama key tidak dikenal"}
+        try:
+            env_write(key, value)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        os.environ[key] = value                                    # langsung berlaku, tanpa restart
+        activity(f"⚙️ .env: {key} diubah")
+        return 200, {"ok": True, "info": "Tersimpan dan langsung berlaku."}
     # ---- perusahaan
     if path == "/api/company" and method == "GET":
         co_init()
@@ -9018,6 +9237,92 @@ def start_panel(llm):
             audit_log("push.setup", project, actor)
             security_event(f"Notifikasi HP dipasang untuk project Firebase {project}.")
             return self._send(200, {"ok": True, "warning": warning, **PUSH.status(HOME, db_path())})
+        def _openai(self, method):
+            """/v1/… untuk aplikasi luar: https, key per aplikasi, batas harian, diteruskan ke arve-router."""
+            say = lambda code, text: self._deny(code, {"error": {"message": text}})
+            path, ip = urlparse(self.path).path, self._ip()
+            if not EXT.enabled():
+                return say(404, "API aplikasi luar mati")
+            # https harus dinyatakan proxy sendiri (localhost atau ARVE_PANEL_TRUSTED_PROXIES), bukan pengunjung
+            peer = self.client_address[0]
+            own_proxy = peer in trusted or peer.startswith("127.") or peer == "::1"
+            if not own_proxy or self.headers.get("X-Forwarded-Proto", "").lower() != "https":
+                return say(403, "wajib https")
+            if self._too_many(ip):
+                return say(429, "terlalu banyak percobaan, tunggu 15 menit")
+            name = EXT.find(APIKEY_FILE, self._bearer())
+            if not name:
+                self._failed(ip)
+                return say(401, "API key salah atau sudah dicabut")
+            if method == "GET" and path == "/v1/models":
+                return self._send(200, {"object": "list", "data": [
+                    {"id": n, "object": "model", "owned_by": "arve-agent"} for n in sorted(combos())]})
+            if method != "POST" or path != "/v1/chat/completions":
+                return say(404, "alamat tidak ada")
+            try:
+                body = self._body(EXT.MAX_BODY)
+            except ValueError:                          # termasuk terlalu besar: isinya belum dibaca
+                return say(400, "body harus JSON (maks 8 MB)")
+            # isi sudah dibaca: jawab dengan _send, bukan _deny yang masih menunggu isinya
+            say = lambda code, text: self._send(code, {"error": {"message": text}})
+            try:
+                model = body["model"]
+                if model not in combos() or not isinstance(body["messages"], list):
+                    return say(404, "model harus nama combo (lihat /v1/models)")
+            except (KeyError, TypeError):
+                return say(400, "body harus JSON berisi model dan messages")
+            if emergency_state() or not ROUTER.alive():
+                return say(503, "sedang tidak tersedia")
+            if not EXTERNAL_SLOTS.acquire(blocking=False):
+                return say(429, "sedang penuh, coba lagi sebentar")
+            try:
+                refused = EXT.take(APIKEY_FILE, name)
+                if refused:
+                    return say(429, refused)
+                return self._forward(name, body)
+            finally:
+                EXTERNAL_SLOTS.release()
+        def _forward(self, name, body):
+            if body.get("stream"):                        # minta angka pemakaian di akhir aliran
+                body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
+            sent = json.dumps(body).encode()
+            req = urllib.request.Request(ROUTER.URL + "/chat/completions", data=sent, headers={
+                "Content-Type": "application/json", "X-Arve-External": "1",
+                "Authorization": "Bearer " + os.environ.get("ARVE_ROUTER_KEY", "")})
+            got, started, who = bytearray(), False, ""
+            try:
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    who = r.headers.get("X-Arve-Router-Model", "")
+                    self.send_response(200)
+                    for k, v in (("Content-Type", r.headers.get("Content-Type", "application/json")),
+                                 ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
+                                 ("X-Content-Type-Options", "nosniff")):
+                        self.send_header(k, v)
+                    self.end_headers()
+                    started = True
+                    while True:
+                        chunk = r.read1(65536)
+                        if not chunk:
+                            break
+                        got += chunk
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+            except urllib.error.HTTPError as e:            # alasan per penyedia hanya untuk log server
+                print(yellow(f"  api luar ({name}): {e.read(2000).decode('utf-8', 'replace')}"))
+                return self._send(502, {"error": {"message": "semua model di combo ini sedang gagal"}})
+            except (OSError, http.client.HTTPException) as e:
+                print(yellow(f"  api luar ({name}) terputus: {e}"))
+                if not started:
+                    return self._send(502, {"error": {"message": "sedang tidak tersedia"}})
+            finally:
+                self.close_connection = True
+                if started:
+                    i, o = EXT.usage_of(bytes(got))
+                    if not (i or o):                       # penyedia tidak mengirim angka: perkiraan kasar
+                        i, o = len(sent) // 4, len(got) // 4
+                    provider, model = COMBO.split(who)
+                    EXT.spend(APIKEY_FILE, name, i + o)
+                    add_usage(i, o, 0, provider, model or PROVIDERS.get(provider, ("", "", ""))[2])
         def _v1(self, method):
             u = urlparse(self.path)
             ip = self._ip()
@@ -9130,6 +9435,8 @@ def start_panel(llm):
             if not self._host_ok():
                 return self._deny(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             u = urlparse(self.path)
+            if u.path.startswith("/v1/"):
+                return self._openai("GET")
             if u.path.startswith("/api/v1/"):
                 return self._v1("GET")
             if u.path in ("/", "/index.html"):          # panel lama sudah digabung ke /dashboard
@@ -9147,6 +9454,8 @@ def start_panel(llm):
             if not self._host_ok():
                 return self._deny(421, {"error": "host tidak dikenal (set ARVE_PANEL_HOSTNAMES)"})
             u = urlparse(self.path)
+            if u.path.startswith("/v1/"):                   # aplikasi luar: Bearer, bukan cookie (tanpa CSRF)
+                return self._openai("POST")
             if u.path.startswith("/api/v1/"):
                 return self._v1("POST")
             if self.headers.get("X-Arve") != "1":          # cegah CSRF dari situs lain
@@ -9315,6 +9624,17 @@ def protect_process():
         return ctypes.CDLL(None, use_errno=True).prctl(4, 0, 0, 0, 0) == 0        # PR_SET_DUMPABLE = 0
     except (ImportError, OSError, AttributeError):
         return False
+
+def start_router():
+    """Nyalakan arve-router bila binary-nya ada. Kuncinya dibuat sekali dan disimpan di .env."""
+    if len(os.environ.get("ARVE_ROUTER_KEY", "")) < 16:
+        os.environ["ARVE_ROUTER_KEY"] = _secrets.token_urlsafe(32)
+        try:
+            env_write("ARVE_ROUTER_KEY", os.environ["ARVE_ROUTER_KEY"])
+        except OSError as e:
+            print(yellow(f"  ⚠ ARVE_ROUTER_KEY tidak bisa disimpan: {e}"))
+    if ROUTER.start(HOME):
+        print(dim(f"  router combo: {ROUTER.URL}"))
 
 def run_daemon(llm):
     """Penjadwal (+ panel bila aktif), tanpa Telegram. Laporan ke ~/.arve/logs/ & panel."""
@@ -9713,6 +10033,10 @@ def main():
     ap.add_argument("--doctor", action="store_true", help="cek instalasi: API AI, Telegram, integrasi, folder")
     ap.add_argument("--chatgpt", nargs="?", const="status", choices=("login", "logout", "status"),
                     help="Sign in with ChatGPT: pakai kuota paket Plus/Pro sebagai penyedia 'chatgpt'")
+    ap.add_argument("--gemini", nargs="*", metavar="ARG",
+                    help="login Google untuk Gemini API: login [client_secret.json] · logout · status")
+    ap.add_argument("--apikey", nargs="*", metavar="ARG",
+                    help="API untuk aplikasi luar: list · add <nama> [token/hari] · revoke <nama> · on · off")
     ap.add_argument("--connect-github", nargs="*", metavar="MODE", default=None,
                     help="login GitHub (device) dan simpan GITHUB_TOKEN")
     ap.add_argument("--mcp", nargs="+", metavar="ARG",
@@ -9747,6 +10071,12 @@ def main():
         return
     if a.chatgpt:
         print(chatgpt_command(a.chatgpt))
+        return
+    if a.apikey is not None:
+        print(apikey_command(a.apikey))
+        return
+    if a.gemini is not None:
+        print(gemini_command(a.gemini[0] if a.gemini else "status", *a.gemini[1:2]))
         return
     if a.connect_github is not None:
         print(github_connect(" ".join(a.connect_github)))
@@ -9818,6 +10148,7 @@ def main():
     mcp_connect_all(verbose=not a.prompt)
 
     if a.telegram or a.daemon or a.panel:
+        start_router()
         chat_recover()
         srv = start_panel(llm)
         if a.panel and not srv and not a.telegram:

@@ -294,6 +294,58 @@ Seperti *combo* di 9Router: satu nama untuk beberapa model, boleh lintas penyedi
 - Yang baru gagal dicoba paling akhir selama 2 menit, supaya tidak menunggu di tiap pesan.
 - Dengan combo, `ARVE_MODEL_ECONOMICAL` dan `ARVE_MODEL_STRONG` hanya berlaku bila isinya nama combo.
 - Disimpan di `~/.arve/combos.json`.
+- Tes model: `/combo tes kerja` atau `/combo tes groq:llama-3.3-70b-versatile` mengirim satu pesan sangat pendek ke tiap model.
+- Di dashboard: **Setelan → Model dan pemakaian → Router**: status penyedia, isi API key, buat beberapa combo, pilih dan lepas model, urutkan, tes.
+
+### Router (Rust)
+
+`arve-router` ([`router/`](router/)) ikut terpasang lewat `install.sh` / `arve update`: binary siap pakai dari GitHub Releases (x86_64 dan arm64), jadi server tidak perlu compiler. Agent menyalakannya sendiri saat jalan 24/7, dan chat dengan combo lewat situ. Bila binary tidak ada, combo tetap jalan dengan cara bawaan.
+
+- **Pindah model** saat limit, galat, atau lambat (tidak ada isi dalam 45 detik; `ARVE_ROUTER_SLOW=detik`). Jawaban tetap dialirkan.
+- **Beberapa key satu penyedia:** `GROQ_API_KEY`, lalu `GROQ_API_KEY_2` sampai `_5`. Key pertama kena limit atau saldo habis, dipakai key berikutnya sebelum pindah model. Pastikan ketentuan penyedianya mengizinkan.
+- Hanya mendengarkan `127.0.0.1:20129` (`ARVE_ROUTER_PORT`) dengan kunci `ARVE_ROUTER_KEY` yang dibuat otomatis. Aplikasi lain di server yang sama bisa memakainya: `http://127.0.0.1:20129/v1`, model = nama combo.
+- `ARVE_ROUTER=0` mematikannya.
+- **9Router tetap bisa dipakai** seperti biasa (penyedia `custom` + `ARVE_BASE_URL`): pengaturan lama tidak diubah, router ini hanya mengurus combo, dan memakai port lain (20129).
+- Combo berisi `chatgpt` dijalankan agent sendiri, bukan router: kuota langganan tidak dibagikan ke aplikasi lain.
+
+Penyedia tambahan:
+
+- **OpenCode** (`opencode:…`, `OPENCODE_API_KEY`): model berbayar saja. [Model gratis OpenCode hanya boleh dipakai dari aplikasi OpenCode](https://opencode.ai/docs/zen), jadi tidak bisa dipakai di sini.
+- **Gratis:** Groq, Gemini, dan sebagian model OpenRouter punya paket gratis dengan key milikmu sendiri; masukkan ke combo di urutan atas.
+- **Claude:** hanya API key (`anthropic:…`). Login claude.ai tidak disediakan karena ketentuan Anthropic tidak mengizinkannya di aplikasi lain.
+
+### Login Google untuk Gemini API
+
+Alternatif API key, lewat [OAuth resmi Gemini API](https://ai.google.dev/gemini-api/docs/oauth). Yang dipakai kuota API project Google Cloud-mu, bukan langganan aplikasi Gemini.
+
+1. Di Google Cloud Console, buat project khusus, aktifkan **Generative Language API**.
+2. Atur OAuth consent screen: tipe **External**, tambahkan email-mu sebagai **Test user**.
+3. Buat **OAuth client ID** tipe **Desktop app**, unduh `client_secret.json`.
+4. Di server: `arve gemini login`, tempel isi file itu dalam satu baris, buka alamat yang muncul, lalu tempel balik alamat hasil redirect.
+5. Pakai di combo: `gemini:gemini-2.5-flash`. Bila `GEMINI_API_KEY` diisi, key yang dipakai.
+
+Catatan:
+
+- Selama status app masih **Testing**, login habis [setelah 7 hari](https://developers.google.com/identity/protocols/oauth2); ulangi `arve gemini login` atau ubah statusnya ke Production.
+- Izin yang diminta mencakup `cloud-platform` (luas: seluruh resource Google Cloud akunmu), sama seperti panduan resmi. Pakai akun atau project yang tidak memegang hal penting.
+- Token disimpan di `~/.arve/gemini.json` (izin 600). Login ini tidak dibuka ke aplikasi luar.
+
+### Dipakai aplikasi luar (API format OpenAI)
+
+Mati secara bawaan. Setelah dinyalakan, aplikasi seperti Cursor atau server web-mu bisa memakai combo lewat alamat panel:
+
+```
+arve apikey add cursor            # atau dari dashboard → Router; key hanya tampil sekali
+arve apikey add web 50000         # batas token per hari (bawaan 200000, dan 500 permintaan)
+arve apikey on && arve restart
+arve apikey list · arve apikey revoke cursor
+```
+
+- Base URL: `https://DOMAIN-PANEL/v1`, key: yang dibuat di atas, model: **nama combo**. Endpoint: `GET /v1/models`, `POST /v1/chat/completions` (termasuk streaming).
+- **Wajib https** lewat reverse proxy milikmu di server yang sama (atau `ARVE_PANEL_TRUSTED_PROXIES`) yang mengirim `X-Forwarded-Proto` (lihat contoh Nginx di bagian panel). HTTP biasa ditolak.
+- Hanya penyedia ber-API key yang melayani; login ChatGPT dan Google tidak dipakai.
+- Satu key per aplikasi, disimpan sebagai hash. Pemakaian masuk ke halaman Pemakaian. Batas token dicek sebelum permintaan, jadi permintaan terakhir bisa melewatinya sedikit.
+- Jangan taruh key di kode yang berjalan di browser.
 
 ---
 
