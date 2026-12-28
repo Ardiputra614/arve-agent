@@ -7,6 +7,7 @@
 - Dashboard → Router: status penyedia, isi key, beberapa combo, pilih/lepas/urutkan model, tes. `/combo tes`.
 - Penyedia `opencode` (model berbayar) dan login Google (OAuth client sendiri) untuk Gemini: `arve gemini login`.
 - API format OpenAI untuk aplikasi luar (`/v1`), mati secara bawaan: wajib https, key per aplikasi dengan batas harian.
+- arve-router 0.1.1: pesan limit dikenali di status apa pun, jeda 429 bertingkat, jawaban kosong pindah ke model berikutnya.
 
 **Video promo otomatis**
 - Tool `video_promo` + skill `video-promo`: video vertikal 12 atau 15 detik (1080×1920, musik buatan sendiri) dari potongan siap pakai. AI hanya menulis naskah (model gratis cukup); aturan dicek otomatis (teks pendek, tanpa harga/diskon/klaim karangan, beda dari 5 video terakhir).
