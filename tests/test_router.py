@@ -95,6 +95,11 @@ class TestThroughRouter(Base):
         self.assertTrue(str(e.exception).startswith("Semua model di combo 'kerja' gagal"), str(e.exception))
         self.assertEqual(len(self.router.calls), 1)
 
+    def test_9router_as_custom_provider_is_still_called_directly(self):
+        nine = self.server(lambda *x: chat_reply({"role": "assistant", "content": "dari 9router"}))
+        msg, _ = A.LLM(nine.url + "/v1", "k9", "kr/model", "custom").chat(list(MSGS), tools=[])
+        self.assertEqual((msg["content"], len(nine.calls), self.router.calls), ("dari 9router", 1, []))
+
     def test_chatgpt_login_never_goes_through_the_router(self):
         llm = self.combo("chatgpt:x, deepseek")
         self.assertIsNone(llm._router_chat(A.combos()["kerja"], list(MSGS), [], True, None, None))

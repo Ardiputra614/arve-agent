@@ -305,6 +305,7 @@ Seperti *combo* di 9Router: satu nama untuk beberapa model, boleh lintas penyedi
 - **Beberapa key satu penyedia:** `GROQ_API_KEY`, lalu `GROQ_API_KEY_2` sampai `_5`. Key pertama kena limit atau saldo habis, dipakai key berikutnya sebelum pindah model. Pastikan ketentuan penyedianya mengizinkan.
 - Hanya mendengarkan `127.0.0.1:20129` (`ARVE_ROUTER_PORT`) dengan kunci `ARVE_ROUTER_KEY` yang dibuat otomatis. Aplikasi lain di server yang sama bisa memakainya: `http://127.0.0.1:20129/v1`, model = nama combo.
 - `ARVE_ROUTER=0` mematikannya.
+- **9Router tetap bisa dipakai** seperti biasa (penyedia `custom` + `ARVE_BASE_URL`): pengaturan lama tidak diubah, router ini hanya mengurus combo, dan memakai port lain (20129).
 - Combo berisi `chatgpt` dijalankan agent sendiri, bukan router: kuota langganan tidak dibagikan ke aplikasi lain.
 
 Penyedia tambahan:
