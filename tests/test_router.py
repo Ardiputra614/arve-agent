@@ -148,6 +148,13 @@ class TestPanel(Base):
         bad = {"action": "save", "name": "murah", "members": ["custom:m, groq"]}
         self.assertEqual(self.api("/api/router/combo", bad)[0], 400)
 
+    def test_the_app_reaches_the_same_router_routes(self):
+        llm = A.LLM("http://127.0.0.1:1/v1", "k", "x", "openrouter")
+        code, out = A.api_v1(llm, "POST", "/api/v1/router/combo", {}, {"action": "save", "name": "hp", "members": ["groq"]})
+        self.assertEqual(code, 200, out)
+        code, out = A.api_v1(llm, "GET", "/api/v1/router", {}, {})
+        self.assertEqual((code, out["combos"]), (200, {"hp": ["groq"]}))
+
     def test_only_provider_keys_can_be_written_and_they_are_masked(self):
         self.patch(mock.patch.dict(os.environ, {}))
         self.assertEqual(self.api("/api/router/key", {"key": "ARVE_BASE_URL", "value": "http://x"})[0], 400)

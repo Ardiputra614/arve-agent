@@ -7908,6 +7908,9 @@ def api_v1(llm, method, path, q, body, actor="api"):
     sub = parts[2] if len(parts) > 2 else None
     if rid is not None and head in ("tasks", "approvals", "workflows", "conversations", "topics") and not rid.isdigit():
         return 404, {"error": "id tidak valid"}
+    # ---- router: penyedia, combo, tes model, key aplikasi luar (sama dengan halaman Router di dashboard)
+    if head == "router":
+        return panel_api(llm, method, "/".join(["/api"] + parts), q, body if isinstance(body, dict) else {})
     # ---- percakapan dan chat
     if head == "topics":
         if rid is None and method == "GET":
