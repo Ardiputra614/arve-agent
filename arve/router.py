@@ -2,13 +2,15 @@
 
 Agent hanya mengirim permintaan ke router yang ia nyalakan sendiri dan masih hidup, supaya kunci dan isi chat
 tidak pernah terkirim ke program lain yang kebetulan memakai port yang sama. Tanpa binary (mis. belum terunduh)
-atau bila port terpakai, combo tetap jalan lewat cara bawaan di arve_agent.py.
+atau bila port terpakai, combo dan pembaca web tetap jalan lewat cara bawaan di arve_agent.py.
 """
 import atexit
+import json
 import os
 import pathlib
 import subprocess
 import time
+import urllib.error
 import urllib.request
 
 PROC = None
@@ -68,3 +70,29 @@ def stop():
         except subprocess.TimeoutExpired:
             PROC.kill()
     PROC = None
+
+
+class ReadError(Exception):
+    """Pembaca web menjawab, tetapi halamannya tidak bisa dibaca (alasannya untuk pengguna)."""
+
+
+def read(url, part=1, full=False, max_chars=8000, timeout=35):
+    """Halaman web sebagai Markdown ringkas lewat POST /v1/read. None bila router tidak jalan atau sibuk."""
+    if not alive():
+        return None
+    body = json.dumps({"url": url, "part": part, "full": full, "max_chars": max_chars}).encode()
+    req = urllib.request.Request(URL + "/read", data=body, headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + os.environ.get("ARVE_ROUTER_KEY", "")})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        try:
+            err = json.loads(e.read())["error"]
+            if "code" in err and err["code"] != "busy":
+                raise ReadError(err["message"]) from None
+        except (ValueError, KeyError, TypeError, OSError):
+            pass
+        return None
+    except (OSError, ValueError):
+        return None

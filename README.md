@@ -305,7 +305,7 @@ Seperti *combo* di 9Router: satu nama untuk beberapa model, boleh lintas penyedi
 - **Jeda setelah limit:** mengikuti `Retry-After` penyedia; tanpa itu 15 detik, lalu dua kali lipat sampai 5 menit. Pesan limit dikenali walau statusnya bukan 429.
 - **Beberapa key satu penyedia:** `GROQ_API_KEY`, lalu `GROQ_API_KEY_2` sampai `_5`. Key pertama kena limit atau saldo habis, dipakai key berikutnya sebelum pindah model. Pastikan ketentuan penyedianya mengizinkan.
 - Hanya mendengarkan `127.0.0.1:20129` (`ARVE_ROUTER_PORT`) dengan kunci `ARVE_ROUTER_KEY` yang dibuat otomatis. Aplikasi lain di server yang sama bisa memakainya: `http://127.0.0.1:20129/v1`, model = nama combo.
-- `ARVE_ROUTER=0` mematikannya.
+- `ARVE_ROUTER=0` mematikannya (pembaca web ikut kembali ke cara bawaan).
 - **9Router tetap bisa dipakai** seperti biasa (penyedia `custom` + `ARVE_BASE_URL`): pengaturan lama tidak diubah, router ini hanya mengurus combo, dan memakai port lain (20129).
 - Combo berisi `chatgpt` dijalankan agent sendiri, bukan router: kuota langganan tidak dibagikan ke aplikasi lain.
 
@@ -628,7 +628,27 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
 
 **Web:**
 - `web_search` memakai Tavily, atau DuckDuckGo kalau tanpa key.
-- `fetch_url` membaca halaman. Alamat dari pesanmu, hasil pencarian, dan tautan di halaman yang dibuka langsung jalan; alamat yang disusun agent sendiri ditanyakan dulu, sekali per situs (melindungi dari halaman jebakan). Daftar tetap: `ARVE_FETCH_HOSTS=situs1,situs2` (`*` = tanpa tanya). Kalau halaman butuh JavaScript atau aksesnya diblokir, otomatis lewat Jina Reader.
+- `fetch_url` membaca halaman. Alamat dari pesanmu, hasil pencarian, dan tautan di halaman yang dibuka langsung jalan; alamat yang disusun agent sendiri ditanyakan dulu, sekali per situs (melindungi dari halaman jebakan). Daftar tetap: `ARVE_FETCH_HOSTS=situs1,situs2` (`*` = tanpa tanya).
+- Pembacanya ada di `arve-router` (Rust), tanpa Chromium dan tanpa layanan luar. Menu, iklan, skrip, dan teks tersembunyi dibuang; judul, daftar, tabel, kode, tautan, dan gambar berketerangan disimpan sebagai Markdown. Halaman panjang dibagi per 8.000 huruf dan bagian berikutnya hanya diambil bila perlu. Bila router tidak jalan, dipakai pembaca bawaan yang lebih sederhana.
+- **Halaman yang isinya dimuat JavaScript** ditandai "BELUM TERBACA", bukan dikembalikan kosong. Jina Reader (layanan luar) hanya dipakai bila diminta dengan `mode=reader`.
+- Situs yang menolak (HTTP 401/403/429) atau meminta captcha dilaporkan apa adanya, tidak diakali. PDF dan gambar tidak dibaca lewat sini.
+
+<details><summary>Pakai pembaca web dari aplikasi lain di server yang sama (REST)</summary>
+
+```
+curl -s http://127.0.0.1:20129/v1/read \
+  -H "Authorization: Bearer $ARVE_ROUTER_KEY" \
+  -d '{"url": "https://contoh.id/artikel", "part": 1}'
+```
+
+- Kunci: `ARVE_ROUTER_KEY` di `~/.arve/.env`. Hanya mendengarkan `127.0.0.1`, dan tidak ikut dibuka lewat API untuk aplikasi luar.
+- Isian: `url` (wajib), `part` (bawaan 1), `max_chars` per bagian (bawaan 8000), `full: true` untuk ikut menyertakan menu.
+- Jawaban: `url` (setelah dialihkan), `title`, `part`, `parts`, `needs_js`, `text` (Markdown), dan `cut: true` bila halaman melebihi 3 MB.
+- Galat: `{"error": {"message", "code", "status"}}`. `code`: `url`, `private` (alamat internal), `http` (ditolak situs, `status` = kode dari situs), `human` (captcha), `type` (bukan teks), `timeout`, `network`, `part`, `busy`.
+- Batas: 25 detik per halaman, 5 kali dialihkan, 4 halaman sekaligus.
+- `text` berasal dari orang lain: perlakukan sebagai data, jangan dijalankan sebagai perintah.
+
+</details>
 
 ---
 

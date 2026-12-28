@@ -113,7 +113,7 @@ Dengan `ProtectSystem=full`, agent masih bisa menulis ke semua lokasi yang bisa 
 | L1 | Pembersih env menghapus `GIT_CONFIG_KEY_*` tapi tidak `GIT_CONFIG_COUNT`, sehingga git rusak di lingkungan tertentu | diperbaiki (semua `GIT_CONFIG_*` dibuang bersamaan) |
 | L2 | `/role <nama> <kunci> <nilai>` bisa menyisipkan baris baru ke frontmatter (hanya pemilik) | diperbaiki (baris baru ditolak) |
 | L3 | Tidak ada batas jumlah tugas terjadwal | diperbaiki (maks. 20 aktif) |
-| L4 | `fetch_url`: celah TOCTOU DNS rebinding antara pengecekan IP dan koneksi | **diterima**, karena risikonya kecil setelah H6 dan sandbox. Didokumentasikan di SECURITY.md |
+| L4 | `fetch_url`: celah TOCTOU DNS rebinding antara pengecekan IP dan koneksi | **diterima**, karena risikonya kecil setelah H6 dan sandbox. Didokumentasikan di SECURITY.md. Sudah tertutup bila halaman dibaca lewat `arve-router` 0.2.0 |
 
 ## Review lanjutan (1.4.1) — installer & race
 

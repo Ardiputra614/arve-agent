@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+**Pembaca halaman web (Rust)**
+- `fetch_url` membaca lewat `arve-router` 0.2.0: Markdown tanpa menu, iklan, skrip, dan teks tersembunyi; halaman panjang dibagi (`part`), jadi lebih hemat token. `mode=full` untuk seluruh halaman.
+- Halaman yang isinya dimuat JavaScript ditandai "BELUM TERBACA". Jina Reader tidak lagi dipakai otomatis, hanya lewat `mode=reader`; situs yang menolak tidak dicoba lewat jalan lain.
+- REST untuk aplikasi di server yang sama: `POST http://127.0.0.1:20129/v1/read`.
+- Alamat internal ditolak tepat saat menyambung, termasuk setelah dialihkan (menutup celah DNS rebinding).
+
 **Router combo (Rust)**
 - `arve-router`: pindah model saat limit, galat, atau lambat; sampai 5 key per penyedia. Ikut terpasang lewat `arve update` (binary dari GitHub Releases).
 - Dashboard → Router: status penyedia, isi key, beberapa combo, pilih/lepas/urutkan model, tes. `/combo tes`.
