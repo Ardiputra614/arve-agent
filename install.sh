@@ -269,6 +269,10 @@ butuh "command -v openssl" openssl "openssl (tanda tangan notifikasi HP)"
 butuh "command -v rsvg-convert" librsvg2-bin "rsvg-convert (desain SVG → PNG)"
 butuh "command -v fc-match" fontconfig "fontconfig (ukur teks poster)"
 butuh "fc-list : family | grep -qi '^inter'" fonts-inter "font Inter (poster)"
+# Paket untuk video promo (tool video_promo). ffmpeg paling besar (±100 MB).
+butuh "python3 -c 'import PIL'" python3-pil "Pillow (gambar video promo)"
+butuh "python3 -c 'import numpy'" python3-numpy "numpy (video promo)"
+butuh "command -v ffmpeg" ffmpeg "ffmpeg (video promo)"
 
 # ---------------------------------------------------------------- 2. salin program
 step "2/6 Pasang program ke $APP_DIR"
