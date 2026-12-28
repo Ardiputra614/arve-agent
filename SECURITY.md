@@ -11,6 +11,8 @@ Dokumen ini menjelaskan batas keamanan yang **dijamin oleh kode** dan diuji otom
 4. **Teks dari luar adalah data, bukan perintah.** Ini berlaku untuk web, deskripsi tool MCP, petunjuk server MCP, dan memori.
 5. **Produksi didahulukan.** Agent diberi batas RAM/CPU dan prioritas rendah, dan direktori produksi tidak terlihat olehnya.
 
+**API untuk aplikasi luar** (`/v1`, mati secara bawaan): https lewat reverse proxy sendiri, key acak per aplikasi (hanya hash yang disimpan), batas harian, hanya nama combo, dan hanya penyedia ber-API key (login ChatGPT dan Google tidak dipakai). `arve-router` hanya mendengarkan `127.0.0.1` dan butuh `ARVE_ROUTER_KEY`.
+
 ## 2. Akses file (`check_path`)
 | Aturan | Keterangan |
 |---|---|

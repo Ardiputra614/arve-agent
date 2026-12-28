@@ -1,0 +1,19 @@
+[package]
+name = "arve-router"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Router model ARVE Agent: combo, pindah otomatis saat limit, galat, atau lambat"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+# TLS memakai ring (bukan aws-lc) supaya build statis musl tidak butuh cmake
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

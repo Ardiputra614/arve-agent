@@ -2,6 +2,12 @@
 
 ## Belum dirilis
 
+**Router combo (Rust)**
+- `arve-router`: pindah model saat limit, galat, atau lambat; sampai 5 key per penyedia. Ikut terpasang lewat `arve update` (binary dari GitHub Releases).
+- Dashboard → Router: status penyedia, isi key, beberapa combo, pilih/lepas/urutkan model, tes. `/combo tes`.
+- Penyedia `opencode` (model berbayar) dan login Google (OAuth client sendiri) untuk Gemini: `arve gemini login`.
+- API format OpenAI untuk aplikasi luar (`/v1`), mati secara bawaan: wajib https, key per aplikasi dengan batas harian.
+
 **Perintah Telegram di aplikasi dan dashboard**
 - Semua perintah "/" Telegram bisa diketik di chat (`/help` untuk daftarnya), dijawab server tanpa memakai AI. API key yang diketik tidak disimpan di riwayat.
 - API: `GET /api/v1/commands`, `GET` dan `PATCH /api/v1/skills/{nama}` (baca dan edit skill dari aplikasi).

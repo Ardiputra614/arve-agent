@@ -298,6 +298,22 @@ cp "$SRC_DIR/arve_agent.py" "$APP_DIR/arve_agent.py"
 [ -d "$SRC_DIR/arve" ] || die "folder arve/ tidak ditemukan di $SRC_DIR."
 rm -rf "$APP_DIR/arve.new" && cp -R "$SRC_DIR/arve" "$APP_DIR/arve.new" && rm -rf "$APP_DIR/arve.new/__pycache__"
 rm -rf "$APP_DIR/arve" && mv "$APP_DIR/arve.new" "$APP_DIR/arve"
+# router combo (Rust, router/): binary siap pakai dari GitHub Releases, jadi server tidak perlu compiler.
+# Gagal (belum dirilis, arsitektur lain, offline) tidak menghentikan instalasi: combo tetap jalan tanpa router.
+ROUTER_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC_DIR/router/Cargo.toml" 2>/dev/null | head -n 1)"
+if [ -n "$ROUTER_VERSION" ] && [ "$("$APP_DIR/arve-router" --version 2>/dev/null)" != "arve-router $ROUTER_VERSION" ]; then
+  ROUTER_FILE="arve-router-$(uname -m)-linux"
+  ROUTER_URL="https://github.com/${REPO}/releases/download/router-v${ROUTER_VERSION}"
+  TMPD="$(mktemp -d)"
+  if command -v curl >/dev/null 2>&1 && curl -fsSL --max-time 120 -o "$TMPD/$ROUTER_FILE" "$ROUTER_URL/$ROUTER_FILE" \
+      && curl -fsSL --max-time 30 -o "$TMPD/$ROUTER_FILE.sha256" "$ROUTER_URL/$ROUTER_FILE.sha256" \
+      && (cd "$TMPD" && sha256sum -c "$ROUTER_FILE.sha256" >/dev/null 2>&1); then
+    install -m 755 "$TMPD/$ROUTER_FILE" "$APP_DIR/arve-router" && ok "router combo $ROUTER_VERSION terpasang"
+  else
+    warn "router combo $ROUTER_VERSION belum bisa diunduh: combo memakai cara bawaan (coba 'arve update' lagi nanti)"
+  fi
+  rm -rf "$TMPD"
+fi
 for f in README.md .env.example; do [ -f "$SRC_DIR/$f" ] && cp "$SRC_DIR/$f" "$APP_DIR/$f"; done
 chmod +x "$APP_DIR/arve_agent.py"
 if [ "$IS_ROOT" = "1" ]; then BIN=/usr/local/bin/arve; else BIN="$HOME/.local/bin/arve"; mkdir -p "$HOME/.local/bin"; fi
@@ -478,6 +494,8 @@ ARVE AGENT — perintah
   arve mcp add N URL [TOKEN]   sambungkan server MCP baru · remove · off/on · list
   arve connect github          login GitHub: buka github.com/login/device dan masukkan kode
   arve chatgpt login           pakai kuota ChatGPT Plus/Pro (Sign in with ChatGPT) · logout · status
+  arve gemini login            pakai Gemini API lewat login Google (OAuth client sendiri) · logout · status
+  arve apikey add NAMA         key API untuk aplikasi luar (arve apikey on untuk menyalakan) · list · revoke
   arve laporan add NAMA [JUDUL] token projek pengirim laporan · rotate · revoke · remove · show · list
   arve backup [FILE]    backup data & konfigurasi agent
   arve restore FILE     pulihkan dari backup
@@ -545,6 +563,8 @@ HELP
   mcp) shift; if [ \$# -eq 0 ]; then set -- --mcp list; else set -- --mcp "\$@"; fi;;
   laporan|reports) shift; if [ \$# -eq 0 ]; then set -- --reports list; else set -- --reports "\$@"; fi;;
   chatgpt) shift; set -- --chatgpt "\${1:-status}";;
+  gemini) shift; set -- --gemini "\$@";;
+  apikey) shift; set -- --apikey "\$@";;
   connect) shift; if [ "\${1:-}" = github ]; then shift; fi; set -- --connect-github;;
   backup) shift; set -- --backup "\$@";;
   restore) shift; set -- --restore "\$@";;

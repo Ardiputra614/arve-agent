@@ -100,11 +100,14 @@ WEB_ENV = {
     "ARVE_TG_STEPS", "ARVE_TG_MAX_AGE", "ARVE_FILES_KEEP_DAYS", "ARVE_USAGE_KEEP_DAYS", "ARVE_UPLOAD_MAX_MB",
     "ARVE_REPORT_MAX_KB", "ARVE_REPORT_RATE", "ARVE_REPORT_KEEP_DAYS", "ARVE_UPDATE_CHECK",
     "ARVE_CLAUDE_MODEL", "ARVE_CLAUDE_TIMEOUT", "ARVE_GIT_NAME", "ARVE_GIT_EMAIL",
-    "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_TOKEN",
+    "ARVEPOS_REPORT_TOKEN", "ARVEMART_REPORT_TOKEN", "OPENCODE_API_KEY", "ARVE_ROUTER_SLOW",
 }
 
 
 def web_env_ok(key):
     """Daftar izin, bukan daftar larangan: variabel yang tidak dikenal (LD_PRELOAD, PATH, setelan baru) ikut tertutup.
     Alamat (*_URL) juga tertutup, karena API key ikut terkirim ke alamat itu."""
+    # key kedua dan seterusnya untuk penyedia yang sama (dipakai router saat key pertama kena limit)
+    if re.fullmatch(r"(OPENROUTER|OPENAI|ANTHROPIC|GEMINI|GROQ|DEEPSEEK|OPENCODE)_API_KEY_[2-5]", key or ""):
+        return True
     return key in WEB_ENV or bool(re.fullmatch(r"MCP_[A-Z0-9_]{1,40}_TOKEN", key or ""))

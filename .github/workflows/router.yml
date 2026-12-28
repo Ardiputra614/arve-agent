@@ -1,0 +1,74 @@
+name: router
+
+# Menguji router combo (Rust), membangun binary statis, dan menerbitkannya di GitHub Releases
+# (router-v<versi di router/Cargo.toml>) setelah masuk main. install.sh mengunduh dari sana.
+on:
+  push:
+    branches: [main]
+    paths: ["router/**", ".github/workflows/router.yml"]
+  pull_request:
+    paths: ["router/**", "arve/**", "arve_agent.py", "tests/test_router.py", ".github/workflows/router.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tes router (Rust + Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo test --locked --manifest-path router/Cargo.toml
+      - run: cargo build --release --locked --manifest-path router/Cargo.toml
+      - run: python3 -m unittest tests.test_router -v
+        timeout-minutes: 5
+
+  build:
+    name: binary ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build statis (musl), jalan di distro apa pun
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+          rustup target add ${{ matrix.arch }}-unknown-linux-musl
+          export CC_${{ matrix.arch }}_unknown_linux_musl=musl-gcc
+          cargo build --release --locked --manifest-path router/Cargo.toml --target ${{ matrix.arch }}-unknown-linux-musl
+          mkdir out
+          cp router/target/${{ matrix.arch }}-unknown-linux-musl/release/arve-router out/arve-router-${{ matrix.arch }}-linux
+          cd out && ./arve-router-${{ matrix.arch }}-linux --version
+          sha256sum arve-router-${{ matrix.arch }}-linux > arve-router-${{ matrix.arch }}-linux.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arve-router-${{ matrix.arch }}
+          path: out/
+
+  release:
+    name: terbitkan binary
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Rilis router-v<versi> (dilewati bila versi itu sudah ada)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(sed -n 's/^version = "\(.*\)"/\1/p' router/Cargo.toml | head -n 1)"
+          if gh release view "router-v$V" >/dev/null 2>&1; then
+            echo "router-v$V sudah ada; naikkan versi di router/Cargo.toml untuk rilis baru."; exit 0
+          fi
+          gh release create "router-v$V" out/* --target "$GITHUB_SHA" --latest=false \
+            --title "arve-router $V" --notes "Binary router combo untuk install.sh / arve update."

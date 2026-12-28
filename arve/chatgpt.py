@@ -179,10 +179,11 @@ def finish(path, attempt, code, client):
         _store(path, data, tok)
 
 
-def _wait(attempt, server, out, timeout):
+def _wait(attempt, server, out, timeout, read=None, retry="arve chatgpt login"):
     """Tunggu jawaban: dari browser di komputer ini (atau tunnel SSH), atau alamat yang ditempel di terminal."""
+    read = read or read_callback
     if os.name == "nt":                      # select tidak bisa membaca terminal Windows: cukup tempel
-        return read_callback(input("Tempel alamat di sini: "), attempt)
+        return read(input("Tempel alamat di sini: "), attempt)
     watch = [sys.stdin] + ([server] if server else [])
     end = time.time() + timeout
     while time.time() < end:
@@ -199,13 +200,14 @@ def _wait(attempt, server, out, timeout):
                     break
             elif line.strip():
                 try:
-                    return read_callback(line, attempt)
+                    return read(line, attempt)
                 except ValueError as e:
                     out(f"  {e}")
-    raise RuntimeError("waktu login habis, ulangi: arve chatgpt login")
+    raise RuntimeError(f"waktu login habis, ulangi: {retry}")
 
 
-def _server(attempt, port):
+def _server(attempt, port, read=None):
+    read = read or read_callback
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = 10
 
@@ -216,7 +218,7 @@ def _server(attempt, port):
             text = "Alamat tidak dikenal."
             if urllib.parse.urlparse(self.path).path == "/auth/callback":
                 try:
-                    self.server.got = read_callback(self.path, attempt)
+                    self.server.got = read(self.path, attempt)
                     text = "Berhasil. Tutup halaman ini dan kembali ke terminal."
                 except (ValueError, RuntimeError) as e:
                     text = str(e)
