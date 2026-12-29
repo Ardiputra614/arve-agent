@@ -4,6 +4,11 @@
 //! ada setelan kedua. Satu permintaan dijawab satu model: yang pertama di combo, dan bila kena limit, galat,
 //! atau terlalu lambat, key berikutnya lalu model berikutnya. Hanya memakai API key; kuota langganan
 //! (mis. login ChatGPT) sengaja tidak dilayani di sini.
+//!
+//! `POST /v1/read` membaca halaman web untuk agent (read.rs, page.rs).
+
+mod page;
+mod read;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -17,7 +22,7 @@ use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_BODY: usize = 32 * 1024 * 1024;
-const MAX_CONNECTIONS: usize = 8;
+const MAX_CONNECTIONS: usize = 12; // 8 chat + 4 pembaca web
 const MAX_KEYS: usize = 5;
 
 /// (nama, base URL, variabel key, model bawaan). Harus sama dengan PROVIDERS di arve_agent.py
@@ -205,6 +210,7 @@ struct State {
     dir: PathBuf,
     cooling: Cooling,
     active: AtomicUsize,
+    reader: read::Reader,
 }
 
 fn rest_for(status: u16, retry_after: Option<u64>, strikes: u32) -> u64 {
@@ -278,6 +284,7 @@ fn http() -> ureq::Agent {
         .http_status_as_error(false)
         .max_redirects(0) // key tidak boleh ikut ke alamat lain
         .max_redirects_will_error(false)
+        .accept_encoding(ureq::config::AutoHeaderValue::None) // jawaban mengalir tidak boleh tertahan kompresi
         // sertifikat diperiksa dengan daftar CA milik sistem, seperti agent (Python)
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .timeout_connect(Some(Duration::from_secs(20)))
@@ -532,9 +539,13 @@ fn send_json(mut s: &TcpStream, status: u16, value: &Value) -> std::io::Result<(
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        403 => "Forbidden",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         424 => "Failed Dependency",
+        502 => "Bad Gateway",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Error",
     };
     write!(
@@ -644,6 +655,19 @@ fn handle(state: &State, key: &str, stream: &TcpStream) -> std::io::Result<()> {
                 Err(list) => error(stream, 424, &format!("Semua model di combo '{model}' gagal:\n{list}")),
             }
         }
+        ("POST", "/v1/read") if !req.external => {
+            let Ok(body) = serde_json::from_slice::<Value>(&req.body) else {
+                return error(stream, 400, "badan permintaan bukan JSON");
+            };
+            let private_ok = env.get("ARVE_ALLOW_PRIVATE_FETCH").is_some_and(|v| v == "1");
+            match state.reader.read(&body, private_ok) {
+                Ok(page) => send_json(stream, 200, &page),
+                Err(p) => {
+                    let detail = json!({"message": p.message, "code": p.code, "status": p.site_status});
+                    send_json(stream, p.status, &json!({"error": detail}))
+                }
+            }
+        }
         _ => error(stream, 404, "alamat tidak ada"),
     }
 }
@@ -712,9 +736,11 @@ fn main() {
         }
     };
     eprintln!("arve-router {VERSION} di http://127.0.0.1:{port}/v1");
-    let state = Arc::new(State { dir, cooling: Mutex::new(HashMap::new()), active: AtomicUsize::new(0) });
+    let state = Arc::new(State { dir, cooling: Mutex::new(HashMap::new()), active: AtomicUsize::new(0), reader: read::Reader::default() });
     serve(listener, state, key);
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod read_tests;

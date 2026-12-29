@@ -302,7 +302,7 @@ cp "$SRC_DIR/arve_agent.py" "$APP_DIR/arve_agent.py"
 [ -d "$SRC_DIR/arve" ] || die "folder arve/ tidak ditemukan di $SRC_DIR."
 rm -rf "$APP_DIR/arve.new" && cp -R "$SRC_DIR/arve" "$APP_DIR/arve.new" && rm -rf "$APP_DIR/arve.new/__pycache__"
 rm -rf "$APP_DIR/arve" && mv "$APP_DIR/arve.new" "$APP_DIR/arve"
-# router combo (Rust, router/): binary siap pakai dari GitHub Releases, jadi server tidak perlu compiler.
+# router combo dan pembaca halaman web (Rust, router/): binary siap pakai dari GitHub Releases, jadi server tidak perlu compiler.
 # Gagal (belum dirilis, arsitektur lain, offline) tidak menghentikan instalasi: combo tetap jalan tanpa router.
 ROUTER_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$SRC_DIR/router/Cargo.toml" 2>/dev/null | head -n 1)"
 if [ -n "$ROUTER_VERSION" ] && [ "$("$APP_DIR/arve-router" --version 2>/dev/null)" != "arve-router $ROUTER_VERSION" ]; then

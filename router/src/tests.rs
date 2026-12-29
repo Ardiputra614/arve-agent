@@ -26,7 +26,7 @@ const LIMIT: &str = "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application
 const SSE_ERROR: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {\"error\":{\"message\":\"penuh\"}}\n\n";
 
 fn state() -> State {
-    State { dir: std::env::temp_dir(), cooling: Mutex::new(HashMap::new()), active: AtomicUsize::new(0) }
+    State { dir: std::env::temp_dir(), cooling: Mutex::new(HashMap::new()), active: AtomicUsize::new(0), reader: read::Reader::default() }
 }
 
 fn env(pairs: &[(&str, &str)]) -> Env {
@@ -175,7 +175,7 @@ fn server_needs_the_key_and_streams_chunked() {
     std::fs::write(dir.join("combos.json"), r#"{"kerja": ["custom:m"]}"#).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    let state = Arc::new(State { dir: dir.clone(), cooling: Mutex::new(HashMap::new()), active: AtomicUsize::new(0) });
+    let state = Arc::new(State { dir: dir.clone(), cooling: Mutex::new(HashMap::new()), active: AtomicUsize::new(0), reader: read::Reader::default() });
     std::thread::spawn(move || serve(listener, state, "kunci-router-panjang".into()));
     let call = |auth: &str| {
         let body = ask(true).to_string();

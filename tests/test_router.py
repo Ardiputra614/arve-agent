@@ -270,6 +270,54 @@ class TestRealRouter(Base):
         self.assertEqual([header(c[2], "Authorization") for c in limited.calls], ["Bearer satu", "Bearer dua"])
         self.assertIn("ARVE_ROUTER_KEY=", (A.HOME / ".env").read_text())
 
+    def test_fetch_url_reads_through_the_rust_reader(self):
+        long = "<title>Panjang - Situs</title><nav><a href=/menu>Menu situs</a></nav><main><h1>Panjang</h1>" + \
+               "<p>Kalimat isi yang cukup panjang untuk dibagi. <a href='/lanjut'>Lanjut</a></p>" * 400 + "</main>"
+        pages = {"/panjang": long, "/js": "<title>Toko</title><div id=root></div><script src=/a.js></script>"}
+
+        def web(method, path, headers, body):
+            if path == "/pindah":
+                return 302, {"Location": "/panjang"}, ""
+            if path == "/zip":
+                import gzip
+                return 200, {"Content-Type": "text/html", "Content-Encoding": "gzip"}, gzip.compress(b"<p>isi terkompresi</p>")
+            if path in pages:
+                return 200, {"Content-Type": "text/html"}, pages[path]
+            return (403 if path == "/tolak" else 404), {}, ""
+        site = self.server(web)
+        self.patch(mock.patch.dict(os.environ, {
+            "ARVE_ROUTER_BIN": str(BINARY), "ARVE_ROUTER_PORT": str(free_port()), "ARVE_ROUTER_KEY": "",
+            "ARVE_ALLOW_PRIVATE_FETCH": "1", "ARVE_FETCH_HOSTS": "*"}))
+        self.patch(mock.patch.object(A, "_fetch_direct", side_effect=AssertionError("harus lewat pembaca Rust")))
+        A.start_router()
+        self.addCleanup(A.ROUTER.stop)
+        read = lambda path, **args: A.run_tool("fetch_url", json.dumps({"url": site.url + path, **args}))  # noqa: E731
+        first = read("/pindah")
+        self.assertTrue(first.startswith("# Panjang - Situs"), first[:200])
+        self.assertIn(f"dialihkan ke {site.url}/panjang", first)
+        self.assertIn(f"[Lanjut]({site.url}/lanjut)", first)
+        self.assertNotIn("Menu situs", first)
+        self.assertIn("lanjutannya: part=2", first)
+        self.assertLess(len(first), 9000)
+        hits = len(site.calls)
+        self.assertIn("Kalimat isi", read("/pindah", part=2))
+        self.assertEqual(len(site.calls), hits)          # bagian 2 tidak mengambil halamannya lagi
+        self.assertIn("Menu situs", read("/panjang", mode="full"))
+        self.assertIn("isi terkompresi", read("/zip"))
+        self.assertIn("BELUM TERBACA", read("/js"))
+        self.assertIn("GAGAL: HTTP 403", read("/tolak"))
+        self.assertIn("GAGAL: HTTP 404", read("/hilang"))
+
+    def test_reader_refuses_internal_addresses_and_wrong_keys(self):
+        self.patch(mock.patch.dict(os.environ, {
+            "ARVE_ROUTER_BIN": str(BINARY), "ARVE_ROUTER_PORT": str(free_port()), "ARVE_ROUTER_KEY": ""}))
+        os.environ.pop("ARVE_ALLOW_PRIVATE_FETCH", None)
+        A.start_router()
+        self.addCleanup(A.ROUTER.stop)
+        with self.assertRaisesRegex(A.ROUTER.ReadError, "alamat internal diblokir"):
+            A.ROUTER.read("http://localhost:1/")
+        with mock.patch.dict(os.environ, {"ARVE_ROUTER_KEY": "salah" * 5}):
+            self.assertIsNone(A.ROUTER.read("http://localhost:1/"))     # bukan router kita: cara bawaan
 
 if __name__ == "__main__":
     unittest.main()

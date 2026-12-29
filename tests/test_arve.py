@@ -199,12 +199,13 @@ class TestFetch(unittest.TestCase):
     def test_modes(self):
         u = self.web.url
         self.assertIn("Judul", A.t_fetch_url(u + "/static"))
-        spa = A.t_fetch_url(u + "/spa")
+        self.assertIn("BELUM TERBACA", A.t_fetch_url(u + "/spa"))
+        spa = A.t_fetch_url(u + "/spa", "reader")
         self.assertIn("Jina Reader", spa)
         self.assertIn("auth=Bearer jk", spa)
         self.assertIn("HTTP 403", A.t_fetch_url(u + "/blocked"))
         self.assertIn("HTTP 404", A.t_fetch_url(u + "/nope"))
-        self.assertNotIn("Reader", A.t_fetch_url(u + "/spa", "direct"))
+        self.assertNotIn("auth=", A.t_fetch_url(u + "/spa", "direct"))      # layanan luar hanya bila diminta
 
 
 class TestMCP(unittest.TestCase):

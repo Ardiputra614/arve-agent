@@ -1,6 +1,6 @@
 name: router
 
-# Menguji router combo (Rust), membangun binary statis, dan menerbitkannya di GitHub Releases
+# Menguji router combo dan pembaca halaman web (Rust), membangun binary statis, dan menerbitkannya di GitHub Releases
 # (router-v<versi di router/Cargo.toml>) setelah masuk main. install.sh mengunduh dari sana.
 on:
   push:

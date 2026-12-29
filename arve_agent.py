@@ -2540,8 +2540,33 @@ def t_send_to_user(path, caption=""):
         return f"GAGAL: {path} TIDAK terkirim ke pengguna. Jangan bilang sudah terkirim; sebutkan lokasi filenya."
     return f"OK: {path} dikirim ke pengguna."
 
-def t_fetch_url(url, mode="auto"):
-    """mode: auto (langsung; pakai Reader bila halaman butuh JavaScript/diblokir) | direct | reader"""
+def _page_text(url, part, full):
+    """Isi halaman untuk AI: lewat pembaca web Rust (router/), atau cara bawaan bila router tidak jalan."""
+    limit = max(500, min(8000, MAX_OUT - 1000))
+    page = ROUTER.read(url, part, full, limit)
+    if page is None:
+        text, needs_js = _fetch_direct(url)
+        parts = max(1, -(-len(text) // limit))
+        if part > parts:
+            raise ValueError(f"halaman ini hanya {parts} bagian")
+        page = {"url": url, "part": part, "parts": parts, "needs_js": needs_js, "text": text[(part - 1) * limit:part * limit]}
+    out = [f"# {page['title']}"] if page.get("title") and part == 1 else []
+    if page["url"] != url and part == 1:
+        out.append(f"(dialihkan ke {page['url']})")
+    if page["needs_js"]:
+        out.append("[BELUM TERBACA: isi halaman ini dimuat dengan JavaScript, sedangkan pembaca web tidak menjalankan browser. "
+                   "Jangan menebak isinya. Cari sumber lain, atau mode=reader (layanan luar Jina Reader). "
+                   "Yang terlihat tanpa JavaScript:]")
+        out.append(page.get("description") or "")
+    out.append(page["text"] or ("" if page["needs_js"] else "(halaman kosong)"))
+    if page["parts"] > part:
+        out.append(f"[bagian {part} dari {page['parts']}; lanjutannya: part={part + 1}, hanya bila perlu]")
+    elif page.get("cut"):
+        out.append("[halaman terlalu besar; sisanya tidak dibaca]")
+    return "\n\n".join(x for x in out if x)
+
+def t_fetch_url(url, mode="auto", part=1):
+    """mode: auto | full (termasuk menu) | reader (Jina Reader, untuk halaman JavaScript). "direct" = auto (nama lama)"""
     if not re.match(r"https?://", url):
         return "GAGAL: URL harus diawali http:// atau https://"
     try:
@@ -2558,24 +2583,15 @@ def t_fetch_url(url, mode="auto"):
         return "Ditolak oleh pengguna."
     if mode != "reader":
         try:
-            text, needs_js = _fetch_direct(url)
-            if mode == "direct" or not needs_js:
-                return _clip(text or "(halaman kosong)")
-            why = "halaman butuh JavaScript"
+            return _clip(_page_text(url, max(1, int(part or 1)), mode == "full"))
         except urllib.error.HTTPError as e:
-            if mode == "direct" or e.code == 404:
-                return f"GAGAL: HTTP {e.code} untuk {url}"
-            why = f"akses langsung ditolak (HTTP {e.code})"
-        except PermissionError as e:
+            return f"GAGAL: HTTP {e.code} untuk {url}" + (": situs menolak dibaca otomatis" if e.code in (401, 403, 429, 451) else "")
+        except (ROUTER.ReadError, PermissionError, ValueError) as e:
             return f"GAGAL: {e}"
-        except (urllib.error.URLError, OSError, ValueError) as e:
-            if mode == "direct":
-                return f"GAGAL: {getattr(e, 'reason', e)}"
-            why = "akses langsung gagal"
-    else:
-        why = "diminta"
+        except (urllib.error.URLError, OSError) as e:
+            return f"GAGAL: {getattr(e, 'reason', e)}"
     try:
-        return _clip(f"[dibaca lewat Jina Reader: {why}]\n\n" + _fetch_reader(url))
+        return _clip("[dibaca lewat Jina Reader, layanan luar]\n\n" + _fetch_reader(url))
     except urllib.error.HTTPError as e:
         hint = " (batas gratis habis; set JINA_API_KEY)" if e.code in (402, 429) else ""
         return f"GAGAL membaca lewat Reader: HTTP {e.code}{hint}"
@@ -3683,8 +3699,8 @@ TOOLS = {
     "view_image": (t_view_image, "Lihat isi gambar di folder kerja (foto kiriman pengguna, poster hasil desain, "
         "screenshot) untuk dianalisis/dicek. Perlu model yang mendukung gambar.", {"path": "string"}),
     "send_to_user": (t_send_to_user, "Kirim gambar/file dari folder kerja ke pengguna (mis. hasil desain PNG).", {"path": "string", "caption": "string?"}),
-    "fetch_url": (t_fetch_url, "Baca halaman web/API sebagai teks. mode: auto (bawaan), reader (halaman JS/terblokir), direct.",
-        {"url": "string", "mode": "string?"}),
+    "fetch_url": (t_fetch_url, "Baca halaman web/API, tanpa menu dan iklan. Panjang: part=2 dst. mode: full, reader (halaman JavaScript).",
+        {"url": "string", "mode": "string?", "part": "integer?"}),
     "schedule_task": (t_schedule_task, "Jadwalkan tugas otomatis berulang. Format schedule: 'every 30m', 'every 2h', "
         "'daily 07:00', 'weekdays 09:00', 'once 2026-12-24 08:00', atau cron 5 kolom ('0 7 * * 1-5'). "
         "prompt = instruksi lengkap & mandiri (tugas berjalan tanpa riwayat chat). Default baca-saja. "

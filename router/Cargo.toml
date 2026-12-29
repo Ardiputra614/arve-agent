@@ -1,15 +1,19 @@
 [package]
 name = "arve-router"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Router model ARVE Agent: combo, pindah otomatis saat limit, galat, atau lambat"
+description = "Router model ARVE Agent: combo, pindah otomatis saat limit, galat, atau lambat; pembaca halaman web"
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 # TLS memakai ring (bukan aws-lc) supaya build statis musl tidak butuh cmake
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# pembaca halaman web (page.rs, read.rs): hanya tokenizer html5ever yang dipakai
+html5ever = "0.40"
+url = "2"
+encoding_rs = "0.8"
 
 [profile.release]
 opt-level = "z"
