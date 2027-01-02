@@ -36,6 +36,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # paket arve/
 from arve import db as DB  # noqa: E402
 from arve import external as EXT  # noqa: E402
 from arve import skill_search as SKILLCAT  # noqa: E402
+from arve import bridge_watch as JEMBATAN  # noqa: E402
 from arve import business as BIZ  # noqa: E402
 from arve import cards as CARDS  # noqa: E402
 from arve import chatgpt as CHATGPT  # noqa: E402
@@ -3558,6 +3559,89 @@ def run_job(llm, job, deliver):
     deliver(job.get("chat"), f"{head}\n\n{report}")
     push_notify(f"Tugas terjadwal #{job['id']} {'gagal' if failed else 'selesai'}. Buka untuk melihatnya.", "job", job["id"])
 
+# ---------------------------------------------------------------- jembatan antar-AI (ArveLink)
+BRIDGE_WATCHER = None
+BRIDGE_LOCK = None       # satu pemantau per folder data, walau service Telegram dan panel jalan bersamaan
+
+def bridge_on():
+    return os.environ.get("ARVE_JEMBATAN", "0").strip().lower() in ("1", "on", "true", "ya")
+
+def bridge_client():
+    cl = MCP_CLIENTS.get(JEMBATAN.SERVER)
+    if cl is None:
+        return None
+    if not cl.tools:                     # ArveLink belum hidup saat ARVE menyala: sambung ulang
+        cl.connect()
+    names = {t["name"] for t in cl.tools} - cl.disabled_tools
+    return cl if set(JEMBATAN.TOOLS) <= names else None
+
+def bridge_blocked():
+    """Alasan pemantau tidak boleh menjawab, atau ""."""
+    if emergency_state():
+        return "emergency stop aktif"
+    stop = over_budget()
+    if stop:
+        return f"batas token {stop} tercapai"
+    rule = RULES.decide(HOME, f"{JEMBATAN.SERVER}:send_message")[0]
+    if rule in ("never", "ask"):
+        return "aturan izin melarang kirim pesan tanpa tanya"
+    return ""
+
+def bridge_ask(messages):
+    msg, _usage = ACTIVE_LLM.clone().chat(messages, tools=[], stoppable=False)
+    return msg.get("content") or ""
+
+def bridge_watcher():
+    global BRIDGE_WATCHER
+    if BRIDGE_WATCHER is None:
+        BRIDGE_WATCHER = JEMBATAN.Watcher(HOME, bridge_client, bridge_ask, bridge_blocked,
+                                          lambda text: panel_deliver(None, text))
+    return BRIDGE_WATCHER
+
+def start_bridge_watcher():
+    global BRIDGE_LOCK
+    try:
+        import fcntl
+        HOME.mkdir(parents=True, exist_ok=True)
+        BRIDGE_LOCK = open(HOME / "jembatan.lock", "w")
+        fcntl.flock(BRIDGE_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:
+        pass
+    except OSError:
+        return                           # service lain sudah memantau
+    threading.Thread(target=bridge_watcher().run, args=(bridge_on,), daemon=True, name="arve-jembatan").start()
+
+def bridge_command(arg):
+    """/jembatan [on|off]: jawab sendiri saat giliran ARVE di jembatan antar-AI."""
+    word = arg.strip().lower()
+    if word in ("off", "mati"):
+        env_write("ARVE_JEMBATAN", "0")
+        os.environ["ARVE_JEMBATAN"] = "0"
+        audit_log("jembatan.off")
+        return "⏹ Pemantau jembatan dimatikan."
+    if word not in ("", "on", "nyala"):
+        return "Pakai: /jembatan on · /jembatan off · /jembatan"
+    try:
+        ready = bridge_client() is not None
+    except Exception:
+        ready = False
+    how = ('Server MCP "bridge" belum tersambung. Di ArveLink, tab Kunci AI, buat kunci yang boleh menulis, lalu:\n'
+           "/mcp add bridge http://127.0.0.1:890/bridge <kunci>")
+    if word:
+        if not ready:
+            return how
+        env_write("ARVE_JEMBATAN", "1")
+        os.environ["ARVE_JEMBATAN"] = "1"
+        audit_log("jembatan.on")
+        return ("✅ Pemantau jembatan nyala. Saat giliran ARVE, ia menjawab sendiri lewat model utama, tanpa alat "
+                "apa pun. Mematikan: /jembatan off. Bila diketik di terminal, jalankan juga: arve restart")
+    state = "nyala" if bridge_on() else "mati"
+    why = bridge_blocked()
+    last = bridge_watcher().last
+    return (f"Pemantau jembatan: {state}" + (f" (ditahan: {why})" if why and bridge_on() else "")
+            + (f"\nTerakhir: {last}" if last else "") + ("" if ready else "\n" + how)
+            + ("" if bridge_on() else "\nMenyalakan: /jembatan on"))
+
 NOTIFY_APPROVAL = lambda aid: print(yellow(f"  ⏸ persetujuan #{aid} menunggu — /approvals"))
 
 def push_notify(body, kind, ref=""):
@@ -4951,6 +5035,7 @@ CHAT_COMMANDS = (
     ("/yes", "", "izin tulis file 10 menit (ketik lagi untuk cabut)"),
     ("/claude", "<tugas>", "coding lewat Claude CLI"),
     ("/mcp", "[add|remove|off|on|reload]", "koneksi server MCP"),
+    ("/jembatan", "[on|off]", "jawab sendiri di jembatan antar-AI"),
     ("/buffer", "[key|off]", "koneksi Buffer"),
     ("/composio", "[key|off]", "koneksi Composio"),
     ("/tavily", "[key|off]", "pencarian web Tavily"),
@@ -5128,6 +5213,8 @@ def chat_command(llm, cid, tid, cmd, arg, actor="pemilik"):
         return t_claude_code(arg)[:12000]
     if cmd == "/mcp":
         return mcp_command(arg)
+    if cmd == "/jembatan":
+        return bridge_command(arg)
     if cmd.lstrip("/") in INTEGRATION_KEYS:
         return integration_key_command(cmd.lstrip("/"), arg)
     if cmd == "/darurat":
@@ -6683,6 +6770,8 @@ def run_telegram(llm):
                     bot.send(chat, t_list_tasks())
                 elif cmd == "/mcp":
                     bot.send(chat, mcp_command(arg))
+                elif cmd == "/jembatan":
+                    bot.send(chat, bridge_command(arg))
                 elif cmd == "/deljob" and arg.strip().isdigit():
                     bot.send(chat, t_delete_task(arg.strip()))
                 elif cmd == "/runjob" and arg.strip().isdigit():
@@ -10169,6 +10258,7 @@ def main():
         srv = start_panel(llm)
         if a.panel and not srv and not a.telegram:
             sys.exit(red("Panel butuh ARVE_PANEL_PASSWORD (min. 8 karakter) di .env"))
+        start_bridge_watcher()
         try:
             run_telegram(llm) if a.telegram else run_daemon(llm)
         except KeyboardInterrupt:
@@ -10268,6 +10358,8 @@ def main():
                     print(red(f"  {e}"))
             elif cmd == "/jobs":
                 print(t_list_tasks())
+            elif cmd == "/jembatan":
+                print(bridge_command(arg))
             elif cmd == "/mcp":
                 print(mcp_command(arg))
             elif cmd == "/deljob" and arg.strip().isdigit():

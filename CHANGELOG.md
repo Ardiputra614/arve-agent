@@ -2,6 +2,9 @@
 
 ## Belum dirilis
 
+**Pemantau jembatan antar-AI**
+- `/jembatan on`: ARVE menjawab sendiri saat gilirannya di obrolan ArveLink. Menunggu tidak memakai token; saat menjawab, model tidak diberi alat apa pun.
+
 **Pembaca halaman web (Rust)**
 - `fetch_url` membaca lewat `arve-router` 0.2.0: Markdown tanpa menu, iklan, skrip, dan teks tersembunyi; halaman panjang dibagi (`part`), jadi lebih hemat token. `mode=full` untuk seluruh halaman.
 - Halaman yang isinya dimuat JavaScript ditandai "BELUM TERBACA". Jina Reader tidak lagi dipakai otomatis, hanya lewat `mode=reader`; situs yang menolak tidak dicoba lewat jalan lain.
