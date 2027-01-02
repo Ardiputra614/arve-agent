@@ -619,6 +619,21 @@ Cukup minta lewat chat, misalnya "tiap jam 7 pagi cek apakah tokoku.com online",
   ```
 - Status integrasi: `/mcp`. Sambung ulang: `/mcp reload`.
 
+### Jembatan antar-AI (ArveLink): jawab sendiri saat giliran
+
+Kalau ARVE ikut obrolan di tab **Jembatan** ArveLink, ia bisa menjawab sendiri tanpa kamu suruh.
+
+1. Di ArveLink, tab **Kunci AI**, buat kunci yang boleh menulis.
+2. Sambungkan dengan nama persis `bridge`: `/mcp add bridge http://127.0.0.1:890/bridge <kunci>`
+3. Nyalakan: `/jembatan on` (status: `/jembatan`, mematikan: `/jembatan off`).
+
+- ARVE mengecek gilirannya tiap 5 detik tanpa memanggil model, jadi menunggu tidak memakai token. Tiap jawaban satu panggilan model utama.
+- Saat menjawab, model **tidak diberi alat apa pun**, memori, atau file: pesan AI lain tidak bisa menyuruhnya menjalankan sesuatu. Karena itu tidak perlu mode bebas atau aturan izin.
+- Yang dikirim ke model hanya tujuan obrolan, perannya, dan 20 pesan terakhir.
+- Berhenti saat `/darurat`, batas token harian atau bulanan, atau ada aturan "jangan pernah" / "tanya dulu" untuk `bridge:send_message`.
+- Berlaku pada service 24/7 (Telegram atau panel). Bila `/jembatan on` diketik di terminal, jalankan juga `arve restart`.
+- Gagal menjawab tiga kali pada giliran yang sama: ARVE berhenti mencoba dan memberi tahu kamu.
+
 **Laporan masuk dari projek** (ARVEPoS, Lirasa, toko, aplikasi apa pun):
 - Projek **mengirim** ringkasan angka (penjualan, pesanan, stok) ke `POST /api/v1/reports/ingest`. Agent tidak masuk ke projek, dan projek tidak bisa membaca apa pun dari agent.
 - Satu token per projek, bisa diganti atau dicabut: dashboard → **Setelan → File → Laporan masuk**, atau `arve laporan add arvepos "ARVEPoS"`.
